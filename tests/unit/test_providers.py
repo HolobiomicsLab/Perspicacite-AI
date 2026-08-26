@@ -118,3 +118,51 @@ class TestAvailableProviders:
 
         assert "ollama" in results
         assert results["ollama"]["configured"] is True  # No key needed
+
+
+class TestModelProviderMatching:
+    """Tests for cross-provider model resolution (fix for
+    ``anthropic/gpt-*`` LiteLLM mis-routing)."""
+
+    def test_model_matches_own_provider(self):
+        from perspicacite.llm.providers import model_matches_provider
+
+        assert model_matches_provider("anthropic", "claude-haiku-4-5")
+        assert model_matches_provider("openai", "gpt-5.4-mini")
+        assert model_matches_provider("deepseek", "deepseek-chat")
+
+    def test_model_rejects_foreign_provider(self):
+        from perspicacite.llm.providers import model_matches_provider
+
+        assert not model_matches_provider("anthropic", "gpt-5.4-mini")
+        assert not model_matches_provider("openai", "claude-sonnet-4-5")
+        assert not model_matches_provider("anthropic", "deepseek-chat")
+
+    def test_unknown_model_names_are_trusted(self):
+        from perspicacite.llm.providers import model_matches_provider
+
+        assert model_matches_provider("ollama", "llama3.1")
+        assert model_matches_provider("anthropic", "some-future-model")
+
+    def test_resolve_keeps_matching_model(self):
+        from perspicacite.llm.providers import resolve_default_model
+
+        assert resolve_default_model("openai", "gpt-5.4-mini") == "gpt-5.4-mini"
+        assert (
+            resolve_default_model("anthropic", "claude-haiku-4-5")
+            == "claude-haiku-4-5"
+        )
+
+    def test_resolve_substitutes_on_mismatch(self):
+        from perspicacite.llm.providers import resolve_default_model
+
+        assert (
+            resolve_default_model("anthropic", "gpt-5.4-mini")
+            == "claude-sonnet-4-5"
+        )
+        assert resolve_default_model("openai", "claude-sonnet-4-5") == "gpt-5.4-mini"
+
+    def test_resolve_handles_missing_model(self):
+        from perspicacite.llm.providers import resolve_default_model
+
+        assert resolve_default_model("anthropic", None) == "claude-sonnet-4-5"

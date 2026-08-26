@@ -651,8 +651,13 @@ async def _run_query(
     rag_mode = mode_map.get(mode, RAGMode.BASIC)
 
     # Effective model/provider: explicit flag → config default → dataclass default.
+    # When the provider is chosen but the model falls through to the global
+    # default, substitute a provider-appropriate model if they clearly
+    # mismatch (e.g. -p anthropic with default_model gpt-5.4-mini).
+    from perspicacite.llm.providers import resolve_default_model
+
     eff_provider = provider or config.llm.default_provider
-    eff_model = model or config.llm.default_model
+    eff_model = model or resolve_default_model(eff_provider, config.llm.default_model)
 
     request = RAGRequest(
         query=query,

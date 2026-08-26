@@ -217,6 +217,55 @@ def get_default_model_for_provider(provider: str) -> str | None:
     return models[0] if models else None
 
 
+# Model-name prefixes that unambiguously identify a provider family.
+# Used to catch cross-provider pairings like ``anthropic/gpt-5.4-mini``,
+# which LiteLLM mis-routes into its OpenAI handler and then fails with
+# an opaque "unexpected keyword argument 'system'" error.
+_MODEL_PREFIX_PROVIDERS: dict[str, tuple[str, ...]] = {
+    "anthropic": ("claude-",),
+    "openai": ("gpt-", "chatgpt-", "o1", "o3", "o4"),
+    "deepseek": ("deepseek-",),
+    "gemini": ("gemini-",),
+}
+
+# Sensible current defaults when the configured model belongs to another
+# provider. Kept separate from PROVIDER_REGISTRY["models"], whose entries
+# are a validation allowlist rather than a freshness statement.
+_CROSS_PROVIDER_DEFAULTS: dict[str, str] = {
+    "anthropic": "claude-sonnet-4-5",
+    "openai": "gpt-5.4-mini",
+    "deepseek": "deepseek-chat",
+    "gemini": "gemini-1.5-pro",
+}
+
+
+def model_matches_provider(provider: str, model: str) -> bool:
+    """Whether ``model``'s name is compatible with ``provider``.
+
+    Only clearly foreign names are rejected (a ``gpt-*`` model on
+    ``anthropic``); unknown naming schemes are trusted so local or
+    newly released models pass through.
+    """
+    for owner, prefixes in _MODEL_PREFIX_PROVIDERS.items():
+        if model.startswith(prefixes):
+            return owner == provider
+    return True
+
+
+def resolve_default_model(provider: str, configured_model: str | None) -> str | None:
+    """Pick a default model that actually belongs to ``provider``.
+
+    Returns ``configured_model`` unless it clearly names another
+    provider's family, in which case a provider-appropriate default is
+    substituted. Callers use this when the provider was chosen
+    explicitly but the model fell through to a global default.
+    """
+    if configured_model and model_matches_provider(provider, configured_model):
+        return configured_model
+    fallback = _CROSS_PROVIDER_DEFAULTS.get(provider)
+    return fallback or get_default_model_for_provider(provider) or configured_model
+
+
 def check_all_providers() -> dict[str, dict[str, Any]]:
     """
     Check status of all providers.
