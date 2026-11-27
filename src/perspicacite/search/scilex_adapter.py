@@ -114,6 +114,52 @@ def _remaining_budget(expires_at: float | None) -> float | None:
     return expires_at - time.monotonic()
 
 
+def _paced_get(
+    pacer: "AdaptivePacer",
+    api_name: str,
+    send: Any,
+    url: str,
+    kwargs: dict[str, Any],
+    *,
+    cancel_event: threading.Event,
+    deadline_at: float | None,
+) -> Any:
+    """Send through ``pacer``, retrying a 429 while the deadline allows.
+
+    Returns the last response; a final 429 is returned as is so the
+    throttle warning still reports it.
+    """
+    attempt = 0
+    while True:
+        wait = pacer.reserve()
+        remaining = _remaining_budget(deadline_at)
+        if remaining is not None and wait >= remaining:
+            cancel_event.set()
+            raise TimeoutError("Perspicacite SciLEx collection deadline reached")
+        if wait > 0 and cancel_event.wait(wait):
+            raise TimeoutError("Perspicacite stopped abandoned SciLEx backend")
+        remaining = _remaining_budget(deadline_at)
+        if remaining is not None:
+            kwargs["timeout"] = max(0.01, min(float(kwargs.get("timeout", 30.0)), remaining))
+        response = send(url, **kwargs)
+        if getattr(response, "status_code", None) != 429:
+            pacer.on_success()
+            return response
+        retry_after = _header_number(getattr(response, "headers", {}) or {}, "retry-after")
+        backoff = pacer.on_throttle(retry_after)
+        attempt += 1
+        remaining = _remaining_budget(deadline_at)
+        logger.info(
+            "scilex_adaptive_backoff",
+            backend=api_name,
+            attempt=attempt,
+            interval_s=round(pacer.interval, 2),
+            wait_s=round(backoff, 2),
+        )
+        if attempt > _ADAPTIVE_MAX_RETRIES or (remaining is not None and backoff >= remaining):
+            return response
+
+
 def _with_query_credential(
     url: str, kwargs: dict[str, Any], param: str, value: str, host_suffix: str
 ) -> str:
@@ -147,6 +193,67 @@ _RANGE_YEAR_BACKENDS = frozenset({"SemanticScholar", "OpenAlex"})
 # ~4 s per query covers arXiv's 3 s courtesy gap.
 _PER_YEAR_CAPPED_BACKENDS = frozenset({"Arxiv", "PubMed"})
 _PER_YEAR_QUERY_COST_S = 4.0
+
+
+class AdaptivePacer:
+    """Process-wide request spacing that adapts to HTTP 429 (AIMD).
+
+    Semantic Scholar allows about 1 request/s per key, and a key shared with
+    another consumer answers 429 sooner. Instead of giving up, requests are
+    spaced by ``interval``: a 429 doubles it (up to ``max_interval``, or the
+    server's ``Retry-After`` when larger) and the request is retried while the
+    caller's deadline allows; each success shortens it by ``decay`` down to
+    ``min_interval``. Slower, but the backend still contributes.
+    """
+
+    def __init__(
+        self,
+        min_interval: float = 1.0,
+        max_interval: float = 16.0,
+        decay: float = 0.85,
+    ) -> None:
+        self.min_interval = min_interval
+        self.max_interval = max_interval
+        self.decay = decay
+        self.interval = min_interval
+        self._next_at = 0.0
+        self._lock = threading.Lock()
+
+    def reserve(self) -> float:
+        """Claim the next send slot; return how long the caller must wait."""
+        with self._lock:
+            now = time.monotonic()
+            start = max(now, self._next_at)
+            self._next_at = start + self.interval
+            return start - now
+
+    def on_success(self) -> None:
+        with self._lock:
+            self.interval = max(self.min_interval, self.interval * self.decay)
+
+    def on_throttle(self, retry_after_s: float | None = None) -> float:
+        """Back off after a 429; return the wait before the retry."""
+        with self._lock:
+            self.interval = min(self.max_interval, self.interval * 2)
+            wait = self.interval
+            if isinstance(retry_after_s, (int, float)) and retry_after_s > wait:
+                wait = min(float(retry_after_s), self.max_interval * 4)
+            self._next_at = max(self._next_at, time.monotonic() + wait)
+            return wait
+
+    def reset(self) -> None:
+        with self._lock:
+            self.interval = self.min_interval
+            self._next_at = 0.0
+
+
+# One pacer per backend that throttles per key, shared by every search in
+# the process (concurrent searches share the key's rate limit).
+_ADAPTIVE_PACERS: dict[str, AdaptivePacer] = {
+    "SemanticScholar": AdaptivePacer(min_interval=1.0, max_interval=16.0),
+}
+# Retries of one request after 429, each spaced by the pacer.
+_ADAPTIVE_MAX_RETRIES = 4
 
 
 def _collapse_year_queries(
@@ -1245,7 +1352,14 @@ class SciLExAdapter:
             if remaining is not None:
                 configured_timeout = float(kwargs.get("timeout", 30.0))
                 kwargs["timeout"] = max(0.01, min(configured_timeout, remaining))
-            response = original_get(url, **kwargs)
+            pacer = _ADAPTIVE_PACERS.get(api_name)
+            if pacer is None:
+                response = original_get(url, **kwargs)
+            else:
+                response = _paced_get(
+                    pacer, api_name, original_get, url, kwargs,
+                    cancel_event=cancel_event, deadline_at=deadline_at,
+                )
             if response_observer is not None:
                 response_observer(api_name, response)
             if api_name == "OpenAlex" and getattr(response, "status_code", None) == 429:

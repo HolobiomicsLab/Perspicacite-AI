@@ -246,3 +246,85 @@ def test_openalex_429_warning_carries_credit_headers_and_sets_cooldown():
     finally:
         with sx._BACKEND_COOLDOWNS_LOCK:
             sx._BACKEND_COOLDOWNS.pop("OpenAlex", None)
+
+
+# --- adaptive pacing (Semantic Scholar) --------------------------------------
+
+import threading as _threading  # noqa: E402
+import time as _time  # noqa: E402
+from types import SimpleNamespace as _NS  # noqa: E402
+
+from perspicacite.search import scilex_adapter as _sa  # noqa: E402
+
+
+def _resp(code, retry_after=None):
+    headers = {} if retry_after is None else {"retry-after": str(retry_after)}
+    return _NS(status_code=code, headers=headers)
+
+
+def test_pacer_doubles_on_throttle_and_decays_on_success():
+    p = _sa.AdaptivePacer(min_interval=1.0, max_interval=8.0, decay=0.5)
+    assert p.on_throttle() == 2.0
+    assert p.on_throttle() == 4.0
+    p.on_throttle(); p.on_throttle()
+    assert p.interval == 8.0  # capped
+    p.on_success()
+    assert p.interval == 4.0
+    for _ in range(10):
+        p.on_success()
+    assert p.interval == 1.0  # floor
+
+
+def test_pacer_honours_a_longer_retry_after():
+    p = _sa.AdaptivePacer(min_interval=1.0, max_interval=4.0)
+    assert p.on_throttle(retry_after_s=10) == 10.0
+
+
+def test_paced_get_retries_429_until_success(monkeypatch):
+    pacer = _sa.AdaptivePacer(min_interval=0.0, max_interval=0.01)
+    pacer.interval = 0.0
+    replies = iter([_resp(429), _resp(429), _resp(200)])
+    calls = []
+
+    def send(url, **kw):
+        calls.append(url)
+        return next(replies)
+
+    out = _sa._paced_get(pacer, "SemanticScholar", send, "u", {}, cancel_event=_threading.Event(), deadline_at=None)
+    assert out.status_code == 200
+    assert len(calls) == 3
+
+
+def test_paced_get_returns_the_429_when_retries_run_out(monkeypatch):
+    monkeypatch.setattr(_sa, "_ADAPTIVE_MAX_RETRIES", 2)
+    pacer = _sa.AdaptivePacer(min_interval=0.0, max_interval=0.001)
+    calls = []
+
+    def send(url, **kw):
+        calls.append(url)
+        return _resp(429)
+
+    out = _sa._paced_get(pacer, "SemanticScholar", send, "u", {}, cancel_event=_threading.Event(), deadline_at=None)
+    assert out.status_code == 429
+    assert len(calls) == 3
+
+
+def test_paced_get_stops_when_the_backoff_exceeds_the_deadline():
+    pacer = _sa.AdaptivePacer(min_interval=1.0, max_interval=16.0)
+    calls = []
+
+    def send(url, **kw):
+        calls.append(url)
+        return _resp(429)
+
+    deadline = _time.monotonic() + 1.5
+    t0 = _time.monotonic()
+    out = _sa._paced_get(pacer, "SemanticScholar", send, "u", {}, cancel_event=_threading.Event(), deadline_at=deadline)
+    assert out.status_code == 429
+    assert _time.monotonic() - t0 < 1.5
+    assert len(calls) == 1
+
+
+def test_semantic_scholar_has_a_pacer_and_openalex_does_not():
+    assert "SemanticScholar" in _sa._ADAPTIVE_PACERS
+    assert "OpenAlex" not in _sa._ADAPTIVE_PACERS

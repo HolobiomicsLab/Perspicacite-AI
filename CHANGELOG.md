@@ -56,6 +56,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a proven-clean KB.
 
 ### Added
+- Semantic Scholar pacing adapts to throttling: a 429 doubles the gap between requests (up to
+  16 s, or `Retry-After`) and the request is retried within the collection deadline; successes
+  shorten the gap again. A key shared with another consumer now gives slower results instead of none.
 - `databases=["valency"]` queries Valency (https://www.valency.io/) through its MCP server
   (`semantic_search_papers`, bearer token in `keys.valency` / `VALENCY_API_KEY`). The provider
   is opt-in: domain routing never selects it, so its small free quota is spent only on request.
