@@ -9,7 +9,7 @@ or existing KB.
 
 ## Prerequisites
 
-- SciLEx installed: `uv pip install -e ".[scilex]"`
+- SciLEx installed: `uv sync --extra scilex`
 - A `config.yml` with an LLM key (for `--screen llm`) and `keys.contact_email`
   (or `PERSPICACITE_CONTACT_EMAIL` in the environment)
 - The server does not need to be running — `search-to-kb` is a standalone command
@@ -207,7 +207,7 @@ perspicacite -c config.yml search-to-kb \
 It needs the browser extra, which is **not** part of the default install:
 
 ```bash
-uv pip install -e ".[browser]" --inexact
+uv sync --extra browser   # name your other extras too, e.g. --extra scilex
 uv run playwright install chromium
 ```
 

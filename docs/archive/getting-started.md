@@ -64,7 +64,7 @@ PERSPICACITE_CONTACT_EMAIL=you@example.org   # replace: placeholder addresses co
 > `keys:` block of `config.yml`. Any of the three is fine — pick whichever fits
 > your secret-management style. `uv run perspicacite -c config.yml keys` lists
 > where each key comes from, never its value. Full list of keys and their
-> variables: [`docs/reference/config.md`](reference/config.md#keys).
+> variables: [`docs/reference/config.md`](../reference/config.md#keys).
 >
 > For offline / mocked-LLM development, set
 > `PERSPICACITE_ALLOW_MISSING_LLM_KEYS=1` to bypass the startup preflight.
@@ -86,7 +86,7 @@ keys:
 ```
 
 All other config values have sensible defaults. See
-[`docs/reference/config.md`](reference/config.md) for the full schema.
+[`docs/reference/config.md`](../reference/config.md) for the full schema.
 
 ---
 
@@ -191,11 +191,11 @@ curl -sN -X POST http://localhost:8000/api/chat \
 
 ## What to read next
 
-- [concepts/knowledge-bases.md](concepts/knowledge-bases.md) — understand KB storage
+- [concepts/knowledge-bases.md](../concepts/knowledge-bases.md) — understand KB storage
   and multi-KB routing
-- [concepts/rag-modes.md](concepts/rag-modes.md) — choose the right mode for your
+- [concepts/rag-modes.md](../concepts/rag-modes.md) — choose the right mode for your
   question type
-- [guides/ingest-bibtex.md](guides/ingest-bibtex.md) — BibTeX import in depth
-- [guides/search-to-kb.md](guides/search-to-kb.md) — build a KB from a literature
+- [guides/ingest-bibtex.md](../guides/ingest-bibtex.md) — BibTeX import in depth
+- [guides/search-to-kb.md](../guides/search-to-kb.md) — build a KB from a literature
   search without a pre-existing `.bib`
-- [reference/config.md](reference/config.md) — full configuration reference
+- [reference/config.md](../reference/config.md) — full configuration reference

@@ -249,7 +249,7 @@ class RAGRequest(BaseModel):
     # strong instruction-tuned embedders (Qwen3, codestral-embed, OpenAI-3-large)
     # are hurt by both. A single server hosting mixed-strength KBs can flip these
     # per request instead of needing one server per profile.
-    # See docs/embedding_reranker_policy.md.
+    # See docs/concepts/embeddings-and-reranking.md.
     use_hybrid: bool | None = Field(
         default=None,
         description=(

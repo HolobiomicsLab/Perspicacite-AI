@@ -1,75 +1,67 @@
-# Perspicacité — Documentation
+# Perspicacité
 
-Perspicacité is a local-first RAG framework for searching, understanding, and
-organizing academic literature. It exposes a web UI, a REST API, a CLI, and an MCP
-server — all backed by the same retrieval and reasoning engine.
+Perspicacité is a literature research assistant that runs on your own machine. It searches
+scholarly databases (Semantic Scholar, OpenAlex, PubMed, Europe PMC, arXiv and others), builds
+knowledge bases from what you find or from your own references (BibTeX, DOIs, Zotero, local
+PDFs), and answers research questions from those papers.
 
-## Where to start
+You can use it from a web app, from the command line, through a REST API, or as an MCP server
+that AI agents call directly: Claude Code, Codex, VS Code, Cursor, Claude Desktop and any other
+MCP client. All four surfaces share the same retrieval and answer engine.
 
-- **New here?** Read [getting-started.md](getting-started.md) — install, configure,
-  create your first KB, and ask your first question in under ten minutes.
-- **Want to understand the design?** Read [VISION.md](VISION.md) — the problem this
-  project addresses, the design philosophy, and the architecture overview.
-- **Looking for a specific feature?** Browse the sections below.
+## Where to go
 
----
+**Start.** Install Perspicacité, build a first knowledge base and ask a first question:
+[Installation](start/installation.md), [First knowledge base](start/first-knowledge-base.md),
+[First question](start/first-question.md).
 
-## Documentation sections
+**Use it from an AI agent.** Connect your agent harness to the running server
+([Claude Code](start/harnesses/claude-code.md), [Codex](start/harnesses/codex.md),
+[VS Code](start/harnesses/vscode.md), [Cursor](start/harnesses/cursor.md),
+[Claude Desktop](start/harnesses/claude-desktop.md), [others](start/harnesses/other.md)),
+then follow the [agent guide](guides/agents.md).
 
-### Concepts
+**Reference.** Every MCP tool, CLI command, REST endpoint and configuration key, generated from
+the code: [MCP tools](reference/mcp-tools.md), [CLI](reference/cli.md),
+[REST API](reference/rest-api.md), [Configuration](reference/configuration.md).
 
-Background reading for understanding how Perspicacité works internally.
+## What makes it different
 
-| File | What it covers |
-|------|---------------|
-| [concepts/knowledge-bases.md](concepts/knowledge-bases.md) | What a KB is, how to create one, multi-KB routing |
-| [concepts/rag-modes.md](concepts/rag-modes.md) | The six RAG modes and when to use each |
-| [concepts/capsules.md](concepts/capsules.md) | Per-paper capsule structure: figures, references, code, SI |
-| [concepts/provenance.md](concepts/provenance.md) | How the retrieval trace is built, where it lives, how to export it |
-| [concepts/citation-graph.md](concepts/citation-graph.md) | Snowball walks, OpenAlex + Semantic Scholar fallback, arXiv handling |
+- **Answers traced to papers.** Each answer lists the passages it used and the paper each
+  passage comes from, with the content level that was reached (structured full text, PDF text
+  or abstract only). The retrieval trace is stored with the conversation and can be exported.
+  See [Provenance](concepts/provenance.md).
+- **Local-first.** Knowledge bases (ChromaDB), conversations (SQLite) and cached PDFs stay on
+  your disk. The calls that leave your machine are the ones to the LLM provider you choose and
+  to the literature databases you search. The default embedding model runs locally and needs no
+  key.
+- **Six RAG modes.** `basic`, `advanced`, `deep_research`, `agentic`, `literature_survey` and
+  `contradiction` trade latency for depth. See [RAG modes](concepts/rag-modes.md).
+- **Warnings instead of silent empty results.** When a database is rate-limited, out of quota,
+  missing a key or not configured, the result says so in a `warnings` list. An agent can tell
+  "no paper matches" from "the database did not answer". See
+  [Search backends](reference/search-backends.md).
 
-### Guides
+## Family
 
-Step-by-step walkthroughs for common tasks.
+Perspicacité is part of the [HolobiomicsLab](https://holobiomicslab.cnrs.fr/) agentic science
+tools:
 
-| File | What it covers |
-|------|---------------|
-| [guides/ingest-bibtex.md](guides/ingest-bibtex.md) | Import a `.bib` file into a knowledge base |
-| [guides/search-to-kb.md](guides/search-to-kb.md) | The search → screen → ingest workflow |
-| [guides/expand-via-citations.md](guides/expand-via-citations.md) | Growing a KB by following citations |
-| [guides/zotero-integration.md](guides/zotero-integration.md) | Pushing papers to Zotero, building KBs from collections |
-| [guides/obsidian-export.md](guides/obsidian-export.md) | Exporting a KB as an Obsidian Markdown vault |
-| [guides/institutional-pdf-access.md](guides/institutional-pdf-access.md) | Browser cookie flow for paywalled PDFs |
+- [Studium](https://github.com/HolobiomicsLab/Studium): adaptive teaching built from a corpus.
+- [ASB](https://github.com/HolobiomicsLab/asb-skill-collections) (Agentic Science Builder):
+  evidence-grounded skill collections and the provenance of agent runs. ASB calls Perspicacité
+  over MCP to ground skills in the literature.
+- [Indicium](https://github.com/HolobiomicsLab/indicium): typed scientific claims. The
+  claim-graph tools in Perspicacité need the `indicium` package, which is not yet published as
+  an installable package.
 
-### Reference
+## Other pages
 
-Exact interface specifications: flags, endpoints, tool signatures, config keys.
-
-| File | What it covers |
-|------|---------------|
-| [reference/cli.md](reference/cli.md) | All `perspicacite <subcommand>` calls and their flags |
-| [reference/rest-api.md](reference/rest-api.md) | REST endpoints, request/response shapes |
-| [reference/mcp-tools.md](reference/mcp-tools.md) | The 32 MCP tools |
-| [reference/config.md](reference/config.md) | `config.yml` schema with all fields and defaults |
-| [reference/paper-source-enum.md](reference/paper-source-enum.md) | All `PaperSource` values and when each is used |
-
-### Development
-
-For contributors and people extending the codebase.
-
-| File | What it covers |
-|------|---------------|
-| [development/contributing.md](development/contributing.md) | Dev-loop setup, CLA workflow |
-| [development/architecture.md](development/architecture.md) | Code tour of the layered source tree |
-| [development/testing.md](development/testing.md) | How to run pytest, unit vs integration, API-key gates |
-| [development/superpowers-workflow.md](development/superpowers-workflow.md) | How the brainstorm→spec→plan→subagent cycle works |
-
----
-
-## Quick links
-
-- [README](../README.md) — project overview and quick start
-- [VISION.md](VISION.md) — framework vision and design philosophy
-- [CONTRIBUTING.md](../CONTRIBUTING.md) — contributor agreement and CLA workflow
-- [MANUAL_QA.md](../MANUAL_QA.md) — manual QA checklist for UI features
-- [ROADMAP.md](../ROADMAP.md) — high-level roadmap
+- Concepts: [knowledge bases](concepts/knowledge-bases.md),
+  [embeddings and reranking](concepts/embeddings-and-reranking.md),
+  [capsules](concepts/capsules.md), [citation graph](concepts/citation-graph.md)
+- Guides: [BibTeX import](guides/ingest-bibtex.md), [search to KB](guides/search-to-kb.md),
+  [Zotero](guides/zotero-integration.md), [PDF extraction](guides/pdf-extraction.md),
+  [institutional PDF access](guides/institutional-pdf-access.md)
+- [Development](development/contributing.md): contributing, architecture, tests
+- [Archive](https://github.com/HolobiomicsLab/Perspicacite-AI/tree/main/docs/archive): dated notes in the repository, not maintained

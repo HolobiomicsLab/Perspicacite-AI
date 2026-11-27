@@ -175,7 +175,7 @@ def _json_ok(data: dict[str, Any]) -> str:
     Carries both ``success: true`` (canonical, will remain) and
     ``ok: true`` (deprecated alias for backwards compat with
     pre-v3.x downstream clients). Plan to drop ``ok`` after the
-    Scriptorium-v0.13 migration completes — see docs/MCP.md.
+    Scriptorium-v0.13 migration completes — see docs/guides/agents.md.
     """
     return json.dumps(
         {"success": True, "ok": True, **data},
@@ -1159,7 +1159,7 @@ async def get_paper_references(
 
 # Embedding families strong enough that a general cross-encoder reranker and a
 # BM25 hybrid blend tend to HURT rather than help (the embedder already produces
-# a near-perfect top-k). See docs/embedding_reranker_policy.md. Heuristic
+# a near-perfect top-k). See docs/concepts/embeddings-and-reranking.md. Heuristic
 # substring match on the embedding model id — conservative: anything not matched
 # is treated as a "standard" embedder where rerank + hybrid help.
 _STRONG_EMBEDDING_MARKERS = (
@@ -1171,7 +1171,7 @@ _STRONG_EMBEDDING_MARKERS = (
 def _retrieval_hint(embedding_model: str) -> dict:
     """Derive a reranker/hybrid recommendation from the KB's embedding model.
 
-    Heuristic, backed by docs/embedding_reranker_policy.md: strong
+    Heuristic, backed by docs/concepts/embeddings-and-reranking.md: strong
     instruction-tuned / large API embedders should NOT be reranked or
     BM25-blended; weaker local embedders (MiniLM, base BGE, SPECTER2, PubMedBERT)
     benefit from both.
@@ -1902,7 +1902,7 @@ async def generate_report(
             None = server default. False = no rerank. Set False for the same
             strong-embedder KBs (see retrieval_hint.recommended_reranker). Both
             help weak embedders (MiniLM) and hurt strong ones — see
-            docs/embedding_reranker_policy.md.
+            docs/concepts/embeddings-and-reranking.md.
 
     Returns:
         JSON object with the following keys:

@@ -233,7 +233,7 @@ rag_modes:
   # Cross-encoder model used for result reranking across all RAG modes.
   # Any HuggingFace cross-encoder compatible with sentence-transformers works here.
   # L-12 is the published default: paired with the local all-MiniLM-L6-v2 embedder a
-  # cross-encoder adds ~+10pp NDCG@10 on SciFact dev (docs/embedding_reranker_policy.md).
+  # cross-encoder adds ~+10pp NDCG@10 on SciFact dev (docs/concepts/embeddings-and-reranking.md).
   reranker_model: "cross-encoder/ms-marco-MiniLM-L-12-v2"
 
   basic:

@@ -12,10 +12,11 @@ This policy covers the `perspicacite` Python package (this repository). It does 
 
 | Version | Supported |
 |---------|-----------|
-| 2.x (current) | Yes |
+| 2.1.x (current) | Yes |
+| 2.0.x | No |
 | < 2.0 | No |
 
-The current package version is `2.0.0` (see `pyproject.toml`). Only the latest release on the `main` branch receives security fixes.
+The current version is in `pyproject.toml` and [`CHANGELOG.md`](../CHANGELOG.md). Only the latest release receives security fixes.
 
 ## Reporting a vulnerability
 

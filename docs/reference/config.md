@@ -367,7 +367,7 @@ Credentials are read from the environment at call time; their variables are list
 
 ## Related topics
 
-- [getting-started.md](../getting-started.md) — minimal config to get started
+- [Installation](../start/installation.md) — minimal config to get started
 - [guides/institutional-pdf-access.md](../guides/institutional-pdf-access.md) —
   `pdf_download.cookies_path` setup
 - [guides/zotero-integration.md](../guides/zotero-integration.md) — `zotero.*` config

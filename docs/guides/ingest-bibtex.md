@@ -75,16 +75,16 @@ table with `content_type: "none"` and are not embedded.
 perspicacite -c config.yml add-to-kb my-kb --from-bibtex more-refs.bib
 
 # Via REST API (synchronous, small sets)
-curl -X POST http://localhost:5468/api/kb/my-kb/bibtex \
+curl -X POST http://127.0.0.1:8000/api/kb/my-kb/bibtex \
   -H "Content-Type: application/json" \
   -d '{"bibtex": "<bib content as string>"}'
 
 # Via REST API (asynchronous, recommended for > 20 papers)
-curl -X POST http://localhost:5468/api/kb/my-kb/bibtex/async \
+curl -X POST http://127.0.0.1:8000/api/kb/my-kb/bibtex/async \
   -H "Content-Type: application/json" \
   -d '{"bibtex": "<bib content as string>"}'
 # → {"job_id": "..."}
-# Then poll: curl -sN http://localhost:5468/api/jobs/<job_id>/events
+# Then poll: curl -sN http://127.0.0.1:8000/api/jobs/<job_id>/events
 ```
 
 Duplicate DOIs are detected at the KB level and skipped — safe to re-run with
@@ -98,7 +98,7 @@ Papers behind a paywall with no open-access version are stored as abstracts. To 
 them via institutional access, set up browser cookie export:
 
 ```bash
-uv pip install -e ".[cookies]"
+uv sync --extra cookies
 perspicacite import-browser-cookies \
   --browser brave \
   --domain nature.com \
@@ -125,7 +125,7 @@ walkthrough.
 
 ```bash
 # Paper count, chunk count, year distribution, source breakdown
-curl http://localhost:5468/api/kb/my-kb/stats
+curl http://127.0.0.1:8000/api/kb/my-kb/stats
 
 # List papers (JSON)
 perspicacite list-kb --json

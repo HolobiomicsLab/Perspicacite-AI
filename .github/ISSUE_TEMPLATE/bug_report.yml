@@ -1,0 +1,88 @@
+name: Bug report
+description: Report a defect in Perspicacité
+title: "[Bug] "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. **Never paste an API key, token or `.env` content.**
+        `perspicacite keys` prints where each credential comes from without its value;
+        that output is safe to share. Security issues go to the security policy, not here.
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: One or two sentences on what went wrong.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The command, MCP tool call or UI action, with its arguments.
+      placeholder: |
+        1. uv run perspicacite -c config.yml search-to-kb --query "..." --kb test
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behaviour
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behaviour
+      description: Error messages, stack traces and any `warnings` list returned by the tool, verbatim.
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Perspicacité version
+      description: Output of `perspicacite version`.
+    validations:
+      required: true
+  - type: dropdown
+    id: interface
+    attributes:
+      label: Interface
+      multiple: true
+      options:
+        - MCP (agent harness)
+        - Web UI (Next.js)
+        - REST API
+        - CLI
+    validations:
+      required: true
+  - type: input
+    id: harness
+    attributes:
+      label: Agent harness, if MCP
+      placeholder: Claude Code 2.x, Codex CLI, Cursor, ...
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      value: |
+        OS:
+        Python:
+        LLM provider/model:
+        Install method (uv / pip / other):
+        SciLEx extra installed (yes / no):
+      render: text
+  - type: textarea
+    id: keys
+    attributes:
+      label: Credential sources (optional)
+      description: Output of `perspicacite -c config.yml keys`. It shows sources only, never values.
+      render: text
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Log lines (only the `[error]` lines of the structured log), config diffs, screenshots.

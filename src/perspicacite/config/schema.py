@@ -780,7 +780,7 @@ class RAGModesConfig(BaseModel):
             "(SciFact dev: ms-marco CE −1.4pp / bge-reranker-v2-m3 −1.0pp on "
             "Qwen3-8B full; up to −4.7pp on QADS-masked vectors). Keep ON for "
             "weak local embedders like all-MiniLM-L6-v2, where CE adds ~+10pp. "
-            "See docs/embedding_reranker_policy.md."
+            "See docs/concepts/embeddings-and-reranking.md."
         ),
     )
 

@@ -109,7 +109,7 @@ Publisher API keys are passed as kwargs; missing keys skip that source gracefull
 
 ### PDF extraction backends
 
-PDF **text** is always extracted with PyMuPDF (`fitz`) → `pdfplumber` fallback (`pipeline/parsers/pdf.py`) — fast, default, on every ingest. **Structured tables + figures** are an opt-in advanced layer via **docling**, off by default (`knowledge_base.docling_extract_tables_figures`, guarded by `docling_max_pages` / `docling_timeout_s`; needs `uv sync --extra docling`). When enabled on the local-file ingest path, docling adds `content_type="table"` chunks on top of the fitz text; if docling is absent / oversized / times out, the text is unaffected. docling is CPU-bound (~min/page) and the MPS/GPU path is unusable on Apple Silicon. Full details: [docs/pdf-extraction-docling.md](docs/pdf-extraction-docling.md).
+PDF **text** is always extracted with PyMuPDF (`fitz`) → `pdfplumber` fallback (`pipeline/parsers/pdf.py`) — fast, default, on every ingest. **Structured tables + figures** are an opt-in advanced layer via **docling**, off by default (`knowledge_base.docling_extract_tables_figures`, guarded by `docling_max_pages` / `docling_timeout_s`; needs `uv sync --extra docling`). When enabled on the local-file ingest path, docling adds `content_type="table"` chunks on top of the fitz text; if docling is absent / oversized / times out, the text is unaffected. docling is CPU-bound (~min/page) and the MPS/GPU path is unusable on Apple Silicon. Full details: [docs/guides/pdf-extraction.md](docs/guides/pdf-extraction.md).
 
 ### Retrieval
 
@@ -129,7 +129,7 @@ FastAPI app is defined in [src/perspicacite/web/app.py](src/perspicacite/web/app
 
 ### MCP Server
 
-Defined in [src/perspicacite/mcp/server.py](src/perspicacite/mcp/server.py) using `fastmcp`. It has its own `MCPState` singleton (separate from `AppState`) and is mounted at `/mcp` by the CLI. Tool usage patterns are documented in [docs/perspicacite_skills.md](docs/perspicacite_skills.md) (and the live `get_usage_guide` tool is the source of truth).
+Defined in [src/perspicacite/mcp/server.py](src/perspicacite/mcp/server.py) using `fastmcp`. It has its own `MCPState` singleton (separate from `AppState`) and is mounted at `/mcp` by the CLI. Tool usage patterns are documented in [docs/guides/agents.md](docs/guides/agents.md) (and the live `get_usage_guide` tool is the source of truth).
 
 The claim/standardization tool `extract_claims_from_passages` needs the [`indicium`](../indicium) standard package (typed claims: Bucur 5-slot SuperPattern + ECO/CiTO/SEPIO; SHACL-validated). It degrades with a clear error when it is absent, which is the normal state for anyone outside the lab. `export_astra` has no private dependency: it projects a claim set onto an ASTRA Analysis via the vendored `provenance/astra_min.py`, and reports any claim it could not ground in a DOI or artifact instead of emitting it without evidence.
 
@@ -183,7 +183,7 @@ Topic-specific development rules live in `docs/rules/` (git-ignored). Read the r
 uv run perspicacite -c config.yml serve
 ```
 
-The MCP server is at `http://localhost:8000/mcp`. Tool reference: [docs/perspicacite_skills.md](docs/perspicacite_skills.md).
+The MCP server is at `http://localhost:8000/mcp`. Tool reference: [docs/guides/agents.md](docs/guides/agents.md).
 
 ## Development Log
 

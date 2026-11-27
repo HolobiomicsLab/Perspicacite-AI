@@ -37,6 +37,6 @@ def test_slow_mcp_tool_docstring_mentions_latency(tool_name):
     doc = inspect.getdoc(fn) or ""
     assert "Latency" in doc, (
         f"{tool_name} docstring must mention 'Latency' so LLM clients "
-        "can budget timeouts. See docs/MCP.md.\n"
+        "can budget timeouts. See docs/guides/agents.md.\n"
         f"Current docstring:\n{doc[:200]}"
     )

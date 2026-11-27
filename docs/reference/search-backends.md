@@ -2,7 +2,7 @@
 
 This page covers what each `search_literature` database needs, what its free tier allows,
 and how to read an empty result. It is the living reference. The dated pages
-`docs/rate-limit-handling-2026-05-14.md` and `docs/provider-matrix-status-2026-05-14.md`
+`docs/archive/rate-limit-handling-2026-05-14.md` and `docs/archive/provider-matrix-status-2026-05-14.md`
 are snapshots about LLM providers, not search backends.
 
 ## Reading an empty result

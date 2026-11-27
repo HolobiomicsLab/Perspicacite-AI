@@ -26,7 +26,8 @@ zotero:
   enabled: true
   library_id: "0000000"   # your user or group library ID
   library_type: "user"    # "user" or "group"
-  base_url: "https://api.zotero.org"  # default; change for local desktop API
+  # base_url: ""         # "" = cloud API (api.zotero.org); the default is the
+                          # desktop app's local API, http://localhost:23119/api
 ```
 
 Environment variables override `config.yml` (`zotero.api_key` is still read
@@ -58,7 +59,7 @@ await push_to_zotero(
 ### Via REST API
 
 ```bash
-curl -X POST http://localhost:5468/api/zotero/push \
+curl -X POST http://127.0.0.1:8000/api/zotero/push \
   -H "Content-Type: application/json" \
   -d '{"dois": ["10.1038/s41586-023-06924-6"], "attach_pdf": true}'
 ```
@@ -66,7 +67,7 @@ curl -X POST http://localhost:5468/api/zotero/push \
 ### Check Zotero status
 
 ```bash
-curl http://localhost:5468/api/zotero/status
+curl http://127.0.0.1:8000/api/zotero/status
 # → {"connected": true, "library_id": "0000000", "library_type": "user"}
 ```
 
@@ -84,7 +85,7 @@ curl http://localhost:5468/api/zotero/status
 
 ## Building KBs from Zotero collections
 
-The `build_kbs_from_zotero` MCP tool (or REST `POST /api/zotero-ingest/build-kbs/async`)
+The `build_kbs_from_zotero` MCP tool (or REST `POST /api/zotero/build-kbs/async`)
 creates one KB per top-level Zotero collection in your library:
 
 ```python
@@ -96,18 +97,19 @@ await build_kbs_from_zotero(
 Before committing, preview what KBs would be created:
 
 ```bash
-curl "http://localhost:5468/api/zotero-ingest/plan"
-# → {"collections": [{"name": "Diamond Sensors", "item_count": 24}, ...]}
+curl -s "http://127.0.0.1:8000/api/zotero/plan" > plan.json
+# → {"library_name": "...", "plan": [{...one entry per top-level collection...}]}
 ```
 
-Then trigger the build:
+Edit `plan.json` to drop collections you do not want, then send the plan back to start the
+build:
 
 ```bash
-curl -X POST "http://localhost:5468/api/zotero-ingest/build-kbs/async" \
+curl -s -X POST "http://127.0.0.1:8000/api/zotero/build-kbs/async" \
   -H "Content-Type: application/json" \
-  -d '{"library_id": "0000000"}'
-# → {"job_id": "..."}
-# Poll: curl -sN http://localhost:5468/api/jobs/<job_id>/events
+  -d @plan.json
+# → {"job_id": "...", "sse_url": "/api/jobs/<job_id>/events"}
+# Poll: curl -sN http://127.0.0.1:8000/api/jobs/<job_id>/events
 ```
 
 Each collection becomes one KB named after the collection (sanitized to

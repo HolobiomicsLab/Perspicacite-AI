@@ -70,6 +70,18 @@ dev = [
     "mypy>=1.12.0",
     "pre-commit>=3.8.0",
 ]
+# Documentation site (mkdocs.yml). Exact pins so `mkdocs build --strict`
+# gives the same result locally and in .github/workflows/docs.yml.
+#
+# Install with:
+#   uv pip install -e ".[docs]"
+#   python scripts/docs/generate.py && mkdocs serve
+docs = [
+    "mkdocs==1.6.1",
+    "mkdocs-material==9.7.7",
+    "pymdown-extensions==12.3",
+    "mike==2.2.0",
+]
 # SciLEx (Science Literature Exploration) — multi-database systematic-
 # review toolkit from the Wimmics group at Inria. Crawlers + aggregators
 # for Semantic Scholar / OpenAlex / PubMed / arXiv / HAL / DBLP / IEEE /

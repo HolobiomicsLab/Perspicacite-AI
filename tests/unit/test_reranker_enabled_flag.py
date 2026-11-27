@@ -3,7 +3,7 @@
 Context (2026-05-28): a general cross-encoder reranker DEMOTES already-correct
 top hits from strong instruction-tuned embedders (Qwen3-Embedding, OpenAI
 text-embedding-3-large, codestral-embed). The reranker_enabled flag lets such
-configs turn reranking off. See docs/embedding_reranker_policy.md.
+configs turn reranking off. See docs/concepts/embeddings-and-reranking.md.
 """
 from __future__ import annotations
 

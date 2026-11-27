@@ -12,7 +12,7 @@ answer quality.
 |------|-----------|-------------|----------|-------------------|
 | Basic | `basic` | Single hybrid retrieval + synthesis | Well-curated KB, quick factual questions | 1 |
 | Advanced | `advanced` | Query expansion + WRRF fusion + reranking | Broader KB search, precision over recall | 2-3 |
-| Profound | `profound` | Multi-cycle (up to 3 iterations) with self-evaluation | Complex questions, contradictory evidence | 3-5 |
+| Deep research | `deep_research` (alias `profound`) | Multi-cycle (up to 3 iterations) with self-evaluation | Complex questions, contradictory evidence | 3-5 |
 | Agentic | `agentic` | Intent-based agent with tool use, up to 5 iterations | Questions needing live discovery beyond the KB | 5-15 |
 | Literature Survey | `literature_survey` | Broad search, theme clustering, AI recommendations | Mapping a research field, exploring a new topic | 10-50+ |
 | Contradiction | `contradiction` | Multi-paper claim clustering into agreement / disagreement / open | Comparing conflicting findings | 3-8 |
@@ -53,7 +53,7 @@ Use this when:
 
 ---
 
-## Profound
+## Deep research (`deep_research`, formerly `profound`)
 
 Profound mode runs up to 3 retrieval-synthesis cycles. After each cycle it evaluates
 the partial answer against the original question, identifies gaps, and generates
@@ -124,21 +124,23 @@ Use this when:
 
 ```bash
 perspicacite -c config.yml query "your question" --kb my-kb --mode basic
-# modes: basic | advanced | profound | contradiction
+# modes: basic | advanced | deep_research | contradiction
 ```
 
 (Literature Survey and Agentic modes are available via the REST API and web UI; the
-CLI `query` command covers basic, advanced, profound, and contradiction.)
+CLI `query` command covers basic, advanced, deep_research and contradiction.
+`profound` is still accepted as an alias of `deep_research`.)
 
 ### REST API
 
 ```bash
-curl -sN -X POST http://localhost:5468/api/chat \
+curl -sN -X POST http://127.0.0.1:8000/api/chat \
   -H "Content-Type: application/json" \
   -d '{"query": "your question", "kb_name": "my-kb", "mode": "literature_survey", "stream": true}'
 ```
 
-Mode values: `basic`, `advanced`, `profound`, `agentic`, `literature_survey`, `contradiction`.
+Mode values: `basic`, `advanced`, `deep_research`, `agentic`, `literature_survey`, `contradiction`
+(`profound` is accepted as an alias of `deep_research`).
 
 ### MCP
 

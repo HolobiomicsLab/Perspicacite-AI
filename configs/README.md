@@ -49,7 +49,7 @@ to the open local `all-MiniLM-L6-v2`.
 ## `embedders/` — embedding / retrieval presets
 
 Swap the KB embedding model (and matching reranker). See
-[`../docs/embedding-models.md`](../docs/embedding-models.md) for the benchmark table.
+[`../docs/guides/embedding-models.md`](../docs/guides/embedding-models.md) for the benchmark table.
 A KB must be **rebuilt** when you change its embedding model.
 
 | Preset | Embedding model | Notes |

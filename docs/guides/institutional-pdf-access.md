@@ -11,7 +11,7 @@ browser extension uses, applied server-side.
 
 - You are logged in to your institutional proxy or directly to publisher sites in
   your browser
-- The `cookies` extra is installed: `uv pip install -e ".[cookies]"`
+- The `cookies` extra is installed: `uv sync --extra cookies`
 - Supported browsers: Chrome, Brave, Firefox, Edge, Safari, Opera, Arc
 
 ---
@@ -86,11 +86,11 @@ in redirect chains. Listing specific domains is safer.
 uv run perspicacite -c config.yml serve
 
 # Test a paywalled DOI and check for a successful PDF download:
-curl -X POST http://localhost:5468/api/kb/my-kb/dois/async \
+curl -X POST http://127.0.0.1:8000/api/kb/my-kb/dois/async \
   -H "Content-Type: application/json" \
   -d '{"dois": ["10.1038/s41586-023-06924-6"]}'
 
-curl -sN "http://localhost:5468/api/jobs/<job_id>/events"
+curl -sN "http://127.0.0.1:8000/api/jobs/<job_id>/events"
 # Look for: {"pdf_download": {"attempted": 1, "success": 1, "failed": 0}}
 ```
 

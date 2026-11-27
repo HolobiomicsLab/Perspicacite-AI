@@ -1,6 +1,6 @@
-# GitHub repos + skill-bundles as KB sources — operator guide
+# GitHub repositories and skill bundles as KB sources
 
-Spec: [`docs/superpowers/specs/2026-05-15-github-skill-bundle-ingest-design.md`](superpowers/specs/2026-05-15-github-skill-bundle-ingest-design.md)
+Spec: [`docs/superpowers/specs/2026-05-15-github-skill-bundle-ingest-design.md`](https://github.com/HolobiomicsLab/Perspicacite-AI/blob/main/docs/superpowers/specs/2026-05-15-github-skill-bundle-ingest-design.md)
 
 ## Overview
 
@@ -61,7 +61,7 @@ Walks immediate subdirectories of `SOURCE_DIR`, treating each as a bundle.
 ## MCP tools
 
 Two tools are exposed on the FastMCP server. Both return the standard
-`{"success": true, ...}` envelope (see [`docs/MCP.md`](MCP.md)).
+`{"success": true, ...}` envelope (see [Using Perspicacité from an AI agent](agents.md#reading-results)).
 
 ```python
 # Bundle-aware ingest — auto-routes manifest + README DOIs.

@@ -14,7 +14,7 @@
 # and DEMOTES correct hits. Measured on Qwen3-8B (SciFact dev): ms-marco CE −1.4pp,
 # bge-reranker-v2-m3 −1.0pp; the same effect was previously seen on OpenAI 3-large
 # (bge-reranker −2.1pp). Rule: weak local embedder → rerank ON; strong external
-# embedder → rerank OFF. See docs/embedding_reranker_policy.md.
+# embedder → rerank OFF. See docs/concepts/embeddings-and-reranking.md.
 #
 # similarity_threshold: 0.0 — API embeddings score lower than MiniLM; the default
 # 0.7 would filter out nearly everything.
@@ -82,7 +82,7 @@ database:
 rag_modes:
   # Reranking DISABLED for this strong code embedder. A general cross-encoder
   # demotes correct hits from an already-near-perfect embedding top-20.
-  # See docs/embedding_reranker_policy.md §3 for the measured evidence.
+  # See docs/concepts/embeddings-and-reranking.md §3 for the measured evidence.
   reranker_enabled: false
   reranker_model: "cross-encoder/ms-marco-MiniLM-L-12-v2"   # ignored while disabled
 
@@ -91,7 +91,7 @@ rag_modes:
   # BM25 blend was only +0.6pp, while the balanced/LLM-chosen weights that
   # help MiniLM (~+3pp) HURT here (−1.4pp at 0.5, −3.7pp at 0.75 BM25). Advanced
   # mode lets the LLM pick the weight, which can land in the harmful zone — so
-  # pure vector is the safe choice. See docs/embedding_reranker_policy.md §4.
+  # pure vector is the safe choice. See docs/concepts/embeddings-and-reranking.md §4.
   basic:
     max_iterations: 1
     use_hybrid: false

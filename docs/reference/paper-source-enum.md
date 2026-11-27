@@ -78,4 +78,4 @@ if paper.source in (PaperSource.ARXIV, PaperSource.SEMANTIC_SCHOLAR):
   `SEMANTIC_SCHOLAR` values are assigned during cite-graph expansion
 - [concepts/provenance.md](../concepts/provenance.md) — where `source` appears in
   retrieval traces
-- [VISION.md](../VISION.md) — the design principle behind honest sourcing
+- [VISION.md](https://github.com/HolobiomicsLab/Perspicacite-AI/blob/main/docs/archive/VISION.md) — the design principle behind honest sourcing
