@@ -7,8 +7,8 @@ what happens during ingestion, and how to handle common issues.
 
 ## Prerequisites
 
-- Perspicacité installed and configured (`config.yml` with an LLM key and
-  `pdf_download.unpaywall_email`)
+- Perspicacité installed and configured: an LLM key and a contact e-mail
+  (`keys.contact_email` in `config.yml`, or `PERSPICACITE_CONTACT_EMAIL`)
 - A `.bib` file in standard BibTeX format
 
 No running server is required for `create-kb` — it runs as a standalone command.

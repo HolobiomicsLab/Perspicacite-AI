@@ -97,42 +97,51 @@ cp config.example.yml config.yml
 cp .env.example .env
 ```
 
-Edit `.env` to add at least one provider key. The CLI loads `.env` from the
-current working directory at startup; shell-exported variables override.
+Add the key of your LLM provider. Either put it in `.env` (the CLI loads
+`.env` from the current working directory at startup; shell-exported
+variables override it) or under `keys:` in `config.yml`. The environment
+wins over `config.yml`. Every line of `.env.example` is commented out:
+uncomment the one you need and paste the key after `=`; leave no placeholder
+text, which would be sent to the provider as a key.
 
 ```bash
 # choose the provider that matches config.yml's llm.default_provider
-ANTHROPIC_API_KEY=sk-ant-...
+# (anthropic in config.example.yml)
+ANTHROPIC_API_KEY=
 # or
-DEEPSEEK_API_KEY=sk-...
+DEEPSEEK_API_KEY=
 # or
-OPENROUTER_API_KEY=sk-or-v1-...   # config.yml ships with openrouter as default
+OPENROUTER_API_KEY=
 ```
 
-Edit `config.yml` only if you need a non-default provider. The key fields:
+The same keys in `config.yml` (full list: `docs/reference/config.md#keys`):
 
 ```yaml
 llm:
-  default_provider: "deepseek"   # one of: anthropic, deepseek, openai, openrouter
+  default_provider: "anthropic"   # one of: anthropic, deepseek, openai, openrouter, ...
 
-pdf_download:
-  unpaywall_email: "your@email.com"   # required for OA PDF discovery
+keys:
+  anthropic: ""                   # or ANTHROPIC_API_KEY in .env / the shell
+  contact_email: "you@example.com"  # replace: needed for OA PDF discovery and PubMed
+                                    # (or PERSPICACITE_CONTACT_EMAIL); example.com counts as unset
 ```
 
 **Verify:**
 
 ```bash
-# Key present in .env without echoing the secret
-grep -E "^(ANTHROPIC|DEEPSEEK|OPENROUTER|OPENAI)_API_KEY=" .env | wc -l
-# Expected: 1 or more
+# Names and sources only, never values
+uv run perspicacite -c config.yml keys
+# Expected: the key of llm.default_provider shows a source other than "unset"
 ```
 
 > **Embeddings note.** `config.yml` defaults to `embedding_model:
-> text-embedding-3-small` (OpenAI). Without `OPENAI_API_KEY`, the embedding
+> text-embedding-3-small` (OpenAI). Without an OpenAI key (`OPENAI_API_KEY` or
+> `keys.openai`), the embedding
 > layer transparently falls back to `all-MiniLM-L6-v2`
 > (sentence-transformers, local, ~80 MB). The fallback works fine but adds
 > ~3 s to first boot for model download/load. For full-speed embeddings,
-> add `OPENAI_API_KEY` to `.env` *in addition to* your chat-provider key, or
+> add `OPENAI_API_KEY` to `.env` (or `keys.openai` to `config.yml`) *in
+> addition to* your chat-provider key, or
 > set `knowledge_base.embedding_model: "all-MiniLM-L6-v2"` in `config.yml`
 > to skip OpenAI entirely.
 
@@ -196,7 +205,7 @@ curl -sN -X POST http://localhost:8000/api/kb/smoke/dois/async \
 
 | Symptom | Cause | Fix |
 |---------|-------|-----|
-| `LLM preflight failed: default_provider='X' but X_API_KEY is not set` | no provider key in shell or `.env` | add key to `.env` (CLI auto-loads) or `export X_API_KEY=...` |
+| `LLM preflight failed: default_provider='X' but X_API_KEY is not set` | no provider key in the shell, `.env` or `keys.<provider>` | add the key to `.env` (CLI auto-loads), `export X_API_KEY=...`, or set `keys.<provider>` in `config.yml`; `uv run perspicacite -c config.yml keys` shows each source |
 | Server starts but `/api/health` never responds | startup hung (e.g. sentence-transformers downloading first-run model) | watch `logs/web_app_*.log`; first start takes 30–60 s |
 | `pdf_cookies_missing` warning | paywalled-PDF fetches will fail | (warning only) run `perspicacite import-browser-cookies` if you need them |
 | `httpx` resolver conflict on `uv sync` | scilex pins httpx<0.28 vs fastmcp >=0.28 | already resolved via `[tool.uv] override-dependencies` — if you see it, run `uv sync --no-cache` |

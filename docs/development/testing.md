@@ -15,6 +15,22 @@ No external services, no API keys, no running server. Run fast; always run in CI
 uv run pytest tests/unit/ -v
 ```
 
+**Offline guard.** An autouse fixture in `tests/unit/conftest.py` (`_offline_socket_guard`)
+blocks every connection to a non-loopback address and every DNS lookup of a non-local name.
+A blocked attempt raises `RealNetworkAccessError` and fails the test at teardown, even when
+the code under test swallowed the error. Loopback, Unix sockets, `localhost`, `*.localhost`
+and `testserver` are allowed; tests marked `live` are exempt. Mock HTTP instead (`respx`,
+`httpx.MockTransport`, `monkeypatch`). A test that expects a blocked attempt can request the
+fixture by name and `clear()` the list it yields.
+
+**Credentials in tests.** Never read a real key. Set fake values with
+`monkeypatch.setenv("NCBI_API_KEY", "test-ncbi-key")` or pass a config with
+`keys: {ncbi: "test-ncbi-key"}`; resolve them through `perspicacite.config.credentials`
+(`get_credential`, `contact_email`, `download_kwargs`), never `os.environ` directly. A
+companion autouse fixture restores the active config after each test.
+`tests/unit/test_credentials_docs_drift.py` fails when `config.example.yml`,
+`.env.example` or the Keys tables in `docs/reference/` drift from the registry.
+
 Unit tests cover:
 - Config parsing and validation (`config/schema.py`)
 - Paper model validation and PaperSource enum
@@ -29,7 +45,8 @@ Unit tests cover:
 Require at least one live API key. Marked with `@pytest.mark.live`.
 
 ```bash
-# Run all integration tests (requires keys set in .env)
+# Run all integration tests (keys in the shell environment; export them, or run
+# from a shell that sourced .env — pytest does not load .env itself)
 uv run pytest tests/integration/ -v
 
 # Skip tests requiring live keys (safe for offline dev)
@@ -41,11 +58,14 @@ uv run pytest tests/ -m "not live" -v
 | Test group | Required key / condition |
 |-----------|--------------------------|
 | Embedding tests | `OPENAI_API_KEY` or a local embedding model |
-| LLM synthesis tests | `ANTHROPIC_API_KEY`, `DEEPSEEK_API_KEY`, or `OPENAI_API_KEY` |
-| Semantic Scholar fallback | `SS_API_KEY` (optional; tests run without it but at lower rate limit) |
+| Codestral embedding (`test_codestral_embed_live.py`) | `MISTRAL_API_KEY` |
+| LLM synthesis / provider matrix | `ANTHROPIC_API_KEY`, `DEEPSEEK_API_KEY`, `OPENAI_API_KEY` or `GOOGLE_API_KEY` (each provider skips without its key) |
+| Semantic Scholar fallback | `SEMANTIC_SCHOLAR_API_KEY` or `SCILEX_SEMANTIC_SCHOLAR_API_KEY` (optional; tests run without it but at lower rate limit) |
 | arXiv fetch | No key needed (arXiv is open) |
 | PMC JATS fetch | No key needed (Europe PMC is open) |
-| Zotero tests | `ZOTERO_API_KEY` + `PERSPICACITE_ZOTERO_LIBRARY_ID` |
+
+Key names follow the credential registry; see the Keys table in
+[`docs/reference/config.md`](../reference/config.md#keys).
 
 Tests that require keys check for them at the start of the test function and skip with
 a clear message if the key is not set.

@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 from typing import Any
 
+from perspicacite.config.credentials import is_placeholder_email
 from perspicacite.logging import get_logger
 from perspicacite.models.papers import Author, Paper, PaperSource
 
@@ -15,16 +16,6 @@ except Exception:
     Entrez = None  # type: ignore[assignment]
 
 logger = get_logger(__name__)
-
-_OBVIOUS_PLACEHOLDERS = {
-    "",
-    "user@example.com",
-    "you@example.com",
-    "your.email@domain.com",
-    "email@example.com",
-    "test@test.com",
-}
-
 
 class PubMedConfigError(RuntimeError):
     """Raised when PubMed adapter is misconfigured."""
@@ -155,21 +146,35 @@ class PubMedSearchAdapter:
             raise PubMedConfigError(
                 "Biopython is not installed. Install it with: pip install biopython"
             )
-        if not email or email.strip().lower() in _OBVIOUS_PLACEHOLDERS:
+        # One placeholder rule for every caller: the registry's. Registry
+        # callers already get None for a placeholder from contact_email();
+        # an explicit argument is judged here by the same predicate.
+        email = (email or "").strip()
+        if not email or is_placeholder_email(email):
             raise PubMedConfigError(
-                "PubMed search requires a real NCBI email. "
-                "Set config.scilex.pubmed_email (or pdf_download.unpaywall_email) "
+                "PubMed search requires a real NCBI email"
+                + (" (got a placeholder address)" if email else "")
+                + ". Set keys.contact_email (or PERSPICACITE_CONTACT_EMAIL) "
                 "to your address."
             )
         self.email = email
         self.api_key = api_key or None
-
-        Entrez.email = email
-        Entrez.api_key = self.api_key
+        # Bio.Entrez.email / Entrez.api_key are process globals shared by every
+        # adapter. They are never written here: each Entrez call carries this
+        # adapter's email and api_key, which take precedence over the globals.
         logger.debug("pubmed_api_key_configured", configured=bool(self.api_key))
 
         # Rate-limit metadata: 10 req/s with key, 3 req/s without (NCBI guidelines)
         self._min_interval = 1.0 / (rate_limit_per_sec or (10.0 if self.api_key else 3.0))
+
+    def _identity(self) -> dict[str, str | None]:
+        """Per-call Entrez parameters naming this adapter's caller.
+
+        ``api_key=None`` is passed explicitly: Biopython drops None values
+        after applying its defaults, so an unkeyed adapter never inherits a
+        key another component left in the ``Entrez.api_key`` global.
+        """
+        return {"email": self.email, "api_key": self.api_key}
 
     async def search(
         self,
@@ -200,11 +205,18 @@ class PubMedSearchAdapter:
                 term=term,
                 retmax=max_results,
                 sort="relevance",
+                **self._identity(),
             )
             ids = Entrez.read(h).get("IdList", [])
             if not ids:
                 return []
-            fh = Entrez.efetch(db="pubmed", id=",".join(ids), rettype="xml", retmode="xml")
+            fh = Entrez.efetch(
+                db="pubmed",
+                id=",".join(ids),
+                rettype="xml",
+                retmode="xml",
+                **self._identity(),
+            )
             return _parse_efetch(fh)
 
         raw_records: list[dict[str, Any]] = await asyncio.to_thread(_run)

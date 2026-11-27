@@ -6,7 +6,7 @@
 #
 # Provider: OpenRouter (OpenAI-compatible /embeddings endpoint). Reached through
 # the existing LiteLLMEmbeddingProvider via the "openrouter/" model prefix and an
-# OPENROUTER_API_KEY in .env — the same key used for LLM routing. Verified working
+# OPENROUTER_API_KEY in .env (or keys.openrouter) — the same key used for LLM routing. Verified working
 # 2026-05-28 (dim=1536).
 #
 # RERANKER DISABLED (reranker_enabled: false). Strong instruction-tuned embedders
@@ -104,18 +104,19 @@ rag_modes:
 scilex:
   enabled: false
 
-# Required for the standalone PubMed-Entrez provider to register at
-# startup. Without a real address build_aggregator logs
+# The standalone PubMed-Entrez provider registers at startup only with a
+# real contact address. Without one build_aggregator logs
 # 'build_aggregator_pubmed_skipped_no_email' and PubMed silently drops
-# out of the aggregator. Mirrors config.yml.
-pdf_download:
-  unpaywall_email: "your@email.com"   # replace with your address for the polite pool
+# out of the aggregator. Set PERSPICACITE_CONTACT_EMAIL in .env (or
+# keys.contact_email). The placeholder below counts as unset.
+keys:
+  contact_email: "you@example.com"   # placeholder: counts as unset
 
 # Mirror config.yml's provider allowlist so users can actually select
 # google_scholar / dblp_sparql in the chat UI without the new
 # selection_unavailable safeguard rejecting their picks. Stays a subset
 # of providers Perspicacité knows how to build — adding e.g. "ads"
-# requires ads_api_key in pdf_download or a separate ads block.
+# requires an ADS token: ADS_API_KEY in .env (or keys.ads).
 search:
   enabled_providers:
     - europepmc

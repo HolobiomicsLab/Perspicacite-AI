@@ -28,11 +28,18 @@ _root.setLevel(logging.INFO)
 _root.addHandler(_file_handler)
 _root.addHandler(_stream_handler)
 
+# Every record on these handlers (httpx request URLs included) goes
+# through credentials.redact().
+from perspicacite.logging import install_redaction_filter  # noqa: E402
+
+install_redaction_filter()
+
 # Now safe to import modules that use structlog.
 from fastapi import FastAPI
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
+from perspicacite.config.credentials import redact
 from perspicacite.llm.embeddings import EmbeddingFailedError
 from perspicacite.web import auth
 from perspicacite.web.routers import (
@@ -79,7 +86,15 @@ _TEMPLATE_PATH = _REPO_ROOT / "templates" / "index.html"
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Application lifespan manager."""
+    """Application lifespan manager.
+
+    Re-attaches the redaction filter first: by now ``uvicorn.run`` has
+    applied its logging dictConfig and FastMCP has set up its own
+    non-propagating handlers, none of which existed at import time. The
+    call also sweeps every other logger that owns handlers (LiteLLM,
+    huggingface_hub, transformers).
+    """
+    install_redaction_filter()
     await app_state.initialize()
     yield
     logger.info("Shutting down...")
@@ -133,7 +148,7 @@ async def _enforce_api_token(request, call_next):
 async def _embedding_failed_handler(request, exc: EmbeddingFailedError):
     """Report a dead embedder as an upstream failure, never as a successful ingest."""
     logger.error("Embedding failed on %s: %s", request.url.path, exc)
-    return JSONResponse(status_code=502, content={"success": False, "error": str(exc)})
+    return JSONResponse(status_code=502, content={"success": False, "error": redact(str(exc))})
 
 
 # Mount routers
@@ -167,4 +182,13 @@ async def favicon():
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run("perspicacite.web.app:app", host="127.0.0.1", port=8000, reload=False)
+
+    from perspicacite.logging import uvicorn_log_config
+
+    uvicorn.run(
+        "perspicacite.web.app:app",
+        host="127.0.0.1",
+        port=8000,
+        reload=False,
+        log_config=uvicorn_log_config(),
+    )

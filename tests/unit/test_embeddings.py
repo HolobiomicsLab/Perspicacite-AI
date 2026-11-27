@@ -1,5 +1,6 @@
 """Tests for embedding providers."""
 
+import numpy as np
 import pytest
 
 from perspicacite.llm.embeddings import (
@@ -8,6 +9,19 @@ from perspicacite.llm.embeddings import (
     SentenceTransformerEmbeddingProvider,
     create_embedding_provider,
 )
+
+
+class _FakeSentenceTransformer:
+    """Stands in for a downloaded model: loading the real one reaches huggingface.co."""
+
+    def __init__(self, dimension: int = 384):
+        self._dimension = dimension
+
+    def encode(self, texts, **kwargs):
+        return np.zeros((len(texts), self._dimension), dtype=np.float32)
+
+    def get_sentence_embedding_dimension(self) -> int:
+        return self._dimension
 
 
 class TestLiteLLMEmbeddingProvider:
@@ -73,6 +87,7 @@ class TestSentenceTransformerEmbeddingProvider:
     async def test_embed(self):
         """Test embedding."""
         provider = SentenceTransformerEmbeddingProvider()
+        provider._model = _FakeSentenceTransformer()
 
         # Skip if sentence-transformers not installed
         try:
@@ -109,6 +124,7 @@ class TestFallbackEmbeddingProvider:
         """Test fallback when primary fails."""
         primary = LiteLLMEmbeddingProvider()
         fallback = SentenceTransformerEmbeddingProvider()
+        fallback._model = _FakeSentenceTransformer()
         provider = FallbackEmbeddingProvider(primary, fallback)
 
         # Mock primary to fail

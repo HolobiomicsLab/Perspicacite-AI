@@ -64,16 +64,27 @@ uv sync
 ```bash
 cp config.example.yml config.yml
 cp .env.example .env
-# Edit .env — add at least one LLM API key
+# Edit .env — uncomment and fill the key of your LLM provider
 ```
+
+The startup preflight needs the key of `llm.default_provider`, which is `anthropic` in
+`config.example.yml`:
 
 | Provider | Key variable | Get a key at |
 |----------|-------------|--------------|
-| **DeepSeek** (default) | `DEEPSEEK_API_KEY` | [platform.deepseek.com](https://platform.deepseek.com/) |
+| **Anthropic** (`config.example.yml`) | `ANTHROPIC_API_KEY` | [console.anthropic.com](https://console.anthropic.com/) |
+| **DeepSeek** (schema default when `llm` is omitted) | `DEEPSEEK_API_KEY` | [platform.deepseek.com](https://platform.deepseek.com/) |
 | **OpenAI** | `OPENAI_API_KEY` | [platform.openai.com](https://platform.openai.com/) |
-| **Anthropic** | `ANTHROPIC_API_KEY` | [console.anthropic.com](https://console.anthropic.com/) |
+| **OpenRouter** | `OPENROUTER_API_KEY` | [openrouter.ai](https://openrouter.ai/) |
 
-Also set `pdf_download.unpaywall_email` in `config.yml` for open-access PDF discovery.
+Also set your contact e-mail, `PERSPICACITE_CONTACT_EMAIL` in `.env` (or `keys.contact_email`
+in `config.yml`): Unpaywall open-access discovery, NCBI PubMed and the OpenAlex and Crossref
+polite pools use it. Placeholder addresses such as `you@example.com` count as unset.
+
+Every credential works the same way: one `keys.<name>` field in `config.yml` and one or more
+environment variables, and the environment wins. The full list is in
+[docs/reference/config.md](docs/reference/config.md#keys);
+`uv run perspicacite -c config.yml keys` shows where each one comes from, never its value.
 
 ### Run
 
@@ -131,8 +142,8 @@ when Node.js is unavailable. The historical pre-fork snapshot is preserved on th
 #### Optional: Google Scholar via Playwright
 
 Google Scholar is opt-in because it relies on either the [SerpApi](https://serpapi.com/)
-managed scraper (recommended, requires `SERPAPI_API_KEY`; free tier ~100/mo)
-or headless Chromium via Playwright.
+managed scraper (recommended, requires `SERPAPI_API_KEY`; SerpApi has a small free tier and
+paid plans) or headless Chromium via Playwright.
 
 To enable headless Chromium scraping:
 
@@ -157,11 +168,14 @@ google_scholar:
 Without both steps the server logs `google_scholar_playwright_missing` and
 Scholar silently returns zero results. SerpApi-only setups can skip the
 `uv sync --extra browser` and `playwright install` commands — set
-`SERPAPI_API_KEY` instead and Scholar will route through SerpApi.
+`SERPAPI_API_KEY` (or `keys.serpapi`) instead and Scholar will route through SerpApi.
+Scholar still has to be listed in `search.enabled_providers` with
+`google_scholar.enabled: true`.
 
-> Keys can live in either the shell environment (`export ANTHROPIC_API_KEY=...`)
-> or in `.env` at the project root — the CLI loads `.env` on startup. Shell
-> vars take precedence over `.env`. For offline / mocked-LLM development,
+> Keys can live in the shell environment (`export ANTHROPIC_API_KEY=...`),
+> in `.env` in the working directory (the CLI loads it on startup), or under
+> `keys:` in `config.yml`. Shell vars take precedence over `.env`, and the
+> environment takes precedence over `config.yml`. For offline / mocked-LLM development,
 > bypass the preflight with `PERSPICACITE_ALLOW_MISSING_LLM_KEYS=1`.
 
 The MCP server is also accessible at `http://localhost:8000/mcp` (streamable HTTP). MCP clients connect there to call tools like `search_knowledge_base`, `generate_report`, and `ingest_asb_run`. See [docs/MCP.md](docs/MCP.md) for the envelope contract and per-tool latency expectations.
@@ -259,15 +273,15 @@ Copy `config.example.yml` and edit. Key sections:
 
 ```yaml
 llm:
-  default_provider: "deepseek"
-  default_model: "deepseek-chat"
+  default_provider: "anthropic"
+  default_model: "claude-sonnet-4-5"
 
 knowledge_base:
-  embedding_model: "text-embedding-3-small"
+  embedding_model: "all-MiniLM-L6-v2"   # local, no key
   chunk_size: 1000
 
-pdf_download:
-  unpaywall_email: "your@email.com"
+keys:                                   # or the environment variables
+  contact_email: "you@example.org"      # replace with your address
 
 mcp:
   enabled: true

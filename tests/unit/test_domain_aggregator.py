@@ -8,6 +8,17 @@ from perspicacite.models.papers import Paper, PaperSource
 from perspicacite.search.domain_aggregator import DomainAwareAggregator, ProviderHealthTracker
 
 
+@pytest.fixture(autouse=True)
+def _no_credential_env(monkeypatch):
+    """Hide the developer's real keys: the environment wins over test values."""
+    from perspicacite.config import credentials as cred
+
+    for spec in cred.CREDENTIALS:
+        for var in spec.env:
+            monkeypatch.delenv(var, raising=False)
+    cred.set_active_config(None)
+
+
 def _paper(doi: str, title: str = "Title") -> Paper:
     return Paper(id=doi, title=title, doi=doi, source=PaperSource.PUBMED)
 

@@ -3,11 +3,36 @@ import pytest
 from perspicacite.search.pubmed import PubMedConfigError, PubMedSearchAdapter
 
 
-def test_pubmed_requires_real_email():
+@pytest.fixture(autouse=True)
+def _no_credential_env(monkeypatch):
+    """Hide the developer's real keys: the environment wins over test values."""
+    from perspicacite.config import credentials as cred
+
+    for spec in cred.CREDENTIALS:
+        for var in spec.env:
+            monkeypatch.delenv(var, raising=False)
+    cred.set_active_config(None)
+
+
+def test_pubmed_requires_an_email():
     with pytest.raises(PubMedConfigError):
         PubMedSearchAdapter(email="")
     with pytest.raises(PubMedConfigError):
-        PubMedSearchAdapter(email="you@example.com")  # obvious placeholder
+        PubMedSearchAdapter(email="   ")
+
+
+def test_pubmed_strips_the_email():
+    assert PubMedSearchAdapter(email=" lab@university.edu ").email == "lab@university.edu"
+
+
+@pytest.mark.parametrize(
+    "placeholder",
+    ["you@example.com", "your.email@domain.com", "your@email.com", "test@test.com"],
+)
+def test_pubmed_refuses_a_placeholder_email(placeholder):
+    # The registry's predicate applies to an explicit argument too.
+    with pytest.raises(PubMedConfigError, match="placeholder"):
+        PubMedSearchAdapter(email=placeholder)
 
 
 @pytest.mark.asyncio
@@ -75,25 +100,69 @@ async def test_pubmed_search_parses(monkeypatch):
             "term": "crispr",
             "retmax": 5,
             "sort": "relevance",
+            "email": "researcher@university.edu",
+            "api_key": None,
         }
     ]
 
 
-def test_pubmed_adapter_configures_and_clears_ncbi_api_key(monkeypatch):
-    """Each adapter instance must set Entrez.api_key without leaking an old key."""
+def _recording_entrez(calls: list):
+    class FakeEntrez:
+        email = "global@elsewhere.org"
+        api_key = "test-global-key"
+
+        @staticmethod
+        def esearch(**kw):
+            calls.append(("esearch", kw))
+            return object()
+
+        @staticmethod
+        def read(handle):
+            return {"IdList": ["111"]}
+
+        @staticmethod
+        def efetch(**kw):
+            calls.append(("efetch", kw))
+            return object()
+
+    return FakeEntrez
+
+
+def test_pubmed_adapter_never_writes_entrez_globals(monkeypatch):
+    """Building an adapter leaves Bio.Entrez.email / api_key untouched."""
     import perspicacite.search.pubmed as pm
 
-    class FakeEntrez:
-        email = None
-        api_key = "stale-key"
+    fake = _recording_entrez([])
+    monkeypatch.setattr(pm, "Entrez", fake, raising=False)
+    PubMedSearchAdapter(email="researcher@university.edu", api_key="test-ncbi-key")
+    PubMedSearchAdapter(email="other@university.edu")
+    assert fake.email == "global@elsewhere.org"
+    assert fake.api_key == "test-global-key"
 
-    monkeypatch.setattr(pm, "Entrez", FakeEntrez, raising=False)
-    PubMedSearchAdapter(
-        email="researcher@university.edu", api_key="current-key"
-    )
-    assert FakeEntrez.api_key == "current-key"
-    PubMedSearchAdapter(email="researcher@university.edu")
-    assert FakeEntrez.api_key is None
+
+@pytest.mark.asyncio
+async def test_pubmed_each_call_carries_its_adapter_identity(monkeypatch):
+    """Two adapters with different keys do not leak into each other's requests."""
+    import perspicacite.search.pubmed as pm
+
+    calls: list = []
+    monkeypatch.setattr(pm, "Entrez", _recording_entrez(calls), raising=False)
+    monkeypatch.setattr(pm, "_parse_efetch", lambda handle: [], raising=False)
+
+    keyed = PubMedSearchAdapter(email="a@university.edu", api_key="test-ncbi-key")
+    unkeyed = PubMedSearchAdapter(email="b@university.edu")
+    await keyed.search("q1")
+    await unkeyed.search("q2")
+
+    identities = [(name, kw["email"], kw["api_key"]) for name, kw in calls]
+    assert identities == [
+        ("esearch", "a@university.edu", "test-ncbi-key"),
+        ("efetch", "a@university.edu", "test-ncbi-key"),
+        # api_key=None is passed explicitly, so Biopython drops it instead of
+        # falling back to the global key.
+        ("esearch", "b@university.edu", None),
+        ("efetch", "b@university.edu", None),
+    ]
 
 
 @pytest.mark.asyncio

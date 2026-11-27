@@ -56,11 +56,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a proven-clean KB.
 
 ### Added
+- `databases=["valency"]` queries Valency (https://www.valency.io/) through its MCP server
+  (`semantic_search_papers`, bearer token in `keys.valency` / `VALENCY_API_KEY`). The provider
+  is opt-in: domain routing never selects it, so its small free quota is spent only on request.
+  Quota and auth refusals are reported in `warnings` instead of an empty result.
 - `GET /api/kb/{name}/stats` reports an `embedding_health` block (`probed_chunks`,
   `zero_vector_chunks`, `degraded`, `total_chunks`, `complete`) so a poisoned knowledge base is
   visible without reading Chroma by hand.
 
 ### Changed
+- API keys and the contact e-mail are read from one registry: the environment first, then
+  `keys.<name>` in `config.yml`, then the old per-section field (still read, logged once as
+  deprecated). `perspicacite keys [--json]` lists each key's source without printing values. See
+  the table in [`docs/reference/search-backends.md`](docs/reference/search-backends.md#keys).
+- The OpenAlex key is now sent as `api_key=`; the contact e-mail still travels as `mailto=`.
+- Secrets are masked in logs, error messages and `repr(Config)`. `.env` is looked up from the
+  working directory, and `PERSPICACITE_CONFIG` is no longer exported to child processes.
+- `SCILEX_ARXIV_API_KEY`, `ARXIV_API_KEY`, `SCILEX_DBLP_API_KEY` and `DBLP_API_KEY` are no
+  longer read: SciLEx sends no key to arXiv or DBLP, a value only changed its rate-limit tier.
 - **BREAKING:** the `indicia` and `adapters` optional extras are removed. They required the
   private, unpublished `indicium` stack, and `uv lock` resolves every extra whether or not it
   is requested, so their mere presence broke `uv sync` on every fresh clone. Maintainers now

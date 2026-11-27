@@ -152,7 +152,7 @@ async def test_create_kb_from_bibtex_uses_routing_factory_for_local_model(tmp_pa
         assert provider.model_name == LOCAL_MODEL
 
 
-async def test_create_kb_from_bibtex_local_model_produces_chunks(tmp_path):
+async def test_create_kb_from_bibtex_local_model_produces_chunks(tmp_path, _offline_socket_guard):
     """End-to-end: a KB built with a local SentenceTransformer embedding model
     produces chunks > 0. Skips if local embedding is unavailable in this env.
     """
@@ -164,6 +164,9 @@ async def test_create_kb_from_bibtex_local_model_produces_chunks(tmp_path):
     try:
         vecs = await probe.embed(["preflight probe sentence"])
     except Exception as exc:  # ImportError, model download failure, etc.
+        # The offline guard blocked a model download: that is the documented
+        # skip case, not a test failure, so drop the recorded attempt.
+        _offline_socket_guard.clear()
         pytest.skip(f"local sentence-transformers embedding unavailable: {exc}")
     assert vecs and len(vecs[0]) > 0
 

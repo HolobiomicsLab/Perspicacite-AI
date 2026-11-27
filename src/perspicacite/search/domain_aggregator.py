@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import asyncio
-import os
 import time
 from typing import TYPE_CHECKING, Any
 
+from perspicacite.config.credentials import contact_email, get_credential
 from perspicacite.logging import get_logger
 from perspicacite.search.domain_classifier import DomainClassifier
 
@@ -14,11 +14,6 @@ if TYPE_CHECKING:
     from perspicacite.models.papers import Paper
 
 logger = get_logger("perspicacite.search.domain_aggregator")
-
-_OBVIOUS_PLACEHOLDERS = {
-    "", "user@example.com", "you@example.com",
-    "your.email@domain.com", "email@example.com", "test@test.com",
-}
 
 # SciLEx's own collection deadline must land inside the provider timeout that
 # wraps it, or asyncio.wait_for cancels the call and the partial results it
@@ -117,6 +112,9 @@ class DomainAwareAggregator:
         domain_set = set(domains)
         selected = []
         for p in self._providers:
+            if getattr(p, "opt_in", False):
+                # Opt-in providers (small paid/free quotas) run only when named.
+                continue
             p_domains = set(getattr(p, "domains", ["general"]))
             if "general" in p_domains or p_domains & domain_set:
                 name = getattr(p, "name", repr(p))
@@ -320,9 +318,13 @@ class DomainAwareAggregator:
 
         results_per_provider: list[list[Paper]] = await asyncio.gather(*tasks)
 
-        # Annotate each paper with the name of its source provider.
+        # Annotate each paper with the name of its source provider, and surface
+        # provider-level refusals (quota, auth) that come back as an empty list.
         for p, papers in zip(providers, results_per_provider, strict=True):
             provider_name = getattr(p, "name", "unknown")
+            provider_warning = getattr(p, "last_warning", None)
+            if isinstance(provider_warning, dict) and provider_warning:
+                self.last_warnings.append({"database": provider_name, **provider_warning})
             for paper in papers:
                 if provider_name not in paper.discovery_sources:
                     paper.discovery_sources.append(provider_name)
@@ -367,7 +369,7 @@ def build_aggregator(config: Any) -> DomainAwareAggregator:
     search_cfg = getattr(config, "search", None)
     enabled_raw: list[str] = getattr(search_cfg, "enabled_providers", []) or []
     enabled: set[str] = set(enabled_raw) if enabled_raw else {
-        "scilex", "pubmed", "europepmc", "pubchem", "core", "inspire", "ads"
+        "scilex", "pubmed", "europepmc", "pubchem", "core", "inspire", "ads", "valency"
     }
     timeout = float(getattr(search_cfg, "provider_timeout_s", 20.0))
     max_per = int(getattr(search_cfg, "max_results_per_provider", 25))
@@ -384,10 +386,12 @@ def build_aggregator(config: Any) -> DomainAwareAggregator:
     if "-pubmed" not in enabled_raw:
         try:
             from perspicacite.search.pubmed import PubMedSearchAdapter
-            pdf_cfg = getattr(config, "pdf_download", None)
-            email = getattr(pdf_cfg, "unpaywall_email", "") or ""
-            if email and email.strip().lower() not in _OBVIOUS_PLACEHOLDERS:
-                ncbi_api_key = os.environ.get("NCBI_API_KEY") or None
+
+            # contact_email() is the one placeholder check: empty and
+            # placeholder addresses come back as None and PubMed is skipped.
+            email = contact_email(config)
+            if email:
+                ncbi_api_key = get_credential("ncbi", config)
                 logger.debug(
                     "build_aggregator_pubmed_api_key",
                     configured=bool(ncbi_api_key),
@@ -398,7 +402,10 @@ def build_aggregator(config: Any) -> DomainAwareAggregator:
             else:
                 logger.info(
                     "build_aggregator_pubmed_skipped_no_email",
-                    hint="set pdf_download.unpaywall_email to a real address",
+                    hint=(
+                        "set keys.contact_email (or PERSPICACITE_CONTACT_EMAIL) "
+                        "to a real address"
+                    ),
                 )
         except Exception as exc:
             logger.warning("build_aggregator_pubmed_unavailable", error=str(exc))
@@ -422,8 +429,9 @@ def build_aggregator(config: Any) -> DomainAwareAggregator:
     if "core" in enabled:
         try:
             from perspicacite.search.core_search import CORESearchProvider
-            core_key = getattr(search_cfg, "core_api_key", "") or ""
-            providers.append(CORESearchProvider(api_key=core_key or None))
+            providers.append(
+                CORESearchProvider(api_key=get_credential("core", config))
+            )
         except Exception as exc:
             logger.warning("build_aggregator_core_unavailable", error=str(exc))
 
@@ -437,7 +445,7 @@ def build_aggregator(config: Any) -> DomainAwareAggregator:
     if "ads" in enabled:
         try:
             from perspicacite.search.ads_search import ADSSearchProvider
-            ads_key = getattr(search_cfg, "ads_api_key", "") or ""
+            ads_key = get_credential("ads", config)
             if ads_key:
                 providers.append(ADSSearchProvider(api_key=ads_key))
             else:
@@ -445,12 +453,29 @@ def build_aggregator(config: Any) -> DomainAwareAggregator:
         except Exception as exc:
             logger.warning("build_aggregator_ads_unavailable", error=str(exc))
 
+    if "valency" in enabled:
+        # Opt-in: registered only with a token, queried only when ``databases``
+        # names it (the free tier is about 100 calls a day).
+        try:
+            from perspicacite.search.valency_search import ValencySearchProvider
+
+            valency = ValencySearchProvider(api_key=get_credential("valency", config) or None)
+            if valency.available:
+                providers.append(valency)
+            else:
+                logger.info("build_aggregator_valency_skipped_no_key")
+        except Exception as exc:
+            logger.warning("build_aggregator_valency_unavailable", error=str(exc))
+
     if "pubchem" in enabled:
         try:
             from perspicacite.search.pubchem_search import PubChemSearchProvider
-            pdf_cfg = getattr(config, "pdf_download", None)
-            email = getattr(pdf_cfg, "unpaywall_email", "") or ""
-            providers.append(PubChemSearchProvider(ncbi_email=email or None))
+            providers.append(
+                PubChemSearchProvider(
+                    ncbi_email=contact_email(config),
+                    ncbi_api_key=get_credential("ncbi", config),
+                )
+            )
         except Exception as exc:
             logger.warning("build_aggregator_pubchem_unavailable", error=str(exc))
 
@@ -472,7 +497,7 @@ def build_aggregator(config: Any) -> DomainAwareAggregator:
                 # SerpApi outage / quota exhaustion still returns Scholar hits.
                 _backends: list[Any] = []
                 _serp = SerpApiScholarProvider(
-                    api_key=str(getattr(scholar_cfg, "serpapi_api_key", "") or "")
+                    api_key=get_credential("serpapi", config) or ""
                 )
                 if _serp.available:
                     _backends.append(_serp)
@@ -490,9 +515,7 @@ def build_aggregator(config: Any) -> DomainAwareAggregator:
                     openrouter_fallback_enabled=bool(
                         getattr(scholar_cfg, "openrouter_fallback_enabled", False)
                     ),
-                    openrouter_api_key=str(
-                        getattr(scholar_cfg, "openrouter_api_key", "")
-                    ),
+                    openrouter_api_key=get_credential("openrouter", config) or "",
                     openrouter_fallback_model=str(
                         getattr(scholar_cfg, "openrouter_fallback_model",
                                 "deepseek/deepseek-chat")

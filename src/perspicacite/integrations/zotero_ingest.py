@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel
 
+from perspicacite.config.credentials import download_kwargs
 from perspicacite.logging import get_logger
 from perspicacite.models.papers import Author, Paper, PaperSource
 from perspicacite.pipeline.download import retrieve_paper_content
@@ -229,6 +230,9 @@ async def build_kbs_from_zotero(
       5. accumulate in ``papers``; flush via ``DynamicKnowledgeBase.add_papers`` per KB
     """
     summary_per_kb: list[dict[str, Any]] = []
+    # Publisher credentials, contact e-mail and cookie jar for the
+    # unified pipeline, resolved once through the registry.
+    fetch_kwargs = download_kwargs(getattr(app_state, "config", None))
     try:
         for entry in plan:
             kb = await _ensure_kb(name=entry.kb_name, app_state=app_state)
@@ -260,7 +264,7 @@ async def build_kbs_from_zotero(
                 if paper.doi and app_state.pdf_parser is not None:
                     try:
                         res = await retrieve_paper_content(
-                            paper.doi, pdf_parser=app_state.pdf_parser
+                            paper.doi, pdf_parser=app_state.pdf_parser, **fetch_kwargs
                         )
                         if res.success and res.full_text:
                             paper.full_text = res.full_text

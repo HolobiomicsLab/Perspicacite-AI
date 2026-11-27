@@ -34,6 +34,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Literal
 
+from perspicacite.config.credentials import get_credential
 from perspicacite.config.schema import Config
 from perspicacite.models.kb import (
     ChunkConfig,
@@ -791,9 +792,7 @@ def _build_default_fetcher(config: Config) -> GitHubFetcher:
     The orchestrator builds this lazily so tests can pass a mock
     fetcher without paying for ``mkdir(cache_dir)`` on every test run.
     """
-    import os
-
-    token = os.environ.get(config.github.token_env_var)
+    token = get_credential("github", config)
     return GitHubFetcher(
         token=token,
         cache_dir=Path(config.github.cache_dir),

@@ -7,13 +7,17 @@ then Unpaywall (requires email) to fill gaps. Results are cached to disk.
 from __future__ import annotations
 
 import json
-import os
 import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
+from perspicacite.config.credentials import (
+    contact_email,
+    is_placeholder_email,
+    openalex_params,
+)
 from perspicacite.logging import get_logger
 
 from .base import PaperDiscovery
@@ -475,7 +479,17 @@ async def discover_paper_sources(
 
     Always returns a PaperDiscovery (never raises). Fields are None
     if services are unreachable.
+
+    Contact e-mail: an explicit ``unpaywall_email`` wins over the registry
+    (``credentials.contact_email()``) for both the OpenAlex ``mailto`` and
+    the Unpaywall ``email`` parameter. A blank or placeholder argument
+    (``credentials.is_placeholder_email``) falls back to the registry.
     """
+    # One rule for both steps: the caller's real address, else the registry's.
+    explicit = (unpaywall_email or "").strip()
+    if is_placeholder_email(explicit):
+        explicit = ""
+    email = explicit or contact_email()
     clean = doi.replace("https://doi.org/", "").replace("http://doi.org/", "").strip()
     disc = PaperDiscovery(doi=clean)
 
@@ -537,11 +551,12 @@ async def discover_paper_sources(
     arxiv_ok = False
     unpaywall_ok = False
     try:
-        mailto = os.getenv("OPENALEX_MAILTO") or os.getenv("UNPAYWALL_EMAIL") or ""
-        params = {"mailto": mailto} if mailto else None
+        params = openalex_params()
+        if email:
+            params["mailto"] = email
         api_url = f"https://api.openalex.org/works/doi:{clean}"
         logger.info("discovery_openalex_lookup", doi=clean)
-        r = await http_client.get(api_url, params=params)
+        r = await http_client.get(api_url, params=params or None)
         if r.status_code == 200:
             work = r.json()
             disc.title = work.get("title")
@@ -612,7 +627,6 @@ async def discover_paper_sources(
                         arxiv_id=arxiv_id_for_fallback, error=str(e))
 
     # 3. Unpaywall (fills gaps OpenAlex left)
-    email = unpaywall_email or os.getenv("UNPAYWALL_EMAIL")
     if email:
         try:
             url = f"https://api.unpaywall.org/v2/{clean}?email={email}"

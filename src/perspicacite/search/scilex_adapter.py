@@ -19,9 +19,11 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import pandas as pd
 
+from perspicacite.config.credentials import credential_source, get_credential, redact
 from perspicacite.logging import get_logger
 from perspicacite.models.papers import Paper, PaperSource
 
@@ -47,8 +49,33 @@ KNOWN_DATABASES: frozenset[str] = frozenset({
     "dblp",
     "dblp_sparql",
     "google_scholar",
+    "valency",
 })
 
+
+# Registry credential whose value each SciLEx API receives as its ``api_key``.
+# SciLEx's OpenAlex collector sends that value as ``mailto=``, so it receives
+# the contact e-mail; the real OpenAlex key is added as ``api_key=`` by
+# ``_bound_collector_requests`` (see ``_COLLECTOR_QUERY_CREDENTIALS``). APIs not
+# listed here (arXiv, DBLP) take no credential.
+# SCILEX_ARXIV_API_KEY / ARXIV_API_KEY / SCILEX_DBLP_API_KEY / DBLP_API_KEY are
+# deliberately not read: SciLEx's arXiv and DBLP collectors send no key, a value
+# only switched SciLEx's rate-limit tier (base.py get_rate_limit(has_api_key=)).
+_SCILEX_API_CREDENTIALS: dict[str, str] = {
+    "semantic_scholar": "semantic_scholar",
+    "openalex": "contact_email",
+    "pubmed": "ncbi",
+    "springer": "springer",
+    "ieee": "ieee",
+}
+
+# Credentials added as a query parameter to a SciLEx collector's requests:
+# SciLEx collector name -> (registry name, query parameter, host suffix). The
+# parameter is added only to URLs on that host and only when the URL does not
+# already carry it.
+_COLLECTOR_QUERY_CREDENTIALS: dict[str, tuple[str, str, str]] = {
+    "OpenAlex": ("openalex", "api_key", "openalex.org"),
+}
 
 # F-33: cache the per-key validation result so we only hit SS once per
 # adapter init (and not once per query).
@@ -85,6 +112,29 @@ def _remaining_budget(expires_at: float | None) -> float | None:
     if expires_at is None:
         return None
     return expires_at - time.monotonic()
+
+
+def _with_query_credential(
+    url: str, kwargs: dict[str, Any], param: str, value: str, host_suffix: str
+) -> str:
+    """Return ``url`` with ``param=value`` added when it targets ``host_suffix``.
+
+    The URL is left unchanged when its host is not ``host_suffix`` (or a
+    subdomain of it), or when the URL query or a ``params`` keyword already
+    carries ``param``.
+    """
+    parts = urlsplit(url)
+    host = (parts.hostname or "").lower()
+    if host != host_suffix and not host.endswith("." + host_suffix):
+        return url
+    if param in dict(parse_qsl(parts.query, keep_blank_values=True)):
+        return url
+    params = kwargs.get("params")
+    if isinstance(params, dict) and param in params:
+        return url
+    added = urlencode({param: value})
+    query = f"{parts.query}&{added}" if parts.query else added
+    return urlunsplit(parts._replace(query=query))
 
 
 # Backends whose SciLEx collector passes ``year`` straight into an API that
@@ -366,9 +416,15 @@ class SciLExAdapter:
     tier: str = "flaky"
     retry: int = 0
 
-    def __init__(self, api_config: dict[str, Any] | None = None):
+    def __init__(
+        self, api_config: dict[str, Any] | None = None, config: Any = None
+    ):
         self._scilex_available = self._check_scilex()
+        # Explicit per-API keys ({"springer": {"api_key": ...}}): the lowest
+        # fallback, below every registry source.
         self.api_config = api_config or {}
+        # Config the credential registry resolves against; None = active config.
+        self._config = config
         # F-19 (audit 2026-05-16): per-database error visibility. Populated
         # by the most-recent search() call. ``{}`` means "no errors";
         # callers can check this to distinguish "the upstream API was
@@ -387,24 +443,12 @@ class SciLExAdapter:
 
     @classmethod
     def from_config(cls, config: Any) -> "SciLExAdapter":
-        """Build adapter wired up to API keys declared in ``config.yml``.
+        """Build an adapter whose SciLEx keys resolve against ``config``.
 
-        Reads ``pdf_download.semantic_scholar_api_key`` (and the publisher
-        keys) and shapes them into the per-API ``api_config`` dict that
-        SciLEx expects. Env-var fallbacks still apply inside
-        :meth:`_build_api_config`.
+        Every key goes through the credential registry (env > ``keys.<name>``
+        > legacy config path) in :meth:`_build_api_config`.
         """
-        api_config: dict[str, dict[str, Any]] = {}
-        pdf = getattr(config, "pdf_download", None) if config else None
-        if pdf is not None:
-            mapping = {
-                "semantic_scholar": getattr(pdf, "semantic_scholar_api_key", None),
-                "springer": getattr(pdf, "springer_api_key", None),
-            }
-            for api, key in mapping.items():
-                if key:
-                    api_config[api] = {"api_key": key}
-        return cls(api_config=api_config)
+        return cls(config=config)
 
     def _check_scilex(self) -> bool:
         """Check if SciLEx is installed."""
@@ -899,7 +943,9 @@ class SciLExAdapter:
                 return papers[:max_results]
 
             except Exception as e:
-                logger.error("scilex_collection_error", error=str(e))
+                logger.error(
+                    "scilex_collection_error", error=redact(str(e), self._config)
+                )
                 raise
 
             finally:
@@ -911,7 +957,8 @@ class SciLExAdapter:
                         "provider": "pubmed",
                         "remaining": _quota.last_remaining,
                         "advice": (
-                            "Add NCBI_API_KEY to lift quota from 3 r/s to 10 r/s. "
+                            "Set NCBI_API_KEY (or keys.ncbi) to lift quota from "
+                            "3 r/s to 10 r/s. "
                             "Without a key, SciLEx is throttled aggressively."
                         ),
                     }
@@ -1146,6 +1193,7 @@ class SciLExAdapter:
                 backend_stop=backend_stop,
                 deadline_at=deadline_at,
                 response_observer=response_observer,
+                query_credentials=self._collector_query_credentials(api_name),
             )
             try:
                 current.runCollect()
@@ -1154,6 +1202,19 @@ class SciLExAdapter:
             if cancel_event.is_set() or backend_stop.is_set():
                 return False
         return True
+
+    def _collector_query_credentials(
+        self, api_name: str
+    ) -> tuple[str, str, str] | None:
+        """``(param, value, host_suffix)`` to add to ``api_name``'s requests, or None."""
+        entry = _COLLECTOR_QUERY_CREDENTIALS.get(api_name)
+        if entry is None:
+            return None
+        credential, param, host_suffix = entry
+        value = get_credential(credential, self._config)
+        if not value:
+            return None
+        return param, value, host_suffix
 
     @staticmethod
     def _bound_collector_requests(
@@ -1164,11 +1225,19 @@ class SciLExAdapter:
         backend_stop: threading.Event,
         deadline_at: float | None,
         response_observer: Any | None,
+        query_credentials: tuple[str, str, str] | None = None,
     ) -> None:
-        """Add deadline checks around an installed SciLEx collector's requests."""
+        """Add deadline checks around an installed SciLEx collector's requests.
+
+        ``query_credentials`` (``param``, ``value``, ``host_suffix``) adds a
+        credential query parameter to every request to that host, e.g. the
+        OpenAlex ``api_key`` that SciLEx itself never sends.
+        """
         original_get = current.session.get
 
         def bounded_get(url: str, **kwargs: Any) -> Any:
+            if query_credentials is not None:
+                url = _with_query_credential(url, kwargs, *query_credentials)
             remaining = _remaining_budget(deadline_at)
             if cancel_event.is_set() or (remaining is not None and remaining <= 0):
                 cancel_event.set()
@@ -1248,7 +1317,7 @@ class SciLExAdapter:
             logger.warning(
                 "scilex_backend_failed",
                 backend=api_name,
-                error=str(api_error),
+                error=redact(str(api_error), self._config),
                 note=(
                     "This backend's results will be absent from the aggregate. "
                     "Other backends are unaffected."
@@ -1356,18 +1425,12 @@ class SciLExAdapter:
 
         config = {}
         for api in apis:
-            api_upper = api.upper()
             scilex_api_name = api_name_map.get(api, api)
-
-            # Try multiple env var naming conventions
-            env_key_prefixed = f"SCILEX_{api_upper}_API_KEY"
-            env_key_direct = f"{api_upper}_API_KEY"
-
-            api_key = (
-                os.environ.get(env_key_prefixed) or
-                os.environ.get(env_key_direct) or
-                self.api_config.get(api, {}).get("api_key")
+            credential = _SCILEX_API_CREDENTIALS.get(api)
+            registry_key = (
+                get_credential(credential, self._config) if credential else None
             )
+            api_key = registry_key or self.api_config.get(api, {}).get("api_key")
 
             if api_key:
                 # F-33: Validate the key before handing it to SciLEx. If the
@@ -1384,9 +1447,16 @@ class SciLExAdapter:
                     config[scilex_api_name] = {"api_key": ""}
                     continue
                 config[scilex_api_name] = {"api_key": api_key}
-                # Log only first/last 4 chars of key for security
-                masked_key = f"{api_key[:4]}...{api_key[-4:]}" if len(api_key) > 8 else "****"
-                logger.info(f"API key configured for {scilex_api_name}", key_mask=masked_key, key_length=len(api_key))
+                logger.debug(
+                    "scilex_api_key_configured",
+                    api=scilex_api_name,
+                    credential=credential,
+                    source=(
+                        credential_source(credential, self._config)
+                        if registry_key
+                        else "api_config"
+                    ),
+                )
             else:
                 # SciLEx ≥ 0.1 reads config[api]["api_key"] unconditionally
                 # (it's wrapped in dict.get(...) on the inside but the outer
@@ -1395,7 +1465,9 @@ class SciLExAdapter:
                 # APIs that genuinely don't need a key (OpenAlex, Arxiv,
                 # PubMed) still work with this.
                 config[scilex_api_name] = {"api_key": ""}
-                logger.debug(f"No API key found for {scilex_api_name}", checked_vars=[env_key_prefixed, env_key_direct])
+                logger.debug(
+                    "scilex_api_key_absent", api=scilex_api_name, credential=credential
+                )
         return config
 
     def _map_dataframe_to_papers(self, df: pd.DataFrame) -> list[Paper]:

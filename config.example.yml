@@ -15,9 +15,110 @@ server:
   reload: false
 
 # =============================================================================
+# Credentials (keys)
+# =============================================================================
+# One field per service. The ENVIRONMENT WINS: a variable set in the shell or
+# in .env overrides the value here, so leave a field empty when the environment
+# already holds it. Empty values count as unset. Each comment names the
+# environment variables read for that key (canonical first) and the older
+# config path still read as a deprecated fallback.
+#
+# See which source each key comes from (never the value):
+#   uv run perspicacite -c config.yml keys
+# config.yml is git-ignored; never commit a filled copy.
+
+keys:
+  # Contact e-mail for polite pools: Unpaywall, Crossref, OpenAlex mailto,
+  # NCBI Entrez, PubChem. Needed by the standalone PubMed adapter and
+  # Unpaywall. Placeholder addresses (you@example.com) count as unset.
+  # Env: PERSPICACITE_CONTACT_EMAIL, UNPAYWALL_EMAIL, OPENALEX_MAILTO,
+  #      CROSSREF_MAILTO, PERSPICACITE_NCBI_EMAIL
+  # Replaces: pdf_download.unpaywall_email, scilex.pubmed_email
+  contact_email: ""
+  # NCBI E-utilities key (Entrez, PMC efetch, SciLEx PubMed): 10 req/s instead of 3.
+  # Env: NCBI_API_KEY, PUBMED_API_KEY, SCILEX_PUBMED_API_KEY
+  ncbi: ""
+  # Semantic Scholar Graph API key.
+  # Env: SEMANTIC_SCHOLAR_API_KEY, SCILEX_SEMANTIC_SCHOLAR_API_KEY
+  # Replaces: pdf_download.semantic_scholar_api_key
+  semantic_scholar: ""
+  # OpenAlex API key, sent as api_key= (prepaid credits beyond the free daily budget).
+  # Env: OPENALEX_API_KEY, SCILEX_OPENALEX_API_KEY
+  openalex: ""
+  # Bearer token for the Valency MCP server (https://mcp.valency.io/).
+  # Env: VALENCY_API_KEY
+  valency: ""
+  # SerpApi key: Google Scholar through SerpApi instead of headless Chromium.
+  # Env: SERPAPI_API_KEY, SERPAPI_KEY
+  # Replaces: google_scholar.serpapi_api_key
+  serpapi: ""
+  # OpenRouter key: LLM provider and Google Scholar CAPTCHA fallback.
+  # Exported to the environment for LiteLLM when set only here.
+  # Env: OPENROUTER_API_KEY, OR_API_KEY
+  # Replaces: google_scholar.openrouter_api_key
+  openrouter: ""
+  # NASA ADS token (the ADS provider is skipped without it).
+  # Env: ADS_API_KEY
+  # Replaces: search.ads_api_key
+  ads: ""
+  # CORE API v3 key (optional; raises the rate limit).
+  # Env: CORE_API_KEY
+  # Replaces: search.core_api_key
+  core: ""
+  # Springer Nature API key (full text and the SciLEx Springer collector).
+  # Env: SPRINGER_API_KEY, SCILEX_SPRINGER_API_KEY
+  # Replaces: pdf_download.springer_api_key
+  springer: ""
+  # Elsevier ScienceDirect API key (full text).
+  # Env: ELSEVIER_API_KEY
+  # Replaces: pdf_download.elsevier_api_key
+  elsevier: ""
+  # Wiley TDM (text and data mining) client token.
+  # Env: WILEY_TDM_TOKEN
+  # Replaces: pdf_download.wiley_tdm_token
+  wiley_tdm: ""
+  # AAAS (Science journals) API key.
+  # Env: AAAS_API_KEY
+  # Replaces: pdf_download.aaas_api_key
+  aaas: ""
+  # Royal Society of Chemistry API key.
+  # Env: RSC_API_KEY
+  # Replaces: pdf_download.rsc_api_key
+  rsc: ""
+  # IEEE Xplore API key (SciLEx IEEE collector).
+  # Env: IEEE_API_KEY, SCILEX_IEEE_API_KEY
+  ieee: ""
+  # Zotero web API key (cloud library; optional for the local desktop API).
+  # Env: ZOTERO_API_KEY, PERSPICACITE_ZOTERO_API_KEY
+  # Replaces: zotero.api_key
+  zotero: ""
+  # GitHub token (repository and skill-bundle ingest).
+  # Env: GITHUB_TOKEN, or the variable named by github.token_env_var
+  github: ""
+  # LLM provider keys. Exported to the environment for LiteLLM when set only
+  # here. The startup preflight needs the key of llm.default_provider.
+  # Env: OPENAI_API_KEY (LLM and embeddings)
+  openai: ""
+  # Env: ANTHROPIC_API_KEY
+  anthropic: ""
+  # Env: DEEPSEEK_API_KEY
+  deepseek: ""
+  # Env: MINIMAX_API_KEY
+  minimax: ""
+  # Env: GEMINI_API_KEY, GOOGLE_API_KEY
+  gemini: ""
+  # Env: MISTRAL_API_KEY
+  mistral: ""
+  # Hugging Face Hub token (gated models, higher rate limits). Exported.
+  # Env: HF_TOKEN, HUGGING_FACE_HUB_TOKEN
+  huggingface: ""
+
+# =============================================================================
 # LLM Configuration — Anthropic default
-# API keys are set via environment variables:
-#   ANTHROPIC_API_KEY, DEEPSEEK_API_KEY, OPENAI_API_KEY
+# API keys: keys.<provider> above, or the provider's environment variable
+# (ANTHROPIC_API_KEY, OPENAI_API_KEY, DEEPSEEK_API_KEY, OPENROUTER_API_KEY,
+# MINIMAX_API_KEY, GEMINI_API_KEY, MISTRAL_API_KEY). The startup preflight
+# checks the key of default_provider below.
 # =============================================================================
 
 llm:
@@ -30,9 +131,9 @@ llm:
   ollama_num_ctx: 8192
 
   # ── Free-tier auto-rotation (zero-cost alternative) ──────────────────────
-  # Set free_auto_mode: true + add your OPENROUTER_API_KEY (free account at
-  # openrouter.ai — no credits needed) to rotate through free models instead.
-  # See config.example.openrouter-free.yml for a full zero-cost preset.
+  # Set free_auto_mode: true + add your OPENROUTER_API_KEY (or keys.openrouter;
+  # free account at openrouter.ai — no credits needed) to rotate through free
+  # models instead. See configs/llm/openrouter-free.yml for a full zero-cost preset.
   # free_auto_mode: false
   # free_tier_fallback_models:
   #   - "deepseek/deepseek-v4-flash:free"
@@ -177,6 +278,9 @@ rag_modes:
 
 scilex:
   enabled: true
+  # Deprecated: pubmed_email -> keys.contact_email (still read as a fallback).
+  # SciLEx API keys: keys.semantic_scholar, keys.openalex, keys.ncbi,
+  # keys.ieee, keys.springer above.
 
   apis:
     semantic_scholar:
@@ -220,9 +324,21 @@ web_search:
 # =============================================================================
 
 pdf_download:
-  # Email for Unpaywall API (required for querying open access PDFs)
-  # Get one at: https://unpaywall.org/products/api
-  unpaywall_email: "you@example.com"
+  # Credentials moved to the keys: block above. The old fields below are still
+  # read as deprecated fallbacks (a credential_legacy_path_used log line says so):
+  #   Deprecated: unpaywall_email -> keys.contact_email (env PERSPICACITE_CONTACT_EMAIL)
+  #   Deprecated: wiley_tdm_token -> keys.wiley_tdm (env WILEY_TDM_TOKEN)
+  #     register at https://developer.wiley.com/api/wiley-text-and-data-mining-tdm/
+  #   Deprecated: elsevier_api_key -> keys.elsevier (env ELSEVIER_API_KEY)
+  #     register at https://dev.elsevier.com/
+  #   Deprecated: semantic_scholar_api_key -> keys.semantic_scholar (env SEMANTIC_SCHOLAR_API_KEY)
+  #     register at https://www.semanticscholar.org/product/api#api-key
+  #   Deprecated: aaas_api_key -> keys.aaas (env AAAS_API_KEY)
+  #   Deprecated: rsc_api_key -> keys.rsc (env RSC_API_KEY)
+  #     register at https://api.rsc.org/
+  #   Deprecated: springer_api_key -> keys.springer (env SPRINGER_API_KEY)
+  #     register at https://dev.springernature.com/
+  # Unpaywall needs only a contact e-mail (keys.contact_email), no registration.
 
   # Alternative endpoint for PDF downloads — a private or institutional
   # repository you maintain (campus proxy, internal aggregator of
@@ -230,30 +346,6 @@ pdf_download:
   # empty by default. The endpoint receives ``<base>/<doi>`` and is
   # expected to return the PDF bytes.
   alternative_endpoint: ""
-
-  # Wiley TDM (Text and Data Mining) API Token
-  # Register at: https://developer.wiley.com/api/wiley-text-and-data-mining-tdm/
-  wiley_tdm_token: ""
-
-  # Elsevier ScienceDirect API Key
-  # Register at: https://dev.elsevier.com/
-  elsevier_api_key: ""
-
-  # Semantic Scholar API Key
-  # Register at: https://www.semanticscholar.org/product/api#api-key
-  semantic_scholar_api_key: ""
-
-  # AAAS (Science journals) API Key
-  # For institutional access to Science, Science Advances, etc
-  # aaas_api_key: ""
-
-  # Royal Society of Chemistry (RSC) API Key
-  # Register at: https://api.rsc.org/
-  # rsc_api_key: ""
-
-  # Springer Nature API Key
-  # Register at: https://dev.springernature.com/
-  # springer_api_key: ""
 
   # Timeout for PDF downloads (seconds)
   timeout: 30
@@ -294,7 +386,8 @@ mcp:
 
 auth:
   enabled: true
-  # Token set via PERSPICACITE_AUTH_TOKEN environment variable.
+  # Token set via PERSPICACITE_AUTH_TOKEN environment variable. It protects
+  # the /api/* routes only; the MCP endpoint at /mcp is not covered.
   #
   # With no token the API is unauthenticated, so the server refuses to bind a
   # non-loopback server.host / mcp.host: an open /api/llm/proxy spends your own
@@ -325,7 +418,11 @@ logging:
 
 zotero:
   enabled: false            # set true to enable both push (paper → Zotero) and ingest (Zotero → KBs)
-  api_key: ""
+  # Deprecated: api_key -> keys.zotero (env ZOTERO_API_KEY).
+  # The default base_url is the desktop app's local API
+  # (http://localhost:23119/api), which needs no key. For the cloud API set
+  # base_url: "" plus keys.zotero and library_id.
+  # base_url: ""
   library_id: ""
   library_type: "user"      # or "group"
   collection_key: ""        # optional; used by PUSH only — empty = no default collection
@@ -432,19 +529,16 @@ search:
     - scilex       # SciLEx aggregator (Semantic Scholar, OpenAlex, PubMed, arXiv, HAL, DBLP)
     - europepmc    # Europe PMC biomedical search (free, no key)
     - pubchem      # PubChem compound → literature search (free, no key)
-    - core         # CORE open-access aggregator (free, optional key below)
+    - core         # CORE open-access aggregator (free, optional keys.core)
     - inspire      # INSPIRE-HEP physics bibliography (free, no key)
-    - ads          # NASA ADS astronomy (requires ads_api_key below)
+    - ads          # NASA ADS astronomy (requires keys.ads / ADS_API_KEY)
     # - google_scholar  # Google Scholar via Playwright (requires [browser] dep + google_scholar.enabled: true below)
     # - dblp_sparql     # DBLP citation-ranked titles + SemOpenAlex abstracts (free, no key)
 
-  # CORE API key (optional — raises rate limit from 10 to unlimited req/min)
-  # Register at https://core.ac.uk/api-keys/register
-  core_api_key: ""
-
-  # NASA ADS token (required for ADS provider; register at https://ui.adsabs.harvard.edu)
-  # The ADS provider is silently skipped when this is empty.
-  ads_api_key: ""
+  # Deprecated: core_api_key -> keys.core (env CORE_API_KEY). Optional; raises
+  #   the rate limit. Register at https://core.ac.uk/api-keys/register
+  # Deprecated: ads_api_key -> keys.ads (env ADS_API_KEY). Required for the ADS
+  #   provider, which is skipped without it. Register at https://ui.adsabs.harvard.edu
 
 # =============================================================================
 # Google Scholar (Playwright/Chromium) — optional browser-based provider
@@ -469,9 +563,12 @@ google_scholar:
   # --- CAPTCHA fallback via OpenRouter web search ---
   # When Scholar serves a CAPTCHA, fall back to an OpenRouter model with
   # Exa web-search capability (academic domain allowlist). Costs ~$0.005/trigger.
-  # Set openrouter_api_key or OPENROUTER_API_KEY env var to activate.
+  # Needs the OpenRouter key: keys.openrouter or the OPENROUTER_API_KEY env var
+  # (either one is enough).
+  # Deprecated: openrouter_api_key -> keys.openrouter (env OPENROUTER_API_KEY).
+  # Deprecated: serpapi_api_key -> keys.serpapi (env SERPAPI_API_KEY). With a
+  #   SerpApi key, Scholar goes through SerpApi instead of headless Chromium.
   openrouter_fallback_enabled: false
-  openrouter_api_key: ""            # or set OPENROUTER_API_KEY env var
   openrouter_fallback_model: "deepseek/deepseek-chat"
   # For native-search models (Anthropic/OpenAI/xAI), use e.g. "anthropic/claude-haiku-4-5"
   openrouter_fallback_domains:

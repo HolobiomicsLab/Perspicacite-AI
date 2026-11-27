@@ -8,6 +8,7 @@ from typing import Any
 
 import httpx
 
+from perspicacite.config.credentials import redact
 from perspicacite.logging import get_logger
 from perspicacite.pipeline.external.cache import cache_load, cache_path, cache_store
 
@@ -33,22 +34,22 @@ async def _request_with_retries(
                     # Client error, no retry
                     logger.warning(
                         "external_http_client_error",
-                        url=url, status=resp.status_code,
+                        url=redact(url), status=resp.status_code,
                     )
                     return None
                 logger.warning(
                     "external_http_retryable",
-                    url=url, status=resp.status_code, attempt=attempt,
+                    url=redact(url), status=resp.status_code, attempt=attempt,
                 )
             except (TimeoutError, httpx.HTTPError, OSError) as exc:
                 logger.warning(
                     "external_http_error",
-                    url=url, error=str(exc), attempt=attempt,
+                    url=redact(url), error=redact(str(exc)), attempt=attempt,
                 )
             if attempt < max_retries:
                 await asyncio.sleep(backoff)
                 backoff = min(backoff * 2, 10.0)
-    logger.warning("external_http_exhausted", url=url, last_status=last_status)
+    logger.warning("external_http_exhausted", url=redact(url), last_status=last_status)
     return None
 
 
@@ -71,7 +72,7 @@ async def http_get_json(
     try:
         data = resp.json()
     except ValueError:
-        logger.warning("external_http_json_decode_failed", url=url)
+        logger.warning("external_http_json_decode_failed", url=redact(url))
         return None
     cache_store(path, data)
     return data
@@ -96,7 +97,7 @@ async def http_get_text(
         return None
     text = resp.text
     if max_bytes is not None and len(text.encode("utf-8")) > max_bytes:
-        logger.warning("external_http_text_exceeds_cap", url=url, max_bytes=max_bytes)
+        logger.warning("external_http_text_exceeds_cap", url=redact(url), max_bytes=max_bytes)
         return None
     cache_store(path, text)
     return text
@@ -124,7 +125,7 @@ async def http_get_bytes(
         return None
     data = resp.content
     if max_bytes is not None and len(data) > max_bytes:
-        logger.warning("external_http_bytes_exceeds_cap", url=url, max_bytes=max_bytes)
+        logger.warning("external_http_bytes_exceeds_cap", url=redact(url), max_bytes=max_bytes)
         return None
     cache_store(path, base64.b64encode(data).decode("ascii"))
     return data

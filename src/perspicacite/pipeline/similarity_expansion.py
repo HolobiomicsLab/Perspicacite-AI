@@ -18,6 +18,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from perspicacite.config.credentials import contact_email
 from perspicacite.logging import get_logger
 from perspicacite.pipeline.search_to_kb import ingest_dois_into_kb
 from perspicacite.pipeline.snowball import _papers_from_hits, snowball_expand
@@ -104,8 +105,7 @@ async def score_expansion_candidates(
         raise ValueError(f"KB '{kb_name}' not found")
     collection = kb_meta.collection_name or chroma_collection_name_for_kb(kb_name)
     flt = flt or SearchFilter()
-    pdf_cfg = app_state.config.pdf_download
-    mailto = pdf_cfg.unpaywall_email if pdf_cfg else None
+    mailto = contact_email(app_state.config)
 
     if seed_dois is None:
         rows = await app_state.vector_store.list_paper_metadata(collection)

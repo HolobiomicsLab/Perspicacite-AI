@@ -10,8 +10,19 @@ import click
 
 from perspicacite import __version__
 from perspicacite.config import load_config
+from perspicacite.config.credentials import (
+    apply_exported_env,
+    contact_email,
+    credential_status,
+    get_credential,
+)
 from perspicacite.config.paths import guard_session_db_path
-from perspicacite.logging import get_logger, setup_logging
+from perspicacite.logging import (
+    get_logger,
+    install_redaction_filter,
+    setup_logging,
+    uvicorn_log_config,
+)
 from perspicacite.pipeline.asb.run_ingest import ingest_asb_run as ingest_asb_run_pipeline
 from perspicacite.pipeline.github.bundle import ContentSpec
 from perspicacite.pipeline.github_kb import (
@@ -60,6 +71,10 @@ def cli(ctx: click.Context, config: Path | None, verbose: bool) -> None:
     if verbose:
         cfg.logging.level = "DEBUG"
 
+    # Keys held in config.yml (keys.<name>) that libraries such as LiteLLM
+    # read from os.environ; a value already in the shell is never replaced.
+    exported_env = apply_exported_env(cfg)
+
     # Setup logging. `serve` is the long-running daemon and conventionally
     # logs to stdout (redirectable via `> logs/serve.out`). Every other
     # CLI subcommand routes structured logs to stderr so the user's
@@ -68,6 +83,17 @@ def cli(ctx: click.Context, config: Path | None, verbose: bool) -> None:
     log_stream = sys.stdout if ctx.invoked_subcommand == "serve" else sys.stderr
     setup_logging(cfg.logging, stream=log_stream)
     logger.info("perspicacite_started", version=__version__)
+    if exported_env:
+        logger.debug("credentials_exported_from_config", env_vars=exported_env)
+    # Where each set credential resolves from: names and sources, never values.
+    logger.debug(
+        "credential_sources",
+        sources={
+            row["name"]: row["source"]
+            for row in credential_status(cfg)
+            if row["source"] != "unset"
+        },
+    )
 
     # Store config in context (also the raw path for AppState)
     ctx.obj["config"] = cfg
@@ -144,12 +170,13 @@ def serve(
     if config.mcp.enabled:
         click.echo(f"   MCP: http://{config.mcp.host}:{config.mcp.port}")
 
-    # Hand the resolved config path to AppState so it reads the same file
-    # the CLI loaded — previously AppState always re-called load_config()
-    # with no path and silently loaded the default config.yml.
+    # Hand the config file path (never its contents: they hold secrets) to
+    # child processes, which load_config() picks up through
+    # PERSPICACITE_CONFIG_PATH. AppState gets the same path below.
     import os
 
-    os.environ["PERSPICACITE_CONFIG"] = str(config)
+    if config_path := ctx.obj.get("config_path"):
+        os.environ["PERSPICACITE_CONFIG_PATH"] = str(Path(config_path).expanduser().resolve())
 
     import uvicorn
 
@@ -166,6 +193,7 @@ def serve(
             host=config.server.host,
             port=config.server.port,
             reload=config.server.reload,
+            log_config=uvicorn_log_config(),
         )
 
 
@@ -552,6 +580,8 @@ def _start_mcp_and_web(config, app) -> None:
 
     # Get MCP ASGI app
     mcp_app = mcp.http_app()
+    # FastMCP's loggers have their own handlers and do not propagate.
+    install_redaction_filter()
 
     # Combine web app + MCP app lifespans
     original_lifespan = app.router.lifespan_context
@@ -577,6 +607,7 @@ def _start_mcp_and_web(config, app) -> None:
         host=config.server.host,
         port=config.server.port,
         reload=config.server.reload,
+        log_config=uvicorn_log_config(),
     )
 
 
@@ -814,7 +845,7 @@ def screen_papers_cmd(
 @click.option(
     "--email",
     default=None,
-    help="NCBI email (else taken from config: scilex.pubmed_email or pdf_download.unpaywall_email)",
+    help="NCBI email (else the contact e-mail: PERSPICACITE_CONTACT_EMAIL or keys.contact_email)",
 )
 @click.option(
     "--output",
@@ -839,14 +870,11 @@ def pubmed_search_cmd(
     import perspicacite.search.pubmed as _pm
 
     cfg = ctx.obj.get("config") if isinstance(ctx.obj, dict) else None
-    eff_email = (
-        email
-        or (getattr(getattr(cfg, "scilex", None), "pubmed_email", "") if cfg else "")
-        or (getattr(getattr(cfg, "pdf_download", None), "unpaywall_email", "") if cfg else "")
-        or ""
-    )
+    # Registry resolution: env aliases > keys.contact_email > legacy
+    # scilex.pubmed_email / pdf_download.unpaywall_email; NCBI key likewise.
+    eff_email = email or contact_email(cfg) or ""
     try:
-        adapter = _pm.PubMedSearchAdapter(email=eff_email)
+        adapter = _pm.PubMedSearchAdapter(email=eff_email, api_key=get_credential("ncbi", cfg))
     except _pm.PubMedConfigError as e:
         raise click.ClickException(str(e)) from e
 
@@ -2235,6 +2263,24 @@ def ingest_skill_bundles_cmd(
             _print_skill_bundle_summary(s)
 
 
+@cli.command("keys")
+@click.option("--json", "as_json", is_flag=True, help="Print the status as JSON.")
+@click.pass_context
+def keys_cmd(ctx: click.Context, as_json: bool) -> None:
+    """Show where each credential is resolved from (names and sources, never values)."""
+    rows = credential_status(ctx.obj["config"])
+    if as_json:
+        import json
+
+        click.echo(json.dumps(rows, indent=2))
+        return
+    width = max(len(row["name"]) for row in rows)
+    for row in rows:
+        source = row["source"]
+        hint = "" if source != "unset" else "   (env " + " | ".join(row["env"]) + ")"
+        click.echo(f"{row['name']:<{width}}  {source}{hint}")
+
+
 @cli.command()
 def version() -> None:
     """Print version information."""
@@ -2254,9 +2300,11 @@ def main() -> None:
     has the right key.
     """
     try:
-        from dotenv import load_dotenv
+        from dotenv import find_dotenv, load_dotenv
 
-        load_dotenv()  # CWD/.env first, then walk parents
+        # usecwd=True: search from the working directory, then its parents.
+        # Without it find_dotenv starts from this file's directory.
+        load_dotenv(find_dotenv(usecwd=True))
     except ImportError:
         pass  # python-dotenv is a transitive dep (pydantic-settings, litellm);
         # if it's missing for some reason, fall back to shell env only.

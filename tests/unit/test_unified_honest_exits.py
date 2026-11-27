@@ -8,6 +8,7 @@ must stay clean.
 from __future__ import annotations
 
 from typing import Any, ClassVar
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -223,6 +224,11 @@ class TestThrottlingSignal:
         monkeypatch.setattr(unified, "get_content_from_biorxiv", _biorxiv)
         monkeypatch.setattr(unified, "get_fulltext_from_pmc", _no_pmc)
         monkeypatch.setattr(unified, "get_content_from_europepmc", _no_epmc)
+        # Crossref metadata enrichment is a network call: keep it offline.
+        monkeypatch.setattr(
+            "perspicacite.pipeline.download.crossref.enrich_from_crossref",
+            AsyncMock(return_value={}),
+        )
 
         result = await unified.retrieve_paper_content(doi)
 
@@ -251,6 +257,11 @@ class TestThrottlingSignal:
         monkeypatch.setattr(unified, "get_content_from_biorxiv", _biorxiv)
         monkeypatch.setattr(unified, "get_fulltext_from_pmc", _no_pmc)
         monkeypatch.setattr(unified, "get_content_from_europepmc", _no_epmc)
+        # Crossref metadata enrichment is a network call: keep it offline.
+        monkeypatch.setattr(
+            "perspicacite.pipeline.download.crossref.enrich_from_crossref",
+            AsyncMock(return_value={}),
+        )
 
         result = await unified.retrieve_paper_content(doi)
 

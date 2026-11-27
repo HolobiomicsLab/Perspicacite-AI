@@ -57,7 +57,10 @@ logger = get_logger("perspicacite.mcp.server")
 try:
     from fastmcp import Context, FastMCP
 
-    mcp = FastMCP("perspicacite")
+    # An unhandled exception in a tool reaches the client as "Error calling
+    # tool <name>" only: its text can carry a request URL with an API key.
+    # Deliberate ToolError messages still pass through unmasked.
+    mcp = FastMCP("perspicacite", mask_error_details=True)
 except ImportError:
     mcp = None
     Context = Any  # type: ignore[misc, assignment]
@@ -150,6 +153,11 @@ class MCPState:
         self.tool_registry = ToolRegistry()
 
         self.initialized = True
+        # The LLM and embedding imports above (LiteLLM, huggingface_hub,
+        # transformers) create loggers with their own handlers.
+        from perspicacite.logging import install_redaction_filter
+
+        install_redaction_filter()
         logger.info("mcp_state_initialized")
 
 
@@ -184,11 +192,75 @@ def _normalize_paper_id(paper_id: str) -> str:
 
 
 def _json_error(message: str, **extra: Any) -> str:
-    """Emit an error MCP envelope. See _json_ok for the dual-key rationale."""
-    return json.dumps(
-        {"success": False, "ok": False, "error": message, **extra},
-        default=str,
-    )
+    """Emit an error MCP envelope. See _json_ok for the dual-key rationale.
+
+    Every string in the envelope goes through ``credentials.redact()``
+    before encoding, and the encoded text once more: callers pass
+    ``f"... failed: {e}"``, and exception text can quote a request URL
+    with its API key or a configured secret.
+    """
+    from perspicacite.config.credentials import redact
+    from perspicacite.logging import _redact_value
+
+    payload = _redact_value({"success": False, "ok": False, "error": message, **extra})
+    return redact(json.dumps(payload, default=lambda o: redact(str(o))))
+
+
+def _download_kwargs(
+    config: Any,
+    target: Any = None,
+    *,
+    include_landing_capture: bool = False,
+    include_pdf_cache: bool = False,
+    **overrides: Any,
+) -> dict[str, Any]:
+    """Publisher-download keyword args for a pipeline call, from the registry.
+
+    Every MCP content fetch goes through ``credentials.download_kwargs`` so
+    no path drops a credential (Elsevier) or the cookie jar. Landing-page
+    capture and the PDF cache are opt-in, so each tool keeps its own
+    behaviour.
+
+    Args:
+        config: The active ``Config`` (or None for the registered one).
+        target: The callable the kwargs are splatted into. Keys it does not
+            accept are dropped; a callable taking ``**kwargs`` keeps all.
+        include_landing_capture: Add ``enable_landing_capture=True``.
+        include_pdf_cache: Add ``pdf_cache_dir`` when ``pdf_download.cache_pdfs`` is on.
+        **overrides: Values that replace the builder's.
+
+    Returns:
+        Keyword args ready to splat into ``target``.
+    """
+    import inspect
+
+    from perspicacite.config.credentials import download_kwargs
+
+    kwargs = {
+        **download_kwargs(
+            config,
+            include_landing_capture=include_landing_capture,
+            include_pdf_cache=include_pdf_cache,
+        ),
+        **overrides,
+    }
+    if target is None:
+        return kwargs
+    try:
+        params = inspect.signature(target).parameters
+    except (TypeError, ValueError):
+        return kwargs
+    if any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()):
+        return kwargs
+    return {k: v for k, v in kwargs.items() if k in params}
+
+
+def _zotero_api_key(config: Any) -> str:
+    """The Zotero API key: env (``ZOTERO_API_KEY``...) > ``keys.zotero`` >
+    legacy ``zotero.api_key``; ``""`` when unset."""
+    from perspicacite.config.credentials import get_credential
+
+    return get_credential("zotero", config) or ""
 
 
 async def _resolve_push_input(inp: dict, *, http_client: Any) -> tuple[dict, str, str]:
@@ -317,10 +389,13 @@ async def _resolve_push_input(inp: dict, *, http_client: Any) -> tuple[dict, str
         from perspicacite.pipeline.download import retrieve_paper_content
 
         doi = inp["doi"].strip().replace("https://doi.org/", "")
+        # Metadata-only: credentials (contact e-mail, publisher keys) ride
+        # along; the defaults add no PDF cache and no landing-page capture.
         content = await retrieve_paper_content(
             doi,
             http_client=http_client,
             pdf_parser=None,  # metadata-only here
+            **_download_kwargs(mcp_state.config),
         )
         paper: dict[str, Any] = dict(content.metadata or {})
         paper["doi"] = doi
@@ -421,16 +496,21 @@ async def search_literature(
         databases: Exact databases to search: ``semantic_scholar``,
             ``openalex``, ``pubmed``, ``arxiv``, ``europepmc``,
             ``crossref``, ``google_scholar``, ``pubchem``, ``inspire``,
-            ``dblp``, and ``ads`` (legacy alias ``dblp_sparql`` is also
-            accepted). Explicit selections never fall back to another
+            ``dblp``, ``ads`` and ``valency`` (legacy alias ``dblp_sparql``
+            is also accepted). Explicit selections never fall back to another
             database; unavailable names are returned in ``warnings``.
 
-            Access and quota notes: reliable Semantic Scholar use needs an
-            S2 API key. OpenAlex's free daily credits cover about 100 searches
-            per day; use an API key or prepaid credits for more. PubMed allows
-            3 requests/s without ``NCBI_API_KEY`` and 10 requests/s with one.
-            ADS needs an API token. Reliable Google Scholar access needs a
-            SerpAPI key; headless scraping can hit CAPTCHA, which this tool
+            Access and quota notes: each key has one ``keys.<name>`` field
+            in config.yml and env aliases (``perspicacite keys`` lists them;
+            the environment wins). Reliable Semantic Scholar use needs an
+            S2 API key (``SEMANTIC_SCHOLAR_API_KEY``). OpenAlex's free daily credits cover
+            about 100 searches per day; set ``OPENALEX_API_KEY`` or buy
+            prepaid credits for more. PubMed allows 3 requests/s without
+            ``NCBI_API_KEY`` and 10 requests/s with one. ADS needs
+            ``ADS_API_KEY``. ``valency`` is opt-in: it runs only when named
+            here, needs ``VALENCY_API_KEY`` and has a small free quota
+            (about 100 calls a day). Reliable Google Scholar access needs
+            ``SERPAPI_API_KEY``; headless scraping can hit CAPTCHA, which this tool
             never solves or bypasses. The other databases need no key, though
             upstream courtesy limits still apply. ``crossref`` returns an
             unavailable warning unless a Crossref provider is configured.
@@ -940,29 +1020,20 @@ async def get_paper_content(
     if isinstance(state, str):
         return state
 
-    import httpx
-
     from perspicacite.pipeline.download import retrieve_paper_content
     from perspicacite.pipeline.download.base import (
         CONTENT_TYPE_ABSTRACT,
         has_full_text,
         is_abstract_only,
     )
+    from perspicacite.pipeline.download.cookies import build_authenticated_client
 
     try:
-        pdf_config = state.config.pdf_download
-        pdf_kwargs: dict[str, Any] = {}
-        if pdf_config:
-            pdf_kwargs = {
-                "unpaywall_email": pdf_config.unpaywall_email,
-                "alternative_endpoint": pdf_config.alternative_endpoint,
-                "wiley_tdm_token": pdf_config.wiley_tdm_token,
-                "aaas_api_key": pdf_config.aaas_api_key,
-                "rsc_api_key": pdf_config.rsc_api_key,
-                "springer_api_key": pdf_config.springer_api_key,
-            }
+        pdf_kwargs: dict[str, Any] = _download_kwargs(state.config)
 
-        async with httpx.AsyncClient(timeout=120.0, follow_redirects=True) as client:
+        async with build_authenticated_client(
+            cookies_path=pdf_kwargs["cookies_path"], timeout=120.0,
+        ) as client:
             result = await retrieve_paper_content(
                 doi,
                 http_client=client,
@@ -1038,8 +1109,6 @@ async def get_paper_references(
     if isinstance(state, str):
         return state
 
-    import httpx
-
     try:
         from perspicacite.pipeline.download.unified import _load_cached_references
 
@@ -1050,23 +1119,13 @@ async def get_paper_references(
 
         # No cached refs — fetch content through unified pipeline to populate cache
         from perspicacite.pipeline.download import retrieve_paper_content
+        from perspicacite.pipeline.download.cookies import build_authenticated_client
 
-        pdf_config = getattr(state.config, "pdf_download", None)
-        pdf_kwargs = {}
-        if pdf_config:
-            for key in (
-                "unpaywall_email",
-                "wiley_tdm_token",
-                "elsevier_api_key",
-                "aaas_api_key",
-                "rsc_api_key",
-                "springer_api_key",
-            ):
-                val = getattr(pdf_config, key, None)
-                if val:
-                    pdf_kwargs[key] = val
+        pdf_kwargs = _download_kwargs(state.config)
 
-        async with httpx.AsyncClient(timeout=60.0, follow_redirects=True) as client:
+        async with build_authenticated_client(
+            cookies_path=pdf_kwargs["cookies_path"], timeout=60.0,
+        ) as client:
             await retrieve_paper_content(
                 doi,
                 http_client=client,
@@ -1584,8 +1643,6 @@ async def add_papers_to_kb(
     try:
         import hashlib
 
-        import httpx
-
         from perspicacite.models.kb import chroma_collection_name_for_kb
         from perspicacite.models.papers import Author, Paper, PaperSource
         from perspicacite.rag.dynamic_kb import DynamicKnowledgeBase, KnowledgeBaseConfig
@@ -1632,22 +1689,15 @@ async def add_papers_to_kb(
 
         # Download PDFs
         pdf_stats = {"attempted": 0, "success": 0, "failed": 0}
-        pdf_config = state.config.pdf_download
-        pdf_kwargs: dict[str, Any] = {}
-        if pdf_config:
-            pdf_kwargs = {
-                "unpaywall_email": pdf_config.unpaywall_email,
-                "alternative_endpoint": pdf_config.alternative_endpoint,
-                "wiley_tdm_token": pdf_config.wiley_tdm_token,
-                "aaas_api_key": pdf_config.aaas_api_key,
-                "rsc_api_key": pdf_config.rsc_api_key,
-                "springer_api_key": pdf_config.springer_api_key,
-            }
+        pdf_kwargs: dict[str, Any] = _download_kwargs(state.config)
 
         from perspicacite.pipeline.download import retrieve_paper_content
+        from perspicacite.pipeline.download.cookies import build_authenticated_client
         import asyncio as _asyncio_local
 
-        async with httpx.AsyncClient(timeout=120.0, follow_redirects=True) as client:
+        async with build_authenticated_client(
+            cookies_path=pdf_kwargs["cookies_path"], timeout=120.0,
+        ) as client:
             # First pass: handle papers that need no network (pre-supplied
             # full_text, skip_content_fetch, missing/non-canonical DOI). These
             # are O(1) per paper and don't benefit from parallelism.
@@ -1814,7 +1864,8 @@ async def generate_report(
         batch_size: Override the abstract-analysis batch size for "literature_survey" mode
             (1–100 papers per batch). None uses the config-file default (20).
         crossref_concurrency: Override Crossref enrichment concurrency (1–10). None uses
-            the default (2 without mailto env var, 6 with).
+            the default (2 without a contact e-mail, 6 with one: ``keys.contact_email``
+            or ``PERSPICACITE_CONTACT_EMAIL``).
         screen_method: Optional relevance screening method used by modes that
             perform a screening step. One of "bm25", "rerank", "llm". Unknown
             values are dropped (mode falls back to its config default).
@@ -2357,13 +2408,16 @@ async def screen_papers(
             c for c in strings_only if c.strip().lower().startswith("10.") or "doi.org/" in c
         ]
         if doi_like:
+            # Metadata-only lookups: credentials ride along (contact e-mail);
+            # the defaults add no PDF cache and no landing-page capture.
+            lookup_kwargs = _download_kwargs(state.config)
             async with httpx.AsyncClient(timeout=30.0, follow_redirects=True) as client:
                 for c in strings_only:
                     if c.strip().lower().startswith("10.") or "doi.org/" in c:
                         doi = c.strip().replace("https://doi.org/", "")
                         try:
                             r = await retrieve_paper_content(
-                                doi, http_client=client, pdf_parser=None
+                                doi, http_client=client, pdf_parser=None, **lookup_kwargs
                             )
                             md = r.metadata or {}
                             items.append(
@@ -2483,21 +2537,10 @@ async def add_dois_to_kb(
 
         collection_name = chroma_collection_name_for_kb(kb_name)
 
-        pdf_config = state.config.pdf_download
-        pdf_kwargs: dict[str, Any] = {}
-        cookies_path: str | None = None
-        if pdf_config:
-            pdf_kwargs = {
-                "unpaywall_email": pdf_config.unpaywall_email,
-                "alternative_endpoint": pdf_config.alternative_endpoint,
-                "wiley_tdm_token": pdf_config.wiley_tdm_token,
-                "aaas_api_key": pdf_config.aaas_api_key,
-                "rsc_api_key": pdf_config.rsc_api_key,
-                "springer_api_key": pdf_config.springer_api_key,
-            }
-            if pdf_config.cache_pdfs:
-                pdf_kwargs["pdf_cache_dir"] = pdf_config.cache_dir
-            cookies_path = pdf_config.cookies_path
+        pdf_kwargs: dict[str, Any] = _download_kwargs(
+            state.config, include_landing_capture=True, include_pdf_cache=True
+        )
+        cookies_path: str | None = pdf_kwargs["cookies_path"]
 
         papers_to_add: list[Paper] = []
         skipped: list[dict] = []
@@ -2525,8 +2568,8 @@ async def add_dois_to_kb(
                         doi,
                         http_client=client,
                         pdf_parser=state.pdf_parser,
-                        # Open HTML full text does not require cookies.
-                        enable_landing_capture=True,
+                        # Carries enable_landing_capture=True: open HTML
+                        # full text does not require cookies.
                         **pdf_kwargs,
                     )
                 except Exception as e:
@@ -2874,7 +2917,8 @@ async def push_to_zotero(
         return state
 
     cfg = getattr(state.config, "zotero", None)
-    if cfg is None or not cfg.enabled or not cfg.api_key:
+    zotero_api_key = _zotero_api_key(state.config)
+    if cfg is None or not cfg.enabled or not zotero_api_key:
         return _json_error("zotero_not_configured")
     # library_id / collection_key may come from the call or from config.
     effective_library_id = library_id or cfg.library_id
@@ -2898,8 +2942,11 @@ async def push_to_zotero(
         return _json_error("at most 100 items per call")
 
     pdf_config = state.config.pdf_download
-    cache_dir = pdf_config.cache_dir if (pdf_config and pdf_config.cache_pdfs) else None
-    cookies_path = pdf_config.cookies_path if pdf_config else None
+    # pdf_cache_dir is present only when pdf_download.cache_pdfs is on.
+    fetch_kwargs = _download_kwargs(state.config, include_pdf_cache=True)
+    cache_dir = fetch_kwargs.get("pdf_cache_dir")
+    fetch_kwargs["pdf_cache_dir"] = cache_dir
+    cookies_path = fetch_kwargs["cookies_path"]
 
     try:
         from perspicacite.integrations.zotero import ZoteroClient
@@ -2916,7 +2963,7 @@ async def push_to_zotero(
 
         async with build_authenticated_client(cookies_path=cookies_path) as http_client:
             zotero = ZoteroClient(
-                api_key=cfg.api_key,
+                api_key=zotero_api_key,
                 library_id=effective_library_id,
                 library_type=cfg.library_type,
                 collection_key=effective_collection_key,
@@ -2967,12 +3014,7 @@ async def push_to_zotero(
                                 doi,
                                 http_client=http_client,
                                 pdf_parser=state.pdf_parser,
-                                unpaywall_email=pdf_config.unpaywall_email,
-                                wiley_tdm_token=pdf_config.wiley_tdm_token,
-                                aaas_api_key=pdf_config.aaas_api_key,
-                                rsc_api_key=pdf_config.rsc_api_key,
-                                springer_api_key=pdf_config.springer_api_key,
-                                pdf_cache_dir=cache_dir,
+                                **fetch_kwargs,
                             )
                             pdf_path = cached_pdf_path(doi, cache_dir) if cache_dir else None
                         if pdf_path is None and cache_dir:
@@ -2988,12 +3030,11 @@ async def push_to_zotero(
                             await download_paper_pdf(
                                 doi,
                                 http_client=http_client,
-                                unpaywall_email=pdf_config.unpaywall_email,
-                                wiley_tdm_token=pdf_config.wiley_tdm_token,
-                                aaas_api_key=pdf_config.aaas_api_key,
-                                rsc_api_key=pdf_config.rsc_api_key,
-                                springer_api_key=pdf_config.springer_api_key,
-                                pdf_cache_dir=cache_dir,
+                                **_download_kwargs(
+                                    state.config,
+                                    target=download_paper_pdf,
+                                    pdf_cache_dir=cache_dir,
+                                ),
                             )
                             pdf_path = cached_pdf_path(doi, cache_dir)
                         # Size-cap check (Priority 3b extension): if the
@@ -3216,9 +3257,11 @@ async def push_notes_to_zotero(
     try:
         cfg = mcp_state.config
         zotero_cfg = cfg.zotero if cfg else None
-        if not zotero_cfg or not zotero_cfg.api_key:
+        zotero_api_key = _zotero_api_key(cfg)
+        if not zotero_cfg or not zotero_api_key:
             return _json_error(
-                "Zotero is not configured. Set zotero.api_key and zotero.library_id in config.yml."
+                "Zotero is not configured. Set ZOTERO_API_KEY (or keys.zotero) and "
+                "zotero.library_id in config.yml."
             )
 
         from perspicacite.integrations.zotero import ZoteroClient
@@ -3227,7 +3270,7 @@ async def push_notes_to_zotero(
         lib_type = getattr(zotero_cfg, "library_type", "user") or "user"
 
         client = ZoteroClient(
-            api_key=zotero_cfg.api_key,
+            api_key=zotero_api_key,
             library_id=lib_id,
             library_type=lib_type,
             base_url=getattr(zotero_cfg, "base_url", "") or None,
@@ -3338,9 +3381,9 @@ async def ingest_url(
     from perspicacite.pipeline.download.html_capture import capture_landing_html
     from perspicacite.pipeline.download.url_extractors import extract_url
 
-    pdf_config = state.config.pdf_download
-    cookies_path = pdf_config.cookies_path if pdf_config else None
-    cache_dir = pdf_config.cache_dir if (pdf_config and pdf_config.cache_pdfs) else None
+    ingest_kwargs = _download_kwargs(state.config, include_pdf_cache=True)
+    cookies_path = ingest_kwargs["cookies_path"]
+    cache_dir = ingest_kwargs.get("pdf_cache_dir")
 
     async with build_authenticated_client(cookies_path=cookies_path) as http_client:
         try:
@@ -3358,7 +3401,8 @@ async def ingest_url(
 
         if push_to_zotero_collection:
             cfg = getattr(state.config, "zotero", None)
-            if cfg is None or not cfg.enabled or not cfg.api_key:
+            zotero_api_key = _zotero_api_key(state.config)
+            if cfg is None or not cfg.enabled or not zotero_api_key:
                 return _json_error("zotero_not_configured")
             effective_library_id = library_id or cfg.library_id
             if not effective_library_id:
@@ -3366,7 +3410,7 @@ async def ingest_url(
             from perspicacite.integrations.zotero import ZoteroClient
 
             zotero = ZoteroClient(
-                api_key=cfg.api_key,
+                api_key=zotero_api_key,
                 library_id=effective_library_id,
                 library_type=cfg.library_type,
                 collection_key=push_to_zotero_collection,
@@ -3450,11 +3494,12 @@ async def build_kbs_from_zotero(
 
     base_url = getattr(cfg, "base_url", "") or None
     is_local = base_url and ("localhost" in base_url or "127.0.0.1" in base_url)
-    if not cfg.api_key and not is_local:
+    zotero_api_key = _zotero_api_key(mcp_state.config)
+    if not zotero_api_key and not is_local:
         return {"error": "Zotero api_key required for non-local base_url"}
 
     client = ZoteroClient(
-        api_key=cfg.api_key,
+        api_key=zotero_api_key,
         library_id=eff_library_id,
         library_type=eff_library_type,
         collection_key=cfg.collection_key,
@@ -3864,6 +3909,7 @@ async def ingest_urls_to_kb(
                         doi,
                         pdf_parser=state.pdf_parser,
                         url=original_url,
+                        **_download_kwargs(state.config),
                     )
                 except Exception as exc:
                     for r in results:
@@ -4988,7 +5034,8 @@ async def zotero_list_collections(
     from perspicacite.integrations.zotero import ZoteroClient
 
     cfg = getattr(getattr(mcp_state, "config", None), "zotero", None)
-    if not (cfg and cfg.enabled and cfg.api_key):
+    zotero_api_key = _zotero_api_key(getattr(mcp_state, "config", None))
+    if not (cfg and cfg.enabled and zotero_api_key):
         return {
             "error": "ZOTERO_NOT_CONFIGURED",
             "message": "Zotero not enabled or api_key missing",
@@ -5006,7 +5053,7 @@ async def zotero_list_collections(
         flat = cached[0]
     else:
         client = ZoteroClient(
-            api_key=cfg.api_key,
+            api_key=zotero_api_key,
             library_id=eff_library_id,
             library_type=cfg.library_type,
             base_url=base_url,
@@ -5098,7 +5145,8 @@ async def zotero_get_collection_items(
     from perspicacite.integrations.zotero_license import LicenseClassifier
 
     cfg = getattr(getattr(mcp_state, "config", None), "zotero", None)
-    if not (cfg and cfg.enabled and cfg.api_key):
+    zotero_api_key = _zotero_api_key(getattr(mcp_state, "config", None))
+    if not (cfg and cfg.enabled and zotero_api_key):
         return {
             "error": "ZOTERO_NOT_CONFIGURED",
             "message": "Zotero not enabled or api_key missing",
@@ -5110,7 +5158,7 @@ async def zotero_get_collection_items(
 
     base_url = getattr(cfg, "base_url", "") or None
     client = ZoteroClient(
-        api_key=cfg.api_key,
+        api_key=zotero_api_key,
         library_id=eff_library_id,
         library_type=cfg.library_type,
         base_url=base_url,
@@ -5239,7 +5287,8 @@ async def zotero_get_paper_resources(
         return {"error": "INVALID_ARGUMENTS", "message": "Provide doi or zotero_key"}
 
     cfg = getattr(getattr(mcp_state, "config", None), "zotero", None)
-    if not (cfg and cfg.enabled and cfg.api_key):
+    zotero_api_key = _zotero_api_key(getattr(mcp_state, "config", None))
+    if not (cfg and cfg.enabled and zotero_api_key):
         return {
             "error": "ZOTERO_NOT_CONFIGURED",
             "message": "Zotero not enabled or api_key missing",
@@ -5251,7 +5300,7 @@ async def zotero_get_paper_resources(
 
     base_url = getattr(cfg, "base_url", "") or None
     client = ZoteroClient(
-        api_key=cfg.api_key,
+        api_key=zotero_api_key,
         library_id=eff_library_id,
         library_type=cfg.library_type,
         base_url=base_url,
@@ -5348,7 +5397,8 @@ async def zotero_get_attachment_bytes(
     import base64
 
     cfg = getattr(getattr(mcp_state, "config", None), "zotero", None)
-    if not (cfg and cfg.enabled and cfg.api_key):
+    zotero_api_key = _zotero_api_key(getattr(mcp_state, "config", None))
+    if not (cfg and cfg.enabled and zotero_api_key):
         return {
             "error": "ZOTERO_NOT_CONFIGURED",
             "message": "Zotero not enabled or api_key missing",
@@ -5362,7 +5412,7 @@ async def zotero_get_attachment_bytes(
     from perspicacite.integrations.zotero import ZoteroClient
 
     client = ZoteroClient(
-        api_key=cfg.api_key,
+        api_key=zotero_api_key,
         library_id=eff_library_id,
         library_type=cfg.library_type,
         base_url=getattr(cfg, "base_url", "") or None,
@@ -5468,7 +5518,8 @@ async def zotero_ingest_collection_to_kb(
     from perspicacite.integrations.zotero import ZoteroClient
 
     cfg = getattr(getattr(mcp_state, "config", None), "zotero", None)
-    if not (cfg and cfg.enabled and cfg.api_key):
+    zotero_api_key = _zotero_api_key(getattr(mcp_state, "config", None))
+    if not (cfg and cfg.enabled and zotero_api_key):
         return {
             "error": "ZOTERO_NOT_CONFIGURED",
             "message": "Zotero not enabled or api_key missing",
@@ -5480,7 +5531,7 @@ async def zotero_ingest_collection_to_kb(
 
     base_url = getattr(cfg, "base_url", "") or None
     client = ZoteroClient(
-        api_key=cfg.api_key,
+        api_key=zotero_api_key,
         library_id=eff_library_id,
         library_type=cfg.library_type,
         base_url=base_url,

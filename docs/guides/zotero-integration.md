@@ -11,7 +11,7 @@ KBs from your existing Zotero collections. This guide covers both.
 - A Zotero account with API access: [zotero.org/settings/keys](https://www.zotero.org/settings/keys)
 - Your Zotero library ID (visible at `https://www.zotero.org/settings/keys` or in the
   URL of your group library)
-- `ZOTERO_API_KEY` environment variable set, or `zotero.api_key` in `config.yml`
+- `ZOTERO_API_KEY` environment variable set, or `keys.zotero` in `config.yml`
 
 ---
 
@@ -19,19 +19,22 @@ KBs from your existing Zotero collections. This guide covers both.
 
 ```yaml
 # config.yml
+keys:
+  zotero: ""              # or set ZOTERO_API_KEY env var
+
 zotero:
   enabled: true
-  api_key: ""             # or set ZOTERO_API_KEY env var
-  library_id: "5691738"   # your user or group library ID
+  library_id: "0000000"   # your user or group library ID
   library_type: "user"    # "user" or "group"
   base_url: "https://api.zotero.org"  # default; change for local desktop API
 ```
 
-Environment variables override `config.yml`:
+Environment variables override `config.yml` (`zotero.api_key` is still read
+as a deprecated fallback for `keys.zotero`):
 
 ```bash
-export ZOTERO_API_KEY="your-key"
-export PERSPICACITE_ZOTERO_LIBRARY_ID="5691738"
+export ZOTERO_API_KEY=            # paste your key after "="
+export PERSPICACITE_ZOTERO_LIBRARY_ID="0000000"
 export PERSPICACITE_ZOTERO_BASE_URL="http://localhost:23119/api"  # local desktop API
 ```
 
@@ -64,7 +67,7 @@ curl -X POST http://localhost:5468/api/zotero/push \
 
 ```bash
 curl http://localhost:5468/api/zotero/status
-# → {"connected": true, "library_id": "5691738", "library_type": "user"}
+# → {"connected": true, "library_id": "0000000", "library_type": "user"}
 ```
 
 ### Notes on attachment upload
@@ -86,7 +89,7 @@ creates one KB per top-level Zotero collection in your library:
 
 ```python
 await build_kbs_from_zotero(
-    library_id="5691738",    # optional override; uses config default if omitted
+    library_id="0000000",    # optional override; uses config default if omitted
 )
 ```
 
@@ -102,7 +105,7 @@ Then trigger the build:
 ```bash
 curl -X POST "http://localhost:5468/api/zotero-ingest/build-kbs/async" \
   -H "Content-Type: application/json" \
-  -d '{"library_id": "5691738"}'
+  -d '{"library_id": "0000000"}'
 # → {"job_id": "..."}
 # Poll: curl -sN http://localhost:5468/api/jobs/<job_id>/events
 ```

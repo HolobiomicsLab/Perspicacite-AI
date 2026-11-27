@@ -16,7 +16,7 @@ cd Perspicacite-AI
 uv sync
 uv pip install -e ".[scilex,cookies]"
 
-# Copy config and add at least one LLM key
+# Copy config, then uncomment and fill the key of llm.default_provider in .env
 cp config.example.yml config.yml
 cp .env.example .env
 ```
@@ -32,7 +32,8 @@ uv run pytest tests/unit/ -v
 # Skip tests requiring live API keys
 uv run pytest tests/unit/ -m "not live" -v
 
-# Live integration tests (requires MISTRAL_API_KEY and/or SS API key)
+# Live integration tests (each skips without its key, e.g. MISTRAL_API_KEY,
+# SEMANTIC_SCHOLAR_API_KEY; see testing.md)
 uv run pytest tests/integration/ -v
 
 # All tests with coverage

@@ -10,7 +10,8 @@ or existing KB.
 ## Prerequisites
 
 - SciLEx installed: `uv pip install -e ".[scilex]"`
-- A `config.yml` with an LLM key (for `--screen llm`) and `pdf_download.unpaywall_email`
+- A `config.yml` with an LLM key (for `--screen llm`) and `keys.contact_email`
+  (or `PERSPICACITE_CONTACT_EMAIL` in the environment)
 - The server does not need to be running — `search-to-kb` is a standalone command
 
 ---
@@ -189,7 +190,7 @@ Two common causes:
   it, after which every search request returns `429` with a multi-hour
   `Retry-After`. See <https://openalex.org/pricing>.
 - **Semantic Scholar's public tier throttles hard** without an API key. Set
-  `pdf_download.semantic_scholar_api_key` in `config.yml` to lift it.
+  `keys.semantic_scholar` in `config.yml` (or `SEMANTIC_SCHOLAR_API_KEY`) to lift it.
 
 ## Google Scholar as a fallback database
 

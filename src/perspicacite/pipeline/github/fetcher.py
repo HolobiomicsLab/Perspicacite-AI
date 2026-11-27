@@ -468,9 +468,9 @@ class GitHubFetcher:
         """Shallow ``git clone`` fallback when the REST API is throttled.
 
         Uses HTTPS so unauthenticated clones still work. When a token
-        is configured it is passed via ``-c http.extraHeader=...``
-        rather than baked into the clone URL — the URL would otherwise
-        appear in ``git``'s stderr on failure and leak the token.
+        is configured it is passed as an ``http.extraHeader`` through the
+        environment (:meth:`_git_env`), never in the clone URL (git echoes
+        it on failure) or in argv (visible in ``ps``).
         Checks out the explicit ``sha`` to keep the cache key stable
         across re-runs.
         """
@@ -485,22 +485,13 @@ class GitHubFetcher:
         target.parent.mkdir(parents=True, exist_ok=True)
 
         clone_url = f"https://github.com/{ref.org}/{ref.repo}.git"
-        argv: list[str] = ["git"]
-        if self._token:
-            # Pass auth as an HTTP header rather than in the URL so
-            # git never echoes the token in error messages. The header
-            # value lives in argv (visible in ``ps``), which is still
-            # a risk, but a far smaller one than URL-leaking.
-            argv += [
-                "-c",
-                f"http.extraHeader=Authorization: Bearer {self._token}",
-            ]
-        argv += ["clone", "--depth=1", clone_url, str(target)]
+        argv = ["git", "clone", "--depth=1", clone_url, str(target)]
 
         proc = await asyncio.create_subprocess_exec(
             *argv,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            env=self._git_env(),
         )
         _, stderr = await proc.communicate()
         if proc.returncode != 0:
@@ -527,11 +518,33 @@ class GitHubFetcher:
 
         return target
 
+    def _git_env(self) -> dict[str, str]:
+        """Environment for a ``git`` subprocess.
+
+        A copy of ``os.environ`` without Perspicacité's secrets
+        (:func:`credentials.child_env`). With a token, the auth header is
+        added as one more ``GIT_CONFIG_KEY_<n>`` / ``GIT_CONFIG_VALUE_<n>``
+        pair (after any the caller's environment already declares), so the
+        token is never in argv nor in any other variable.
+        """
+        from perspicacite.config.credentials import child_env
+
+        env = child_env()
+        if self._token:
+            try:
+                index = int(env.get("GIT_CONFIG_COUNT", "0"))
+            except ValueError:
+                index = 0
+            env[f"GIT_CONFIG_KEY_{index}"] = "http.extraHeader"
+            env[f"GIT_CONFIG_VALUE_{index}"] = f"Authorization: Bearer {self._token}"
+            env["GIT_CONFIG_COUNT"] = str(index + 1)
+        return env
+
     def _scrub_secrets(self, text: str) -> str:
         """Strip any literal occurrences of ``self._token`` from
         ``text`` before it lands in an error message or log line.
 
-        Defense-in-depth: even with the ``-c http.extraHeader`` change,
+        Defense-in-depth: even with the header passed via the environment,
         a misconfigured upstream layer (e.g. a stored credential
         helper, an old git config) could still echo the token. We
         replace it with a redaction marker so the rest of the error
@@ -566,6 +579,7 @@ class GitHubFetcher:
             *args,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            env=self._git_env(),
         )
         _, stderr = await proc.communicate()
         if proc.returncode != 0:

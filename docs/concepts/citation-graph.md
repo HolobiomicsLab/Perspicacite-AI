@@ -146,11 +146,12 @@ the second time (assuming no new papers appeared in OpenAlex or SS between runs)
 ## Rate limits
 
 OpenAlex has a generous anonymous rate limit (10 requests/second). SS provides a
-higher limit with an API key — configure it under:
+higher limit with an API key — set `SEMANTIC_SCHOLAR_API_KEY` in the environment
+or configure it under:
 
 ```yaml
-pdf_download:
-  semantic_scholar_api_key: "..."
+keys:
+  semantic_scholar: ""   # paste your key; empty counts as unset
 ```
 
 Without a key, SS requests are rate-limited at ~1 req/second; large KBs may trigger

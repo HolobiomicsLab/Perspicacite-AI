@@ -58,11 +58,15 @@ pdf_download:
 
 ## Step 2: Update config.yml
 
-Paste the block from the output into `config.yml` under `pdf_download:`:
+Paste the block from the output into `config.yml` under `pdf_download:`, and
+set your contact e-mail under `keys:` (or `PERSPICACITE_CONTACT_EMAIL` in the
+environment) for open-access discovery:
 
 ```yaml
+keys:
+  contact_email: "you@example.com"   # replace with your address; example.com counts as unset
+
 pdf_download:
-  unpaywall_email: "your@email.com"
   cookies_path: "/Users/you/.config/perspicacite/cookies.txt"
   cookie_domains:
     - "nature.com"
