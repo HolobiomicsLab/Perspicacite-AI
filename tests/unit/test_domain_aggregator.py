@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 from perspicacite.models.papers import Paper, PaperSource
@@ -55,9 +57,8 @@ class _YearRecordingProvider:
 
 
 @pytest.mark.asyncio
-async def test_year_window_enforced_post_merge_not_forwarded():
-    """A year_max keeps in-range + unknown-year papers, drops post-cutoff ones, and is
-    NOT forwarded to providers (fetch on the fast no-year path, then filter)."""
+async def test_year_window_forwarded_and_enforced_post_merge():
+    """A year_max is forwarded and still enforced when a provider ignores it."""
     papers = [
         Paper(id="10.1/old", title="Old", doi="10.1/old", source=PaperSource.PUBMED, year=2018),
         Paper(id="10.1/new", title="New", doi="10.1/new", source=PaperSource.PUBMED, year=2024),
@@ -69,9 +70,7 @@ async def test_year_window_enforced_post_merge_not_forwarded():
 
     dois = {r.doi for r in results}
     assert dois == {"10.1/old", "10.1/none"}  # 2024 dropped; unknown-year kept
-    # The year window is enforced locally, never pushed to the provider (avoids the
-    # SciLEx per-year fan-out that returned zero results).
-    assert p.seen_year_min is None and p.seen_year_max is None
+    assert p.seen_year_min is None and p.seen_year_max == 2023
 
 
 @pytest.mark.asyncio
@@ -232,7 +231,7 @@ async def test_apis_kwarg_not_forwarded_to_non_scilex_provider():
     strict = StrictProvider("other", [_paper("10.1/x")])
     agg = DomainAwareAggregator([strict], provider_timeout_s=5.0)
     # Should not raise TypeError even though apis is passed and provider has no **kwargs.
-    results = await agg.search("any", apis=["pubmed"])
+    results = await agg.search("any", apis=["other"])
     assert len(results) == 1
 
 
@@ -268,3 +267,134 @@ async def test_collect_deadline_not_forwarded_to_non_scilex():
     agg = DomainAwareAggregator([other], provider_timeout_s=10.0)
     await agg.search("any")
     assert "collect_deadline_s" not in captured
+
+
+@pytest.mark.asyncio
+async def test_explicit_database_bypasses_domain_classifier():
+    """An explicit Europe PMC request runs even for an astronomy query."""
+    europepmc = _Provider(
+        "europepmc",
+        [_paper("10.1/epmc")],
+        domains=["biomedical"],
+    )
+    agg = DomainAwareAggregator([europepmc], provider_timeout_s=5.0)
+
+    results = await agg.search(
+        "supernova galaxy cosmology",
+        databases=["europepmc"],
+    )
+
+    assert [paper.doi for paper in results] == ["10.1/epmc"]
+    assert europepmc.call_count == 1
+
+
+@pytest.mark.asyncio
+async def test_explicit_unknown_database_never_falls_back():
+    """An unknown explicit filter returns no papers and names the database."""
+    fallback = _Provider("fallback", [_paper("10.1/fallback")])
+    agg = DomainAwareAggregator([fallback], provider_timeout_s=5.0)
+
+    results = await agg.search("any", databases=["not_a_database"])
+
+    assert results == []
+    assert fallback.call_count == 0
+    assert agg.last_warnings == [
+        {
+            "kind": "requested_databases_unavailable",
+            "databases": ["not_a_database"],
+            "advice": (
+                "These explicitly requested databases are unknown, not configured, "
+                "or currently unavailable. No fallback databases were substituted."
+            ),
+        }
+    ]
+
+
+@pytest.mark.asyncio
+async def test_explicit_unwired_crossref_never_uses_scilex_defaults():
+    """Accepted-but-unwired Crossref is loud instead of triggering SciLEx."""
+    scilex = _Provider("scilex", [_paper("10.1/unrelated")])
+    agg = DomainAwareAggregator([scilex], provider_timeout_s=5.0)
+
+    results = await agg.search("any", databases=["crossref"])
+
+    assert results == []
+    assert scilex.call_count == 0
+    assert agg.last_warnings[0]["databases"] == ["crossref"]
+
+
+@pytest.mark.asyncio
+async def test_explicit_pubmed_prefers_exact_provider_over_scilex():
+    """An explicit PubMed request uses only the standalone PubMed provider."""
+    pubmed = _Provider("pubmed", [_paper("10.1/pubmed")])
+    scilex = _Provider("scilex", [_paper("10.1/scilex")])
+    agg = DomainAwareAggregator([pubmed, scilex], provider_timeout_s=5.0)
+
+    results = await agg.search("gene expression", databases=["pubmed"])
+
+    assert [paper.doi for paper in results] == ["10.1/pubmed"]
+    assert pubmed.call_count == 1
+    assert scilex.call_count == 0
+
+
+@pytest.mark.asyncio
+async def test_default_fanout_removes_pubmed_from_scilex():
+    """Default fan-out sends PubMed through one provider path only."""
+    captured: dict = {}
+
+    class CapturingScilex(_Provider):
+        async def search(
+            self,
+            query,
+            max_results=20,
+            year_min=None,
+            year_max=None,
+            **kwargs,
+        ):
+            self.call_count += 1
+            captured.update(kwargs)
+            return self._papers
+
+    pubmed = _Provider("pubmed", [_paper("10.1/pubmed")])
+    scilex = CapturingScilex("scilex", [_paper("10.1/openalex")])
+    agg = DomainAwareAggregator([pubmed, scilex], provider_timeout_s=5.0)
+
+    await agg.search("gene expression")
+
+    assert pubmed.call_count == 1
+    assert scilex.call_count == 1
+    assert captured["apis"] == ["openalex", "semantic_scholar"]
+
+
+def test_build_aggregator_reads_ncbi_api_key_from_environment(monkeypatch):
+    """The standalone PubMed path receives NCBI_API_KEY without logging it."""
+    import perspicacite.search.pubmed as pubmed_module
+    from perspicacite.search.domain_aggregator import build_aggregator
+
+    captured: dict = {}
+
+    class FakePubMed:
+        name = "pubmed"
+
+        def __init__(self, *, email, api_key=None):
+            captured.update(email=email, api_key=api_key)
+
+    monkeypatch.setattr(pubmed_module, "PubMedSearchAdapter", FakePubMed)
+    monkeypatch.setenv("NCBI_API_KEY", "ncbi-secret")
+    config = SimpleNamespace(
+        search=SimpleNamespace(
+            enabled_providers=["pubmed"],
+            provider_timeout_s=5.0,
+            max_results_per_provider=10,
+        ),
+        pdf_download=SimpleNamespace(
+            unpaywall_email="researcher@university.edu"
+        ),
+    )
+
+    build_aggregator(config)
+
+    assert captured == {
+        "email": "researcher@university.edu",
+        "api_key": "ncbi-secret",
+    }

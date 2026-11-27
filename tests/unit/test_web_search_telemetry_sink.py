@@ -11,9 +11,15 @@ async def test_list_telemetry_sink_receives_events():
     sink = ListTelemetrySink()
     # build_aggregator is imported lazily inside run_web_aggregator_search,
     # so the patch target is the upstream module where it is defined.
+    # With app_state=None the function skips the aggregator and calls
+    # SciLExAdapter directly, so both paths are stubbed: a unit test must
+    # never reach the live OpenAlex / Semantic Scholar / PubMed APIs.
     with patch(
         "perspicacite.search.domain_aggregator.build_aggregator",
         side_effect=Exception("skip"),
+    ), patch(
+        "perspicacite.search.scilex_adapter.SciLExAdapter.search",
+        new=AsyncMock(side_effect=Exception("skip")),
     ):
         try:
             await run_web_aggregator_search(

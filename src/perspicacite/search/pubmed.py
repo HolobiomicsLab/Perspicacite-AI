@@ -165,8 +165,8 @@ class PubMedSearchAdapter:
         self.api_key = api_key or None
 
         Entrez.email = email
-        if self.api_key:
-            Entrez.api_key = self.api_key
+        Entrez.api_key = self.api_key
+        logger.debug("pubmed_api_key_configured", configured=bool(self.api_key))
 
         # Rate-limit metadata: 10 req/s with key, 3 req/s without (NCBI guidelines)
         self._min_interval = 1.0 / (rate_limit_per_sec or (10.0 if self.api_key else 3.0))
@@ -195,7 +195,12 @@ class PubMedSearchAdapter:
             term += f" AND ({year_min or 1800}:{year_max or 2100}[dp])"
 
         def _run() -> list[dict[str, Any]]:
-            h = Entrez.esearch(db="pubmed", term=term, retmax=max_results)
+            h = Entrez.esearch(
+                db="pubmed",
+                term=term,
+                retmax=max_results,
+                sort="relevance",
+            )
             ids = Entrez.read(h).get("IdList", [])
             if not ids:
                 return []

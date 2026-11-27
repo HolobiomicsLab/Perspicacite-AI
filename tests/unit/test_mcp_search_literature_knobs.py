@@ -90,7 +90,7 @@ async def test_databases_default_passes_none():
 
 
 @pytest.mark.asyncio
-async def test_databases_empty_after_filter_falls_back_to_default():
+async def test_databases_empty_after_filter_never_falls_back():
     captured: dict = {}
     agg = _stub_aggregator(captured)
 
@@ -103,5 +103,5 @@ async def test_databases_empty_after_filter_falls_back_to_default():
             databases=["all_unknown_1", "all_unknown_2"],
         )
 
-    # All entries dropped → falls back to None (server defaults).
-    assert captured["databases"] is None
+    # All entries dropped, but explicit-filter semantics remain in force.
+    assert captured["databases"] == []

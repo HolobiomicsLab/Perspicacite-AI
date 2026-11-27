@@ -14,12 +14,15 @@ def test_pubmed_requires_real_email():
 async def test_pubmed_search_parses(monkeypatch):
     import perspicacite.search.pubmed as pm
 
+    esearch_calls = []
+
     class FakeEntrez:
         email = None
         api_key = None
 
         @staticmethod
         def esearch(**kw):
+            esearch_calls.append(kw)
             return object()  # handle, content irrelevant since read() is faked
 
         @staticmethod
@@ -66,6 +69,31 @@ async def test_pubmed_search_parses(monkeypatch):
     assert papers[0].year == 2020
     # paper with no DOI still gets an id
     assert papers[1].id and papers[1].doi is None
+    assert esearch_calls == [
+        {
+            "db": "pubmed",
+            "term": "crispr",
+            "retmax": 5,
+            "sort": "relevance",
+        }
+    ]
+
+
+def test_pubmed_adapter_configures_and_clears_ncbi_api_key(monkeypatch):
+    """Each adapter instance must set Entrez.api_key without leaking an old key."""
+    import perspicacite.search.pubmed as pm
+
+    class FakeEntrez:
+        email = None
+        api_key = "stale-key"
+
+    monkeypatch.setattr(pm, "Entrez", FakeEntrez, raising=False)
+    PubMedSearchAdapter(
+        email="researcher@university.edu", api_key="current-key"
+    )
+    assert FakeEntrez.api_key == "current-key"
+    PubMedSearchAdapter(email="researcher@university.edu")
+    assert FakeEntrez.api_key is None
 
 
 @pytest.mark.asyncio

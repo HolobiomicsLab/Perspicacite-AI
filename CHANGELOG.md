@@ -10,6 +10,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- `search_literature` no longer returns silent zeros when external backends are throttled
+  (incident of 27 Nov 2026; reference: `docs/reference/search-backends.md`):
+  - SciLEx collectors abandoned at the collection deadline now stop before their next
+    request instead of retrying for minutes and exhausting the Semantic Scholar key's rate
+    limit for later calls. Semantic Scholar requests are paced to 1/s.
+  - Semantic Scholar and OpenAlex receive the year window as one ranged query instead of one
+    query per year. The default 25-year window is kept. arXiv and SciLEx's PubMed backend,
+    which need one query per year, are capped to the years that fit the deadline.
+  - PubMed is queried through one path per call, reads `NCBI_API_KEY` when set, and sorts by
+    relevance instead of date.
+  - An explicit `databases` filter selects exactly the named databases. `europepmc` was
+    dropped for queries not classified as biomedical, after which the filter fell back to
+    every provider and returned unrelated PubMed hits. Unknown or unavailable names now come
+    back as a `requested_databases_unavailable` warning.
+  - An OpenAlex refusal is reported as `openalex_quota_exhausted` with the retry-after and
+    remaining credits from OpenAlex's headers, and OpenAlex is skipped until the reset.
+  - The `search_literature` docstring lists every accepted database with its key or quota.
 - DOI retrieval now accepts full-text HTML captures without requiring cookies, refreshes
   expired or unversioned discovery caches, follows one repository landing-page PDF link,
   and records Cloudflare challenges as blocked before trying another open route.

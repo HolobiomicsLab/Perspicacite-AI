@@ -418,7 +418,22 @@ async def search_literature(
         year_min: Earliest publication year (inclusive)
         year_max: Latest publication year (inclusive)
         article_type: Filter by type ("review", "article", "conference")
-        databases: Databases to search. Options: semantic_scholar, openalex, pubmed, arxiv
+        databases: Exact databases to search: ``semantic_scholar``,
+            ``openalex``, ``pubmed``, ``arxiv``, ``europepmc``,
+            ``crossref``, ``google_scholar``, ``pubchem``, ``inspire``,
+            ``dblp``, and ``ads`` (legacy alias ``dblp_sparql`` is also
+            accepted). Explicit selections never fall back to another
+            database; unavailable names are returned in ``warnings``.
+
+            Access and quota notes: reliable Semantic Scholar use needs an
+            S2 API key. OpenAlex's free daily credits cover about 100 searches
+            per day; use an API key or prepaid credits for more. PubMed allows
+            3 requests/s without ``NCBI_API_KEY`` and 10 requests/s with one.
+            ADS needs an API token. Reliable Google Scholar access needs a
+            SerpAPI key; headless scraping can hit CAPTCHA, which this tool
+            never solves or bypasses. The other databases need no key, though
+            upstream courtesy limits still apply. ``crossref`` returns an
+            unavailable warning unless a Crossref provider is configured.
         min_relevance: When > 0, post-filter results so only papers with
             ``relevance_score >= min_relevance`` are returned. Score is
             normalized to ``[0, 1]``. Default 0.0 keeps every hit
@@ -477,17 +492,18 @@ async def search_literature(
     # callers that drop MCP progress notifications.
     _response_collector = ResponseMetadataCollector()
 
-    # Filter caller-supplied database list against the authoritative set.
-    # Unknown names are dropped silently (the frontend can pass anything);
-    # if the filter empties the list, fall back to provider defaults.
+    # Filter against the authoritative set while retaining explicit-filter
+    # semantics: an unknown-only request must never fall back to every provider.
+    requested_databases = list(databases) if databases is not None else None
     filtered_databases: list[str] | None = None
+    dropped_databases: list[str] = []
     if databases is not None:
         filtered_databases = [d for d in databases if d in KNOWN_DATABASES]
-        dropped = sorted(set(databases) - KNOWN_DATABASES)
-        if dropped:
-            logger.warning("mcp_search_literature_unknown_db", dropped=dropped)
-        if not filtered_databases:
-            filtered_databases = None  # fall back to defaults
+        dropped_databases = sorted(set(databases) - KNOWN_DATABASES)
+        if dropped_databases:
+            logger.warning(
+                "mcp_search_literature_unknown_db", dropped=dropped_databases
+            )
 
     try:
         aggregator = build_aggregator(state.config)
@@ -542,6 +558,18 @@ async def search_literature(
 
         # Collect structured warnings from SciLEx (e.g. unknown APIs dropped).
         mcp_warnings: list[dict] = []
+        if dropped_databases:
+            mcp_warnings.append(
+                {
+                    "kind": "requested_databases_unavailable",
+                    "databases": dropped_databases,
+                    "advice": (
+                        "These explicitly requested databases are unknown or "
+                        "unavailable. No fallback databases were substituted."
+                    ),
+                }
+            )
+        mcp_warnings.extend(getattr(aggregator, "last_warnings", []))
         try:
             from perspicacite.search.scilex_adapter import SciLExAdapter
 
@@ -560,6 +588,8 @@ async def search_literature(
                         )
                     if _prov._last_quota_warning is not None:
                         mcp_warnings.append(_prov._last_quota_warning)
+                    if getattr(_prov, "_last_rate_limit_block", None) is not None:
+                        mcp_warnings.append(_prov._last_rate_limit_block)
                     if getattr(_prov, "_last_partial_collection", None) is not None:
                         mcp_warnings.append(_prov._last_partial_collection)
                     break
@@ -693,7 +723,11 @@ async def search_literature(
         _actual_providers: list[str] = [
             getattr(p, "name", "unknown") for p in getattr(aggregator, "_providers", [])
         ]
-        databases_queried = filtered_databases or _actual_providers or ["pubmed", "openalex", "semantic_scholar"]
+        databases_queried = (
+            requested_databases
+            if requested_databases is not None
+            else _actual_providers or ["pubmed", "openalex", "semantic_scholar"]
+        )
         all_dbs_failed = (
             bool(errors_by_db) and len(errors_by_db) >= len(databases_queried) and not results
         )
