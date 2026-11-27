@@ -453,9 +453,10 @@ def build_aggregator(config: Any) -> DomainAwareAggregator:
         except Exception as exc:
             logger.warning("build_aggregator_ads_unavailable", error=str(exc))
 
-    if "valency" in enabled:
-        # Opt-in: registered only with a token, queried only when ``databases``
-        # names it (the free tier is about 100 calls a day).
+    if "-valency" not in enabled_raw:
+        # Opt-in: registered whenever a token exists (even with an explicit
+        # ``enabled_providers`` list), but queried only when ``databases`` names
+        # it (the free tier is about 100 calls a day). ``"-valency"`` turns it off.
         try:
             from perspicacite.search.valency_search import ValencySearchProvider
 

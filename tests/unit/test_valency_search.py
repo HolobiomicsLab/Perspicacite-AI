@@ -205,3 +205,19 @@ def test_valency_is_a_known_database():
     from perspicacite.search.scilex_adapter import KNOWN_DATABASES
 
     assert "valency" in KNOWN_DATABASES
+
+
+def test_valency_registers_with_an_explicit_provider_list_unless_disabled(monkeypatch):
+    from perspicacite.config import credentials as cred
+    from perspicacite.config.schema import Config
+
+    for spec in cred.CREDENTIALS:
+        for var in spec.env:
+            monkeypatch.delenv(var, raising=False)
+    cred.set_active_config(None)
+    monkeypatch.setenv("VALENCY_API_KEY", FAKE)
+    names = lambda agg: [getattr(p, "name", "") for p in agg._providers]  # noqa: E731
+    cfg = Config(search={"enabled_providers": ["europepmc"]})
+    assert "valency" in names(build_aggregator(cfg))
+    cfg_off = Config(search={"enabled_providers": ["europepmc", "-valency"]})
+    assert "valency" not in names(build_aggregator(cfg_off))
