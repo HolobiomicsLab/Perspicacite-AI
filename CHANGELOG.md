@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-11-27
+
+Search backends that fail loudly instead of silently, one credential registry with secrets
+redacted everywhere, adaptive Semantic Scholar pacing, and a new opt-in Valency backend.
+Keys, quotas and warnings are documented in `docs/reference/search-backends.md`.
+
 ### Fixed
 - `search_literature` no longer returns silent zeros when external backends are throttled
   (incident of 27 Nov 2026; reference: `docs/reference/search-backends.md`):

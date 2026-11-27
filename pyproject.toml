@@ -1,11 +1,22 @@
 [project]
 name = "perspicacite"
-version = "2.0.0"
+version = "2.1.0"
 description = "AI-powered scientific literature research assistant"
 license = { file = "LICENSE" }
 classifiers = [
     "License :: OSI Approved :: Apache Software License",
 ]
+authors = [
+    { name = "Lucas Pradi" },
+    { name = "Matthieu Feraud" },
+    { name = "Yousouf Taghzouti" },
+    { name = "Madina Bekbergenova" },
+    { name = "Benjamin Navet" },
+    { name = "Tao Jiang" },
+    { name = "Louis-Félix Nothias" },
+]
+keywords = ["scientific literature", "RAG", "knowledge base", "MCP", "research assistant"]
+
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.115.0",
@@ -39,6 +50,13 @@ dependencies = [
     "pathspec>=1.1.1",
     "tree-sitter-language-pack>=0.9.0",  # symbol-level code chunking (Java/C++/R/etc.) for repo ingest
 ]
+
+
+[project.urls]
+Homepage = "https://github.com/HolobiomicsLab/Perspicacite-AI"
+Repository = "https://github.com/HolobiomicsLab/Perspicacite-AI"
+Changelog = "https://github.com/HolobiomicsLab/Perspicacite-AI/blob/main/CHANGELOG.md"
+Issues = "https://github.com/HolobiomicsLab/Perspicacite-AI/issues"
 
 [project.optional-dependencies]
 dev = [
