@@ -1,0 +1,135 @@
+"""The data home: where an installed Perspicacité keeps its config and state."""
+
+from pathlib import Path
+
+import pytest
+import yaml
+from click.testing import CliRunner
+
+from perspicacite.config.home import (
+    DEFAULT_LOCAL_EMBEDDING_MODEL,
+    HOME_ENV,
+    HomeExistsError,
+    data_home,
+    init_home,
+    is_home_config,
+)
+from perspicacite.config.loader import load_config, resolve_config_path
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    h = tmp_path / "home"
+    monkeypatch.setenv(HOME_ENV, str(h))
+    monkeypatch.delenv("PERSPICACITE_CONFIG_PATH", raising=False)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    # A working directory with no config.yml of its own.
+    cwd = tmp_path / "cwd"
+    cwd.mkdir()
+    monkeypatch.chdir(cwd)
+    return h
+
+
+def test_data_home_follows_the_env_variable(home):
+    assert data_home() == home
+
+
+def test_data_home_defaults_to_dot_perspicacite(monkeypatch):
+    monkeypatch.delenv(HOME_ENV, raising=False)
+    assert data_home() == Path.home() / ".perspicacite"
+
+
+def test_init_writes_a_local_embedding_loopback_config(home):
+    path = init_home()
+    assert path == home / "config.yml"
+    assert (home / "data").is_dir() and (home / "logs").is_dir()
+    cfg = yaml.safe_load(path.read_text())
+    assert cfg["knowledge_base"]["embedding_model"] == DEFAULT_LOCAL_EMBEDDING_MODEL
+    assert cfg["server"]["host"] == "127.0.0.1"
+    assert cfg["mcp"]["host"] == "127.0.0.1"
+    # No credential is ever written by init.
+    assert "keys" not in cfg and "token" not in (cfg.get("auth") or {})
+
+
+def test_init_never_overwrites_without_force(home):
+    path = init_home()
+    path.write_text("server:\n  port: 9999\n")
+    with pytest.raises(HomeExistsError):
+        init_home()
+    assert "9999" in path.read_text()
+    init_home(force=True)
+    assert "9999" not in path.read_text()
+
+
+def test_loader_finds_the_home_config_when_cwd_has_none(home):
+    assert resolve_config_path() is None
+    init_home()
+    assert is_home_config(resolve_config_path())
+    assert load_config().knowledge_base.embedding_model == DEFAULT_LOCAL_EMBEDDING_MODEL
+
+
+def test_a_cwd_config_wins_over_the_home(home, tmp_path):
+    init_home()
+    (Path.cwd() / "config.yml").write_text("server:\n  port: 8123\n")
+    found = resolve_config_path()
+    assert found == Path.cwd() / "config.yml"
+    assert not is_home_config(found)
+    assert load_config().server.port == 8123
+
+
+def test_init_command(home):
+    from perspicacite.cli import cli
+
+    runner = CliRunner()
+    first = runner.invoke(cli, ["init"])
+    assert first.exit_code == 0, first.output
+    assert (home / "config.yml").is_file()
+    again = runner.invoke(cli, ["init"])
+    assert again.exit_code == 1
+    assert "--force" in again.output
+
+
+def test_serve_runs_inside_the_data_home(home, monkeypatch):
+    """With the home config in use, serve changes into the data home first."""
+    import os
+
+    from perspicacite import cli as cli_mod
+
+    init_home()
+    seen = {}
+
+    def fake_start(config, app):
+        seen["cwd"] = Path.cwd()
+        seen["env"] = os.environ.get("PERSPICACITE_CONFIG_PATH")
+
+    monkeypatch.setattr(cli_mod, "_start_mcp_and_web", fake_start)
+    start = Path.cwd()
+    try:
+        result = CliRunner().invoke(cli_mod.cli, ["serve"])
+    finally:
+        os.chdir(start)
+        os.environ.pop("PERSPICACITE_CONFIG_PATH", None)
+    assert result.exit_code == 0, result.output
+    assert seen["cwd"] == home.resolve()
+    assert seen["env"] == str((home / "config.yml").resolve())
+
+
+def test_serve_from_a_checkout_stays_in_place(home, monkeypatch):
+    import os
+
+    from perspicacite import cli as cli_mod
+
+    (Path.cwd() / "config.yml").write_text(
+        "server:\n  host: 127.0.0.1\n  port: 8124\nmcp:\n  host: 127.0.0.1\n"
+    )
+    seen = {}
+    monkeypatch.setattr(
+        cli_mod, "_start_mcp_and_web", lambda config, app: seen.setdefault("cwd", Path.cwd())
+    )
+    start = Path.cwd()
+    try:
+        result = CliRunner().invoke(cli_mod.cli, ["serve"])
+    finally:
+        os.chdir(start)
+    assert result.exit_code == 0, result.output
+    assert seen["cwd"] == start

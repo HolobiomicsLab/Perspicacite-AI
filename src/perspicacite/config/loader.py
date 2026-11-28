@@ -8,6 +8,7 @@ import yaml
 from pydantic import ValidationError
 
 from perspicacite.config.credentials import redact, secret_paths, set_active_config
+from perspicacite.config.home import home_config_path
 from perspicacite.config.schema import Config
 
 
@@ -22,7 +23,10 @@ def get_config_search_paths() -> list[Path]:
     # 2. Current directory
     paths.append(Path.cwd() / "config.yml")
 
-    # 3. User config directory (XDG)
+    # 3. Data home (~/.perspicacite, or $PERSPICACITE_HOME), written by `init`
+    paths.append(home_config_path())
+
+    # 4. User config directory (XDG)
     if xdg_config := os.environ.get("XDG_CONFIG_HOME"):
         paths.append(Path(xdg_config) / "perspicacite" / "config.yml")
     else:
@@ -86,6 +90,16 @@ def load_from_env() -> dict[str, Any]:
             overrides.setdefault(section, {})[key] = value
 
     return overrides
+
+
+def resolve_config_path(path: str | None = None) -> Path | None:
+    """The config file ``load_config(path)`` reads, or None for defaults only."""
+    if path:
+        return Path(path).expanduser()
+    for search_path in get_config_search_paths():
+        if load_yaml_file(search_path):
+            return search_path
+    return None
 
 
 def load_config(path: str | None = None) -> Config:

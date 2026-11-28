@@ -10,6 +10,7 @@ import click
 
 from perspicacite import __version__
 from perspicacite.config import load_config
+from perspicacite.config.loader import resolve_config_path
 from perspicacite.config.credentials import (
     apply_exported_env,
     contact_email,
@@ -98,6 +99,8 @@ def cli(ctx: click.Context, config: Path | None, verbose: bool) -> None:
     # Store config in context (also the raw path for AppState)
     ctx.obj["config"] = cfg
     ctx.obj["config_path"] = str(config) if config else None
+    # The file actually read, explicit or found on the search path.
+    ctx.obj["config_file"] = resolve_config_path(str(config) if config else None)
 
 
 @cli.command()
@@ -177,6 +180,17 @@ def serve(
 
     if config_path := ctx.obj.get("config_path"):
         os.environ["PERSPICACITE_CONFIG_PATH"] = str(Path(config_path).expanduser().resolve())
+
+    # A config from the data home means an installed Perspicacité: its state
+    # lives next to that file, and many modules address it relative to the
+    # working directory, so the server runs inside the data home.
+    from perspicacite.config.home import data_home, is_home_config
+
+    if is_home_config(ctx.obj.get("config_file")):
+        home = data_home()
+        os.environ["PERSPICACITE_CONFIG_PATH"] = str((home / "config.yml").resolve())
+        os.chdir(home)
+        logger.info("serving_from_data_home", home=str(home))
 
     import uvicorn
 
@@ -2282,6 +2296,28 @@ def keys_cmd(ctx: click.Context, as_json: bool) -> None:
 
 
 @cli.command()
+@click.option("--force", is_flag=True, help="Overwrite an existing config.yml in the data home.")
+def init(force: bool) -> None:
+    """Create the data home (~/.perspicacite, or $PERSPICACITE_HOME) and its config.
+
+    \b
+    Writes a commented config.yml that serves on 127.0.0.1:8000 and embeds
+    with a small local model (no API key needed), and creates data/ and logs/.
+    API keys go in the environment or in a .env file in the data home.
+    """
+    from perspicacite.config.home import HomeExistsError, data_home, init_home
+
+    try:
+        path = init_home(force=force)
+    except HomeExistsError as e:
+        click.echo(f"{e} already exists; pass --force to overwrite it.", err=True)
+        sys.exit(1)
+    click.echo(f"Data home: {data_home()}")
+    click.echo(f"Config:    {path}")
+    click.echo("Next: `perspicacite serve`, or `perspicacite mcp` from an AI harness.")
+
+
+@cli.command()
 def version() -> None:
     """Print version information."""
     click.echo(f"Perspicacité v{__version__}")
@@ -2304,7 +2340,14 @@ def main() -> None:
 
         # usecwd=True: search from the working directory, then its parents.
         # Without it find_dotenv starts from this file's directory.
-        load_dotenv(find_dotenv(usecwd=True))
+        found = find_dotenv(usecwd=True)
+        if not found:
+            # An installed Perspicacité keeps its .env in the data home.
+            from perspicacite.config.home import data_home
+
+            home_env = data_home() / ".env"
+            found = str(home_env) if home_env.is_file() else ""
+        load_dotenv(found)
     except ImportError:
         pass  # python-dotenv is a transitive dep (pydantic-settings, litellm);
         # if it's missing for some reason, fall back to shell env only.
