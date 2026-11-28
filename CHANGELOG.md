@@ -9,6 +9,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `perspicacite mcp`: MCP over stdio for harnesses that start a command. It proxies to the local
+  server's `/mcp` and starts `perspicacite serve` in the background when none is running, so
+  every harness session shares one server and one set of knowledge bases. A lock in the data
+  home lets concurrent sessions start only one server. `--no-start` fails instead.
+- Data home: an install without a checkout keeps its `config.yml`, `.env`, knowledge bases and
+  logs in `$PERSPICACITE_HOME` or `~/.perspicacite`. The config search reads it after the working
+  directory, and `serve` runs inside it when its config comes from there.
+- `perspicacite init` writes a commented data-home config: loopback bind, and local embeddings
+  with `all-MiniLM-L6-v2`, which need no API key. Existing configs and knowledge bases keep
+  their embedding model.
+- MCP tool `get_server_info`: version, data home, config file, embedding model, KB count, and
+  set credentials by name and source, never their values.
+
+### Security
+
+- Once `auth.token` (or `PERSPICACITE_AUTH_TOKEN`) is set, `/mcp` requires it, like `/api/*`.
+  Before, the MCP endpoint, which carries every tool including KB writes, stayed open.
+
 ## [2.1.0] - 2026-11-27
 
 Search backends that fail loudly instead of silently, one credential registry with secrets

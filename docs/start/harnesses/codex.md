@@ -32,6 +32,25 @@ Or from the command line, then add `tool_timeout_sec` to the table it writes:
 codex mcp add perspicacite --url http://127.0.0.1:8000/mcp
 ```
 
+## Or let Codex start Perspicacité (stdio)
+
+Instead of a running server and a URL, register the stdio bridge from your checkout:
+
+```toml
+[mcp_servers.perspicacite]
+command = "uv"
+args = ["run", "--directory", "/path/to/Perspicacite-AI", "perspicacite", "mcp"]
+startup_timeout_sec = 180
+tool_timeout_sec = 600
+```
+
+The bridge proxies to the server at `/mcp` and starts it in the background (`perspicacite serve`,
+logging to `~/.perspicacite/logs/serve.log`) when it is not running, so all sessions share one
+server. The first start loads the models and takes about a minute; later sessions connect in a
+few seconds. With no `config.yml` in the checkout, the bridge uses the data home
+`~/.perspicacite` and creates it on first use (`perspicacite init`). `startup_timeout_sec` covers that first start; Codex's default is
+10 seconds.
+
 ## Check the connection
 
 ```bash
@@ -59,6 +78,6 @@ a research task. The same guidance, written for Claude Code, is in
 | The server is missing from `/mcp` or fails to start | The Perspicacité server is not running, or still starting. | Start it and wait for `/api/health` to return `"status":"healthy"`. |
 | Tool calls time out after 60 seconds | Default `tool_timeout_sec`. | Set `tool_timeout_sec = 600` in the table above. |
 | Connection refused | Different port. | Use the port the server prints at startup. |
-| You set `auth.token` and expect `/mcp` to need it | `auth.token` (or `PERSPICACITE_AUTH_TOKEN`) protects `/api/*` only. | `/mcp` has no authentication today; `bearer_token_env_var` is not needed. Keep the server on `127.0.0.1`. |
+| `401` from `/mcp` after you set `auth.token` | With a token configured, `/mcp` requires it, like `/api/*`. | Add `bearer_token_env_var = "PERSPICACITE_AUTH_TOKEN"` to the table and export the token, or use the stdio bridge, which sends it itself. |
 
 Next: [Using Perspicacité from an AI agent](../../guides/agents.md).

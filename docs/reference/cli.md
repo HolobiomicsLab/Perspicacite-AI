@@ -2,7 +2,7 @@
 
 # Command-line interface
 
-The `perspicacite` command has 24 subcommands. This page is generated from the click command group, so every command, option and default matches the code of this release. `perspicacite <command> --help` prints the same text.
+The `perspicacite` command has 26 subcommands. This page is generated from the click command group, so every command, option and default matches the code of this release. `perspicacite <command> --help` prints the same text.
 
 ```text
 perspicacite [OPTIONS] COMMAND [ARGS]...
@@ -37,8 +37,10 @@ Global options go before the subcommand:
 | [`ingest-local`](#ingest-local) | Ingest local files/directories into a KB (no server needed). |
 | [`ingest-skill-bundle`](#ingest-skill-bundle) | Ingest one skill bundle (local dir or GitHub URL) into a KB. |
 | [`ingest-skill-bundles`](#ingest-skill-bundles) | Batch-ingest every immediate subdir of SOURCE_DIR as a skill bundle. |
+| [`init`](#init) | Create the data home (~/.perspicacite, or $PERSPICACITE_HOME) and its config. |
 | [`keys`](#keys) | Show where each credential is resolved from (names and sources, never values). |
 | [`list-kb`](#list-kb) | List all knowledge bases (name, paper count, chunk count, embedding model). |
+| [`mcp`](#mcp) | MCP over stdio, for AI harnesses that start a command. |
 | [`pubmed-search`](#pubmed-search) | Deep PubMed search via NCBI Entrez. |
 | [`query`](#query) | Query a knowledge base. |
 | [`screen-papers`](#screen-papers) | Screen candidate papers for relevance to a reference set's topic (BM25). |
@@ -383,6 +385,24 @@ Without ``--into``, produces one KB per bundle (per-skill). With ``--into <kb>``
 | `--into` | text | — | Composite KB name. If unset, runs in per-skill mode (one KB per bundle). |
 | `--no-linked-papers` | flag | `false` | Skip ingesting linked papers for every bundle in the batch. |
 
+## `init`
+
+```text
+perspicacite init [OPTIONS]
+```
+
+Create the data home (~/.perspicacite, or $PERSPICACITE_HOME) and its config.
+
+```text
+Writes a commented config.yml that serves on 127.0.0.1:8000 and embeds
+with a small local model (no API key needed), and creates data/ and logs/.
+API keys go in the environment or in a .env file in the data home.
+```
+
+| Option | Type | Default | Description |
+|---|---|---|---|
+| `--force` | flag | `false` | Overwrite an existing config.yml in the data home. |
+
 ## `keys`
 
 ```text
@@ -406,6 +426,28 @@ List all knowledge bases (name, paper count, chunk count, embedding model).
 | Option | Type | Default | Description |
 |---|---|---|---|
 | `--json` | flag | `false` | Emit JSON instead of a formatted table. |
+
+## `mcp`
+
+```text
+perspicacite mcp [OPTIONS]
+```
+
+MCP over stdio, for AI harnesses that start a command.
+
+```text
+Proxies to the local daemon (`perspicacite serve`) at /mcp, starting it
+in the background when it is not running, so every harness session
+shares one server and one set of knowledge bases. With no config
+anywhere, the data home is created first (`perspicacite init`).
+Register it with, for example:
+  claude mcp add --scope user perspicacite -- uvx perspicacite mcp
+```
+
+| Option | Type | Default | Description |
+|---|---|---|---|
+| `--no-start` | flag | `false` | Fail instead of starting the daemon when it is not running. |
+| `--wait` | float | `120.0` | Seconds to wait for a starting daemon to initialize. |
 
 ## `pubmed-search`
 

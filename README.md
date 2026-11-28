@@ -134,7 +134,7 @@ Perspicacité is research software in active use in the lab, at version 2.1.0 (s
 
 - Install is from source for now; PyPI, an MCP Registry entry, a Claude Code / Codex plugin and a
   container image are planned with the 2.2 release pipeline.
-- The MCP endpoint has no authentication; keep the server on `127.0.0.1`.
+- Without `auth.token` the MCP endpoint is unauthenticated, so the server binds `127.0.0.1` only; with a token, `/mcp` requires it.
 - The local embedding model pulls PyTorch, so the first install is large.
 - Free API tiers (Semantic Scholar, OpenAlex, Valency) have quotas; Perspicacité paces itself and
   reports exhaustion, but heavy use needs your own keys.
