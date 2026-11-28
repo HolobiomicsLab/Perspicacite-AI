@@ -27,6 +27,8 @@ can import it without a cycle.
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import os
 import re
 from dataclasses import dataclass
@@ -34,7 +36,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import quote
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Iterator
 
 CredentialKind = Literal["api_key", "token", "email"]
 
@@ -629,6 +631,30 @@ def secret_values(config: Any = None) -> set[str]:
     return values
 
 
+# The secret values of the redaction in progress, set by secret_scope(). One
+# log record redacts many fields (event, every key and value, the rendered
+# line), and each lookup reads every alias of every credential from the
+# environment; inside a scope they are read once.
+_SCOPED_SECRETS: contextvars.ContextVar[frozenset[str] | None] = contextvars.ContextVar(
+    "perspicacite_scoped_secrets", default=None
+)
+
+
+@contextlib.contextmanager
+def secret_scope(config: Any = None) -> Iterator[None]:
+    """Within the block, ``redact(text)`` reuses one :func:`secret_values` result.
+
+    For a short, single unit of work such as one log record, during which
+    no credential changes. A ``redact`` call with an explicit ``config`` is
+    not affected.
+    """
+    token = _SCOPED_SECRETS.set(frozenset(secret_values(config)))
+    try:
+        yield
+    finally:
+        _SCOPED_SECRETS.reset(token)
+
+
 def redact(text: str, config: Any = None) -> str:
     """Mask known secret values and secret-shaped fragments with ``***``.
 
@@ -657,7 +683,9 @@ def redact(text: str, config: Any = None) -> str:
     if not text:
         return text
     out = str(text)
-    for value in sorted(secret_values(config), key=len, reverse=True):
+    scoped = _SCOPED_SECRETS.get() if config is None else None
+    known = scoped if scoped is not None else secret_values(config)
+    for value in sorted(known, key=len, reverse=True):
         if len(value) >= _MIN_REDACT_LEN:
             out = out.replace(value, MASK)
             encoded = quote(value, safe="")
