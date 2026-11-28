@@ -11,6 +11,14 @@ abstract: >-
 version: 2.1.0
 date-released: 2026-11-27
 license: Apache-2.0
+doi: 10.5281/zenodo.24627158
+identifiers:
+  - type: doi
+    value: 10.5281/zenodo.24627158
+    description: "Concept DOI: all versions, resolves to the latest release"
+  - type: doi
+    value: 10.5281/zenodo.24627159
+    description: "Version 2.1.0"
 repository-code: "https://github.com/HolobiomicsLab/Perspicacite-AI"
 keywords:
   - scientific literature
