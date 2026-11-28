@@ -14,7 +14,7 @@ import logging
 import sys
 from typing import Any
 
-from perspicacite.config.credentials import MASK, redact
+from perspicacite.config.credentials import MASK, redact, secret_scope
 from perspicacite.config.schema import LoggingConfig
 
 
@@ -223,30 +223,35 @@ class RedactingFilter(logging.Filter):
 
     def filter(self, record: logging.LogRecord) -> bool:
         try:
-            if isinstance(record.msg, dict):
-                # structlog record (wrap_for_formatter): keep the event dict.
-                record.msg = _redact_event_mapping(record.msg)
-            else:
-                message = record.getMessage()
-                redacted = redact(message)
-                if redacted != message and not _redact_args(record):
-                    record.msg = redacted
-                    record.args = None
-            if record.exc_info and record.exc_info[1] is not None:
-                if not record.exc_text:
-                    record.exc_text = logging.Formatter().formatException(record.exc_info)
-                redacted_text = redact(record.exc_text)
-                if redacted_text != record.exc_text:
-                    record.exc_text = redacted_text
-                    exc_type, exc, tb = record.exc_info
-                    record.exc_info = (exc_type, _redacted_exception(exc, {}), tb)
-            elif record.exc_text:
-                record.exc_text = redact(record.exc_text)
-            if record.stack_info:
-                record.stack_info = redact(record.stack_info)
+            with secret_scope():
+                self._redact_record(record)
         except Exception:
             pass  # a log filter must never raise or drop a record
         return True
+
+    @staticmethod
+    def _redact_record(record: logging.LogRecord) -> None:
+        if isinstance(record.msg, dict):
+            # structlog record (wrap_for_formatter): keep the event dict.
+            record.msg = _redact_event_mapping(record.msg)
+        else:
+            message = record.getMessage()
+            redacted = redact(message)
+            if redacted != message and not _redact_args(record):
+                record.msg = redacted
+                record.args = None
+        if record.exc_info and record.exc_info[1] is not None:
+            if not record.exc_text:
+                record.exc_text = logging.Formatter().formatException(record.exc_info)
+            redacted_text = redact(record.exc_text)
+            if redacted_text != record.exc_text:
+                record.exc_text = redacted_text
+                exc_type, exc, tb = record.exc_info
+                record.exc_info = (exc_type, _redacted_exception(exc, {}), tb)
+        elif record.exc_text:
+            record.exc_text = redact(record.exc_text)
+        if record.stack_info:
+            record.stack_info = redact(record.stack_info)
 
 
 _REDACTION_FILTER = RedactingFilter()
@@ -333,14 +338,17 @@ def uvicorn_log_config() -> dict[str, Any]:
 
 def _redact_event_dict(_logger: Any, _method: str, event_dict: dict[str, Any]) -> dict[str, Any]:
     """structlog processor: redact the keys and values of the event dict."""
-    with contextlib.suppress(Exception):  # never break a log call over redaction
+    with contextlib.suppress(Exception), secret_scope():  # never break a log call over redaction
         return _redact_event_mapping(event_dict)
     return event_dict
 
 
 def _redact_rendered(_logger: Any, _method: str, rendered: Any) -> Any:
     """Last ProcessorFormatter step: redact the rendered line (tracebacks included)."""
-    return redact(rendered) if isinstance(rendered, str) else rendered
+    if not isinstance(rendered, str):
+        return rendered
+    with secret_scope():
+        return redact(rendered)
 
 
 def setup_logging(config: LoggingConfig, *, stream: Any = None) -> None:
