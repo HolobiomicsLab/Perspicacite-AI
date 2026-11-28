@@ -22,6 +22,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `perspicacite init` writes a commented data-home config: loopback bind, and local embeddings
   with `all-MiniLM-L6-v2`, which need no API key. Existing configs and knowledge bases keep
   their embedding model.
+- `perspicacite service install | uninstall | status`: start the server at login, as a launchd
+  user agent (macOS) or a systemd user unit (Linux), with the same config and folder as `serve`,
+  and a restart after a crash. `install --dry-run` prints the file. `install` refuses while
+  another server holds the port, and refuses an interpreter from uv's cache.
 - MCP tool `get_server_info`: version, data home, config file, embedding model, KB count, and
   set credentials by name and source, never their values.
 

@@ -2418,6 +2418,123 @@ def mcp(ctx: click.Context, no_start: bool, wait_s: float) -> None:
     run_stdio_proxy(base_url, resolve_token(config))
 
 
+@cli.group(cls=_DataHomeGroup)
+def service() -> None:
+    """Start the server at login (launchd on macOS, systemd --user on Linux).
+
+    \b
+    The service runs the same `perspicacite serve` that `perspicacite mcp`
+    would start, on the same config, logs to the data home's logs/serve.log,
+    and restarts after a crash. No administrator rights are needed.
+    """
+
+
+def _service_config_file(ctx: click.Context) -> Path:
+    from perspicacite.config.home import init_home
+
+    config_file = ctx.find_root().obj.get("config_file")
+    if config_file is None:
+        config_file = init_home()
+        click.echo(f"Created the data home config {config_file}", err=True)
+    return Path(config_file)
+
+
+@service.command("install")
+@click.option("--dry-run", is_flag=True, help="Print the service file; change nothing.")
+@click.option(
+    "--force",
+    is_flag=True,
+    help="Install even when a server already answers on the configured port.",
+)
+@click.pass_context
+def service_install(ctx: click.Context, dry_run: bool, force: bool) -> None:
+    """Install and start the login service."""
+    from perspicacite.bridge import daemon_base_url, probe
+    from perspicacite.service import (
+        ServiceError,
+        build_spec,
+        install,
+        interpreter_is_ephemeral,
+        platform_kind,
+        render,
+        service_path,
+    )
+
+    try:
+        kind = platform_kind()
+    except ServiceError as e:
+        click.echo(str(e), err=True)
+        sys.exit(1)
+    config_file = _service_config_file(ctx)
+    spec = build_spec(config_file)
+    if dry_run:
+        click.echo(f"# {service_path(kind)}")
+        click.echo(render(kind, spec).decode())
+        return
+    if interpreter_is_ephemeral():
+        click.echo(
+            f"{sys.executable} is in uv's cache, which uv may delete. Install Perspicacité "
+            "with `uv tool install perspicacite` (or use a checkout's venv), then run this "
+            "again from there.",
+            err=True,
+        )
+        sys.exit(1)
+    config = load_config(str(config_file))
+    base_url = daemon_base_url(config)
+    if probe(base_url) != "down" and not force:
+        click.echo(
+            f"A server already answers at {base_url}. Stop it first (the service would fail "
+            "to bind its port), or pass --force.",
+            err=True,
+        )
+        sys.exit(1)
+    try:
+        path = install(kind, spec)
+    except ServiceError as e:
+        click.echo(str(e), err=True)
+        sys.exit(1)
+    click.echo(f"Installed {path}")
+    click.echo(f"Server: {base_url}  (log: {spec.log})")
+
+
+@service.command("uninstall")
+def service_uninstall() -> None:
+    """Stop the login service and remove it."""
+    from perspicacite.service import ServiceError, platform_kind, uninstall
+
+    try:
+        removed = uninstall(platform_kind())
+    except ServiceError as e:
+        click.echo(str(e), err=True)
+        sys.exit(1)
+    click.echo(f"Removed {removed}" if removed else "No login service was installed.")
+
+
+@service.command("status")
+@click.option("--json", "as_json", is_flag=True, help="Machine-readable output.")
+@click.pass_context
+def service_status(ctx: click.Context, as_json: bool) -> None:
+    """Show whether the login service is installed, loaded and answering."""
+    import json
+
+    from perspicacite.bridge import daemon_base_url, probe
+    from perspicacite.service import ServiceError, platform_kind, status
+
+    try:
+        info = status(platform_kind())
+    except ServiceError as e:
+        click.echo(str(e), err=True)
+        sys.exit(1)
+    base_url = daemon_base_url(ctx.find_root().obj["config"])
+    info["url"] = base_url
+    info["server"] = probe(base_url)
+    if as_json:
+        click.echo(json.dumps(info, indent=2))
+        return
+    for key in ("kind", "file", "installed", "loaded", "url", "server"):
+        click.echo(f"{key:<10} {info[key]}")
+
+
 @cli.command()
 def version() -> None:
     """Print version information."""

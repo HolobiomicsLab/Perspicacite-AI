@@ -2,7 +2,7 @@
 
 # Command-line interface
 
-The `perspicacite` command has 26 subcommands. This page is generated from the click command group, so every command, option and default matches the code of this release. `perspicacite <command> --help` prints the same text.
+The `perspicacite` command has 27 subcommands. This page is generated from the click command group, so every command, option and default matches the code of this release. `perspicacite <command> --help` prints the same text.
 
 ```text
 perspicacite [OPTIONS] COMMAND [ARGS]...
@@ -46,6 +46,7 @@ Global options go before the subcommand:
 | [`screen-papers`](#screen-papers) | Screen candidate papers for relevance to a reference set's topic (BM25). |
 | [`search-to-kb`](#search-to-kb) | Build or enrich a KB from a SciLEx multi-database search. |
 | [`serve`](#serve) | Start the Perspicacité server. |
+| [`service`](#service) | Start the server at login (launchd on macOS, systemd --user on Linux). |
 | [`version`](#version) | Print version information. |
 
 ## `add-to-kb`
@@ -569,6 +570,53 @@ Start the Perspicacité server.
 | `--reload` | flag | `false` | Enable auto-reload (development) |
 | `--no-mcp` | flag | `false` | Disable MCP server |
 | `--no-ui` | flag | `false` | Headless mode (API only) |
+
+## `service`
+
+```text
+perspicacite service [OPTIONS] COMMAND [ARGS]...
+```
+
+Start the server at login (launchd on macOS, systemd --user on Linux).
+
+```text
+The service runs the same `perspicacite serve` that `perspicacite mcp`
+would start, on the same config, logs to the data home's logs/serve.log,
+and restarts after a crash. No administrator rights are needed.
+```
+
+### `service install`
+
+```text
+perspicacite service install [OPTIONS]
+```
+
+Install and start the login service.
+
+| Option | Type | Default | Description |
+|---|---|---|---|
+| `--dry-run` | flag | `false` | Print the service file; change nothing. |
+| `--force` | flag | `false` | Install even when a server already answers on the configured port. |
+
+### `service status`
+
+```text
+perspicacite service status [OPTIONS]
+```
+
+Show whether the login service is installed, loaded and answering.
+
+| Option | Type | Default | Description |
+|---|---|---|---|
+| `--json` | flag | `false` | Machine-readable output. |
+
+### `service uninstall`
+
+```text
+perspicacite service uninstall [OPTIONS]
+```
+
+Stop the login service and remove it.
 
 ## `version`
 

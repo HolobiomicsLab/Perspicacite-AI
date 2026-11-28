@@ -189,6 +189,15 @@ def test_checkout_commands_keep_the_working_directory(home, monkeypatch):
 
 
 def test_every_registered_command_is_data_home_aware():
+    import click
+
     from perspicacite.cli import _DataHomeCommand, cli
 
-    assert all(isinstance(c, _DataHomeCommand) for c in cli.commands.values())
+    def leaves(group):
+        for cmd in group.commands.values():
+            if isinstance(cmd, click.Group):
+                yield from leaves(cmd)
+            else:
+                yield cmd
+
+    assert all(isinstance(c, _DataHomeCommand) for c in leaves(cli))

@@ -175,6 +175,29 @@ uv run perspicacite -c config.yml serve      # terminal 1, backend on :8000
 cd frontend && npm install && npm run dev    # terminal 2, web app on :3000
 ```
 
+## 7. Optional: start the server at login
+
+Instead of keeping a terminal open, install the server as a login service: a launchd user agent
+on macOS, a systemd user unit on Linux. It needs no administrator rights.
+
+```bash
+uv run perspicacite -c config.yml service install --dry-run   # print the service file only
+uv run perspicacite -c config.yml service install
+uv run perspicacite service status
+```
+
+- The service runs `perspicacite serve` with the same config and in the same folder, writes its
+  log to `~/.perspicacite/logs/serve.log`, and restarts the server after a crash (not after a
+  clean stop). Keys come from `.env` next to the config, since a login service does not read
+  your shell profile.
+- `install` refuses while another server answers on the configured port: stop the one in your
+  terminal first.
+- It also refuses an interpreter from uv's cache (`uvx`), which uv may delete. Use a checkout's
+  venv, as above, or a tool install.
+- `perspicacite service uninstall` stops and removes it.
+
+With the service running, the [stdio bridge](harnesses/other.md) finds it and connects at once.
+
 ## Troubleshooting
 
 | Symptom | Cause | Fix |
