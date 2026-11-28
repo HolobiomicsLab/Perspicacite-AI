@@ -88,12 +88,19 @@ def test_good_credentials_are_accepted(header):
     assert is_authorized(header, TOKEN)
 
 
-def test_only_api_paths_require_the_token():
+def test_api_paths_require_the_token():
     assert requires_token("/api/kb/foo")
     assert requires_token("/api/llm/proxy")
     assert not requires_token("/api/health")  # liveness probes carry no credential
     assert not requires_token("/")
     assert not requires_token("/static/js/chat.js")
+
+
+def test_mcp_endpoint_requires_the_token():
+    # /mcp carries every tool, KB writes included: same guard as /api/*.
+    assert requires_token("/mcp")
+    assert requires_token("/mcp/")
+    assert not requires_token("/mcpx")
 
 
 # --- middleware wiring -----------------------------------------------------

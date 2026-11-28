@@ -8,19 +8,22 @@ Any MCP client that supports the streamable HTTP transport can use Perspicacité
 |---|---|
 | URL | `http://127.0.0.1:8000/mcp` |
 | Transport | streamable HTTP (often labelled `http` or `streamable-http`) |
-| Authentication | none |
+| Authentication | none, or `Authorization: Bearer <token>` once `auth.token` is set |
 
 The server must be running: `uv run perspicacite -c config.yml serve`
 ([Installation](../installation.md)). If you changed the port, use the one the server prints at
 startup.
 
-For a client that only starts stdio servers, run the
-[`mcp-remote`](https://github.com/geelen/mcp-remote) bridge as its command, as on the
-[Claude Desktop](claude-desktop.md) page:
+For a client that only starts stdio servers, give it Perspicacité's stdio bridge as the
+command. It proxies to `/mcp`, starts the server in the background when it is not running, and
+sends the token when one is configured:
 
 ```text
-npx -y mcp-remote http://127.0.0.1:8000/mcp
+uv run --directory /path/to/Perspicacite-AI perspicacite mcp
 ```
+
+The first start loads the models and takes about a minute; raise the client's server startup
+timeout if it has one. `perspicacite mcp --no-start` fails instead of starting a server.
 
 Set tool timeouts to several minutes if your client allows it: `search_literature` can take
 close to a minute, and `build_kb_from_search` or a `deep_research` report can take longer.
@@ -61,16 +64,19 @@ curl -s -X POST http://127.0.0.1:8000/mcp \
 
 The answer is a server-sent event whose `data:` line holds a JSON-RPC result with
 `"serverInfo":{"name":"perspicacite",...}`.
+With a token configured, add `-H "Authorization: Bearer $PERSPICACITE_AUTH_TOKEN"`; without it
+the answer is `401`.
 
 Once connected, have the agent call `get_usage_guide` first. It returns the server's decision
 rules and a documented entry for every tool.
 
 ## Authentication
 
-`/mcp` has no authentication today. `auth.token` (or `PERSPICACITE_AUTH_TOKEN`) protects the
-REST routes under `/api/` only. Keep the server on `127.0.0.1`: with no token the server refuses
-to bind another interface, and with a token `/mcp` would still be open to anyone who can reach
-the port.
+With no token, nothing is authenticated, and the server refuses to bind any interface other
+than `127.0.0.1`. Once `auth.token` (or `PERSPICACITE_AUTH_TOKEN`) is set, `/mcp` and the REST
+routes under `/api/` both require it as `Authorization: Bearer <token>`; `/api/health` stays open
+for liveness probes. The stdio bridge (`perspicacite mcp`) reads the token from the same config
+and sends it itself.
 
 ## REST instead of MCP
 

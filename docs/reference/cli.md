@@ -2,7 +2,7 @@
 
 # Command-line interface
 
-The `perspicacite` command has 24 subcommands. This page is generated from the click command group, so every command, option and default matches the code of this release. `perspicacite <command> --help` prints the same text.
+The `perspicacite` command has 27 subcommands. This page is generated from the click command group, so every command, option and default matches the code of this release. `perspicacite <command> --help` prints the same text.
 
 ```text
 perspicacite [OPTIONS] COMMAND [ARGS]...
@@ -37,13 +37,16 @@ Global options go before the subcommand:
 | [`ingest-local`](#ingest-local) | Ingest local files/directories into a KB (no server needed). |
 | [`ingest-skill-bundle`](#ingest-skill-bundle) | Ingest one skill bundle (local dir or GitHub URL) into a KB. |
 | [`ingest-skill-bundles`](#ingest-skill-bundles) | Batch-ingest every immediate subdir of SOURCE_DIR as a skill bundle. |
+| [`init`](#init) | Create the data home (~/.perspicacite, or $PERSPICACITE_HOME) and its config. |
 | [`keys`](#keys) | Show where each credential is resolved from (names and sources, never values). |
 | [`list-kb`](#list-kb) | List all knowledge bases (name, paper count, chunk count, embedding model). |
+| [`mcp`](#mcp) | MCP over stdio, for AI harnesses that start a command. |
 | [`pubmed-search`](#pubmed-search) | Deep PubMed search via NCBI Entrez. |
 | [`query`](#query) | Query a knowledge base. |
 | [`screen-papers`](#screen-papers) | Screen candidate papers for relevance to a reference set's topic (BM25). |
 | [`search-to-kb`](#search-to-kb) | Build or enrich a KB from a SciLEx multi-database search. |
 | [`serve`](#serve) | Start the Perspicacité server. |
+| [`service`](#service) | Start the server at login (launchd on macOS, systemd --user on Linux). |
 | [`version`](#version) | Print version information. |
 
 ## `add-to-kb`
@@ -383,6 +386,24 @@ Without ``--into``, produces one KB per bundle (per-skill). With ``--into <kb>``
 | `--into` | text | — | Composite KB name. If unset, runs in per-skill mode (one KB per bundle). |
 | `--no-linked-papers` | flag | `false` | Skip ingesting linked papers for every bundle in the batch. |
 
+## `init`
+
+```text
+perspicacite init [OPTIONS]
+```
+
+Create the data home (~/.perspicacite, or $PERSPICACITE_HOME) and its config.
+
+```text
+Writes a commented config.yml that serves on 127.0.0.1:8000 and embeds
+with a small local model (no API key needed), and creates data/ and logs/.
+API keys go in the environment or in a .env file in the data home.
+```
+
+| Option | Type | Default | Description |
+|---|---|---|---|
+| `--force` | flag | `false` | Overwrite an existing config.yml in the data home. |
+
 ## `keys`
 
 ```text
@@ -406,6 +427,28 @@ List all knowledge bases (name, paper count, chunk count, embedding model).
 | Option | Type | Default | Description |
 |---|---|---|---|
 | `--json` | flag | `false` | Emit JSON instead of a formatted table. |
+
+## `mcp`
+
+```text
+perspicacite mcp [OPTIONS]
+```
+
+MCP over stdio, for AI harnesses that start a command.
+
+```text
+Proxies to the local daemon (`perspicacite serve`) at /mcp, starting it
+in the background when it is not running, so every harness session
+shares one server and one set of knowledge bases. With no config
+anywhere, the data home is created first (`perspicacite init`).
+Register it with, for example:
+  claude mcp add --scope user perspicacite -- uvx perspicacite mcp
+```
+
+| Option | Type | Default | Description |
+|---|---|---|---|
+| `--no-start` | flag | `false` | Fail instead of starting the daemon when it is not running. |
+| `--wait` | float | `120.0` | Seconds to wait for a starting daemon to initialize. |
 
 ## `pubmed-search`
 
@@ -527,6 +570,53 @@ Start the Perspicacité server.
 | `--reload` | flag | `false` | Enable auto-reload (development) |
 | `--no-mcp` | flag | `false` | Disable MCP server |
 | `--no-ui` | flag | `false` | Headless mode (API only) |
+
+## `service`
+
+```text
+perspicacite service [OPTIONS] COMMAND [ARGS]...
+```
+
+Start the server at login (launchd on macOS, systemd --user on Linux).
+
+```text
+The service runs the same `perspicacite serve` that `perspicacite mcp`
+would start, on the same config, logs to the data home's logs/serve.log,
+and restarts after a crash. No administrator rights are needed.
+```
+
+### `service install`
+
+```text
+perspicacite service install [OPTIONS]
+```
+
+Install and start the login service.
+
+| Option | Type | Default | Description |
+|---|---|---|---|
+| `--dry-run` | flag | `false` | Print the service file; change nothing. |
+| `--force` | flag | `false` | Install even when a server already answers on the configured port. |
+
+### `service status`
+
+```text
+perspicacite service status [OPTIONS]
+```
+
+Show whether the login service is installed, loaded and answering.
+
+| Option | Type | Default | Description |
+|---|---|---|---|
+| `--json` | flag | `false` | Machine-readable output. |
+
+### `service uninstall`
+
+```text
+perspicacite service uninstall [OPTIONS]
+```
+
+Stop the login service and remove it.
 
 ## `version`
 

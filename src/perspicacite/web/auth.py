@@ -13,7 +13,7 @@ So the guard has two halves:
   publish an unauthenticated LLM gateway to the LAN now fails loudly instead
   of serving.
 * **Request time** — once a token is configured, require it as a bearer
-  credential on ``/api/*``.
+  credential on ``/api/*`` and on the MCP endpoint ``/mcp``.
 
 With no token and a loopback bind (the default) nothing changes, so the
 local-first workflow is untouched.
@@ -95,6 +95,8 @@ def is_authorized(auth_header: str | None, expected_token: str) -> bool:
 
 def requires_token(path: str) -> bool:
     """True when ``path`` may only be served to an authenticated caller."""
+    if path == "/mcp" or path.startswith("/mcp/"):
+        return True
     return path.startswith("/api/") and path not in _PUBLIC_API_PATHS
 
 

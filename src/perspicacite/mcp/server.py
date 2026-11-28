@@ -6920,6 +6920,65 @@ async def get_usage_guide() -> str:
     return _json_ok(build_usage_guide())
 
 
+@mcp.tool()
+async def get_server_info() -> str:
+    """
+    Report what this Perspicacité server is and where its state lives.
+
+    Use it to check an install: the version, the data home, the config file
+    in use, the working directory that relative data paths resolve against,
+    the embedding model new knowledge bases get, how many knowledge bases
+    exist, whether an API token guards the server, and which credentials are
+    set and where from. Credentials are reported by name and source only;
+    no value is ever returned.
+
+    Returns:
+        JSON {"success": True, "version", "data_home", "config_file",
+        "working_directory", "serving_from_data_home", "embedding_model",
+        "kb_count", "auth_token_configured", "credentials": [{"name", "source"}],
+        "initialized"}.
+    """
+    import os
+
+    from perspicacite import __version__
+    from perspicacite.config.credentials import credential_status
+    from perspicacite.config.home import data_home, is_home_config
+    from perspicacite.config.loader import resolve_config_path
+    from perspicacite.web.auth import resolve_token
+
+    config = mcp_state.config
+    config_file = os.environ.get("PERSPICACITE_CONFIG_PATH") or resolve_config_path()
+    kb_count = None
+    if mcp_state.initialized and mcp_state.session_store is not None:
+        try:
+            kb_count = len(await mcp_state.session_store.list_kbs())
+        except Exception as e:  # report, don't fail the whole probe
+            logger.warning("server_info_kb_count_failed", error=str(e))
+    credentials = []
+    if config is not None:
+        credentials = [
+            {"name": row["name"], "source": row["source"]}
+            for row in credential_status(config)
+            if row["source"] != "unset"
+        ]
+    return _json_ok(
+        {
+            "version": __version__,
+            "data_home": str(data_home()),
+            "config_file": str(config_file) if config_file else None,
+            "working_directory": os.getcwd(),
+            "serving_from_data_home": is_home_config(config_file),
+            "embedding_model": (
+                config.knowledge_base.embedding_model if config is not None else None
+            ),
+            "kb_count": kb_count,
+            "auth_token_configured": config is not None and resolve_token(config) is not None,
+            "credentials": credentials,
+            "initialized": mcp_state.initialized,
+        }
+    )
+
+
 _TOOL_NAMES: list[str] = [
     "search_literature",
     "get_paper_content",
@@ -6968,6 +7027,7 @@ _TOOL_NAMES: list[str] = [
     "get_claim_links",
     "claim_graph_export",
     "get_usage_guide",
+    "get_server_info",
     "extract_claims_from_passages",
     "export_astra",
     "ensure_kb",

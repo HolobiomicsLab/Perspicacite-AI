@@ -173,6 +173,7 @@ without calling a tool.
 
 ## Security
 
-`/mcp` has no authentication. Anyone who can reach the port can read and change every KB and
-spend the server's LLM credits. Keep the server bound to `127.0.0.1` (the default). The
-`auth.token` setting protects `/api/*` only.
+Without a token, anyone who can reach the port can read and change every KB and spend the
+server's LLM credits, so the server binds only `127.0.0.1` unless a token is set. With
+`auth.token` (or `PERSPICACITE_AUTH_TOKEN`), `/mcp` and `/api/*` both require
+`Authorization: Bearer <token>`.

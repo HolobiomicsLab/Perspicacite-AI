@@ -8,7 +8,9 @@ Provides fixtures that apply to all unit tests under this directory:
   so it cannot put them back;
 - the credential registry's active config is restored after each test;
 - an offline guard fails any real outbound connection (tests marked
-  ``live`` are exempt).
+  ``live`` are exempt);
+- the data home points at an empty temporary folder, so a real
+  ``~/.perspicacite/config.yml`` is never read.
 """
 
 import ipaddress
@@ -24,6 +26,20 @@ import pytest
 # owns the venv, putting real keys back into os.environ after
 # _clear_credential_env removed them. Set before any test imports LiteLLM.
 os.environ.setdefault("LITELLM_MODE", "PRODUCTION")
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _isolated_data_home(tmp_path_factory):
+    from perspicacite.config.home import HOME_ENV
+
+    previous = os.environ.get(HOME_ENV)
+    # Not created: an absent data home is what a fresh machine has.
+    os.environ[HOME_ENV] = str(tmp_path_factory.mktemp("data-home") / "absent")
+    yield
+    if previous is None:
+        os.environ.pop(HOME_ENV, None)
+    else:
+        os.environ[HOME_ENV] = previous
 
 
 @pytest.fixture(autouse=True)

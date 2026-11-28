@@ -15,7 +15,7 @@ expected output. The human-oriented version of the same steps is
 - Stay in the repository root. The CLI loads `.env` from the current directory at startup.
 - Non-interactive shells (agents, `nohup`, systemd, CI) do not read `~/.zshrc`. Keys exported
   there are invisible to the server. Put them in `.env` in the repository root.
-- Keep the server on `127.0.0.1`. The MCP endpoint has no authentication.
+- Keep the server on `127.0.0.1`. Without `auth.token` the MCP endpoint is unauthenticated; with one, `/mcp` requires it.
 
 ## Step 0: prerequisites
 

@@ -44,6 +44,30 @@ Add the `perspicacite` entry inside `mcpServers`:
 
 Save, then quit Claude Desktop completely and start it again.
 
+## Or use Perspicacité's own stdio bridge (no Node.js)
+
+`perspicacite mcp` is a stdio program like `mcp-remote`, shipped with Perspicacité:
+
+```json
+{
+  "mcpServers": {
+    "perspicacite": {
+      "command": "uv",
+      "args": ["run", "--directory", "/path/to/Perspicacite-AI", "perspicacite", "mcp"]
+    }
+  }
+}
+```
+
+Claude Desktop may not find `uv` on its own `PATH`; give its full path (`which uv`) as
+`command` if the server fails to start.
+
+The bridge proxies to the server at `/mcp` and starts it in the background (`perspicacite serve`,
+logging to `~/.perspicacite/logs/serve.log`) when it is not running, so all sessions share one
+server. The first start loads the models and takes about a minute; later sessions connect in a
+few seconds. With no `config.yml` in the checkout, the bridge uses the data home
+`~/.perspicacite` and creates it on first use (`perspicacite init`).
+
 ## Check the connection
 
 1. In a conversation, click the **Add files, connectors, and more** button (bottom left of the
@@ -70,7 +94,7 @@ a research task.
 | `npx` errors | Node.js missing, or npm not installed globally (Windows). | Install Node.js LTS; run the bridge by hand to see the error: `npx -y mcp-remote http://127.0.0.1:8000/mcp`. |
 | The bridge refuses the `http://` URL | `mcp-remote` expects HTTPS outside trusted networks. | Add `"--allow-http"` at the end of `args`. |
 | Connection refused | Different port. | Use the port the server prints at startup. |
-| You set `auth.token` and expect `/mcp` to need it | `auth.token` (or `PERSPICACITE_AUTH_TOKEN`) protects `/api/*` only. | `/mcp` has no authentication today; no `--header` is needed. Keep the server on `127.0.0.1`. |
+| `401` from `/mcp` after you set `auth.token` | With a token configured, `/mcp` requires it, like `/api/*`. | Use the stdio bridge, which sends it itself; with `mcp-remote`, add `"--header", "Authorization:Bearer <token>"` to `args`. |
 
 Logs: `~/Library/Logs/Claude/mcp*.log` (macOS), `%APPDATA%\Claude\logs` (Windows),
 `~/.config/Claude/logs` (Linux). `mcp-server-perspicacite.log` holds the bridge's output.

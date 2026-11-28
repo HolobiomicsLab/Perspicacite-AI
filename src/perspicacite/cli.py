@@ -16,6 +16,7 @@ from perspicacite.config.credentials import (
     credential_status,
     get_credential,
 )
+from perspicacite.config.loader import resolve_config_path
 from perspicacite.config.paths import guard_session_db_path
 from perspicacite.logging import (
     get_logger,
@@ -41,7 +42,68 @@ from perspicacite.pipeline.github_kb import (
 logger = get_logger("perspicacite.cli")
 
 
-@click.group()
+def _absolute_from(cwd: Path, value: Any) -> Any:
+    """``value`` (a path, or a tuple of them) made absolute against ``cwd``."""
+    if isinstance(value, (tuple, list)):
+        return type(value)(_absolute_from(cwd, v) for v in value)
+    if isinstance(value, (str, Path)) and str(value) != "-":
+        path = Path(value).expanduser()
+        if not path.is_absolute():
+            path = cwd / path
+        return path if isinstance(value, Path) else str(path)
+    return value
+
+
+def _enter_data_home(ctx: click.Context) -> None:
+    """Run the command inside the data home when its config comes from there.
+
+    Many modules address their state relative to the working directory
+    (``data/...``, ``./chroma_db``), so an installed Perspicacité works from
+    the data home. Paths typed on the command line still mean what they meant
+    where the user typed them: they are made absolute first. Defaults are left
+    relative, so they resolve inside the data home.
+    """
+    import os
+
+    from perspicacite.config.home import data_home, is_home_config
+
+    obj = ctx.find_root().obj or {}
+    if obj.get("in_data_home") or not is_home_config(obj.get("config_file")):
+        return
+    cwd = Path.cwd()
+    typed = (
+        click.core.ParameterSource.COMMANDLINE,
+        click.core.ParameterSource.ENVIRONMENT,
+        click.core.ParameterSource.PROMPT,
+    )
+    for param in ctx.command.params:
+        if (
+            isinstance(param.type, click.Path)
+            and param.name in ctx.params
+            and ctx.get_parameter_source(param.name) in typed
+        ):
+            ctx.params[param.name] = _absolute_from(cwd, ctx.params[param.name])
+    home = data_home()
+    # Child processes (daemon, workers) load the same config.
+    os.environ["PERSPICACITE_CONFIG_PATH"] = str((home / "config.yml").resolve())
+    os.chdir(home)
+    obj["in_data_home"] = True
+    logger.debug("using_data_home", home=str(home))
+
+
+class _DataHomeCommand(click.Command):
+    """A subcommand that runs inside the data home when its config is there."""
+
+    def invoke(self, ctx: click.Context) -> Any:
+        _enter_data_home(ctx)
+        return super().invoke(ctx)
+
+
+class _DataHomeGroup(click.Group):
+    command_class = _DataHomeCommand
+
+
+@click.group(cls=_DataHomeGroup)
 @click.option(
     "--config",
     "-c",
@@ -98,6 +160,8 @@ def cli(ctx: click.Context, config: Path | None, verbose: bool) -> None:
     # Store config in context (also the raw path for AppState)
     ctx.obj["config"] = cfg
     ctx.obj["config_path"] = str(config) if config else None
+    # The file actually read, explicit or found on the search path.
+    ctx.obj["config_file"] = resolve_config_path(str(config) if config else None)
 
 
 @cli.command()
@@ -177,6 +241,13 @@ def serve(
 
     if config_path := ctx.obj.get("config_path"):
         os.environ["PERSPICACITE_CONFIG_PATH"] = str(Path(config_path).expanduser().resolve())
+
+    # With the data-home config, _DataHomeCommand has already moved this
+    # process into the data home (and set PERSPICACITE_CONFIG_PATH).
+    from perspicacite.config.home import is_home_config
+
+    if is_home_config(ctx.obj.get("config_file")):
+        logger.info("serving_from_data_home", home=str(Path.cwd()))
 
     import uvicorn
 
@@ -2282,6 +2353,189 @@ def keys_cmd(ctx: click.Context, as_json: bool) -> None:
 
 
 @cli.command()
+@click.option("--force", is_flag=True, help="Overwrite an existing config.yml in the data home.")
+def init(force: bool) -> None:
+    """Create the data home (~/.perspicacite, or $PERSPICACITE_HOME) and its config.
+
+    \b
+    Writes a commented config.yml that serves on 127.0.0.1:8000 and embeds
+    with a small local model (no API key needed), and creates data/ and logs/.
+    API keys go in the environment or in a .env file in the data home.
+    """
+    from perspicacite.config.home import HomeExistsError, data_home, init_home
+
+    try:
+        path = init_home(force=force)
+    except HomeExistsError as e:
+        click.echo(f"{e} already exists; pass --force to overwrite it.", err=True)
+        sys.exit(1)
+    click.echo(f"Data home: {data_home()}")
+    click.echo(f"Config:    {path}")
+    click.echo("Next: `perspicacite serve`, or `perspicacite mcp` from an AI harness.")
+
+
+@cli.command()
+@click.option(
+    "--no-start",
+    is_flag=True,
+    help="Fail instead of starting the daemon when it is not running.",
+)
+@click.option(
+    "--wait",
+    "wait_s",
+    type=float,
+    default=120.0,
+    show_default=True,
+    help="Seconds to wait for a starting daemon to initialize.",
+)
+@click.pass_context
+def mcp(ctx: click.Context, no_start: bool, wait_s: float) -> None:
+    """MCP over stdio, for AI harnesses that start a command.
+
+    \b
+    Proxies to the local daemon (`perspicacite serve`) at /mcp, starting it
+    in the background when it is not running, so every harness session
+    shares one server and one set of knowledge bases. With no config
+    anywhere, the data home is created first (`perspicacite init`).
+    Register it with, for example:
+      claude mcp add --scope user perspicacite -- uvx perspicacite mcp
+    """
+    from perspicacite.bridge import DaemonUnavailableError, ensure_daemon, run_stdio_proxy
+    from perspicacite.config.home import init_home
+    from perspicacite.web.auth import resolve_token
+
+    config = ctx.obj["config"]
+    config_file = ctx.obj.get("config_file")
+    if config_file is None and not no_start:
+        config_file = init_home()
+        config = load_config(str(config_file))
+        click.echo(f"Created the data home config {config_file}", err=True)
+    try:
+        base_url = ensure_daemon(config, config_file, start=not no_start, wait_s=wait_s)
+    except DaemonUnavailableError as e:
+        click.echo(f"perspicacite mcp: {e}", err=True)
+        sys.exit(1)
+    run_stdio_proxy(base_url, resolve_token(config))
+
+
+@cli.group(cls=_DataHomeGroup)
+def service() -> None:
+    """Start the server at login (launchd on macOS, systemd --user on Linux).
+
+    \b
+    The service runs the same `perspicacite serve` that `perspicacite mcp`
+    would start, on the same config, logs to the data home's logs/serve.log,
+    and restarts after a crash. No administrator rights are needed.
+    """
+
+
+def _service_config_file(ctx: click.Context) -> Path:
+    from perspicacite.config.home import init_home
+
+    config_file = ctx.find_root().obj.get("config_file")
+    if config_file is None:
+        config_file = init_home()
+        click.echo(f"Created the data home config {config_file}", err=True)
+    return Path(config_file)
+
+
+@service.command("install")
+@click.option("--dry-run", is_flag=True, help="Print the service file; change nothing.")
+@click.option(
+    "--force",
+    is_flag=True,
+    help="Install even when a server already answers on the configured port.",
+)
+@click.pass_context
+def service_install(ctx: click.Context, dry_run: bool, force: bool) -> None:
+    """Install and start the login service."""
+    from perspicacite.bridge import daemon_base_url, probe
+    from perspicacite.service import (
+        ServiceError,
+        build_spec,
+        install,
+        interpreter_is_ephemeral,
+        platform_kind,
+        render,
+        service_path,
+    )
+
+    try:
+        kind = platform_kind()
+    except ServiceError as e:
+        click.echo(str(e), err=True)
+        sys.exit(1)
+    config_file = _service_config_file(ctx)
+    spec = build_spec(config_file)
+    if dry_run:
+        click.echo(f"# {service_path(kind)}")
+        click.echo(render(kind, spec).decode())
+        return
+    if interpreter_is_ephemeral():
+        click.echo(
+            f"{sys.executable} is in uv's cache, which uv may delete. Install Perspicacité "
+            "with `uv tool install perspicacite` (or use a checkout's venv), then run this "
+            "again from there.",
+            err=True,
+        )
+        sys.exit(1)
+    config = load_config(str(config_file))
+    base_url = daemon_base_url(config)
+    if probe(base_url) != "down" and not force:
+        click.echo(
+            f"A server already answers at {base_url}. Stop it first (the service would fail "
+            "to bind its port), or pass --force.",
+            err=True,
+        )
+        sys.exit(1)
+    try:
+        path = install(kind, spec)
+    except ServiceError as e:
+        click.echo(str(e), err=True)
+        sys.exit(1)
+    click.echo(f"Installed {path}")
+    click.echo(f"Server: {base_url}  (log: {spec.log})")
+
+
+@service.command("uninstall")
+def service_uninstall() -> None:
+    """Stop the login service and remove it."""
+    from perspicacite.service import ServiceError, platform_kind, uninstall
+
+    try:
+        removed = uninstall(platform_kind())
+    except ServiceError as e:
+        click.echo(str(e), err=True)
+        sys.exit(1)
+    click.echo(f"Removed {removed}" if removed else "No login service was installed.")
+
+
+@service.command("status")
+@click.option("--json", "as_json", is_flag=True, help="Machine-readable output.")
+@click.pass_context
+def service_status(ctx: click.Context, as_json: bool) -> None:
+    """Show whether the login service is installed, loaded and answering."""
+    import json
+
+    from perspicacite.bridge import daemon_base_url, probe
+    from perspicacite.service import ServiceError, platform_kind, status
+
+    try:
+        info = status(platform_kind())
+    except ServiceError as e:
+        click.echo(str(e), err=True)
+        sys.exit(1)
+    base_url = daemon_base_url(ctx.find_root().obj["config"])
+    info["url"] = base_url
+    info["server"] = probe(base_url)
+    if as_json:
+        click.echo(json.dumps(info, indent=2))
+        return
+    for key in ("kind", "file", "installed", "loaded", "url", "server"):
+        click.echo(f"{key:<10} {info[key]}")
+
+
+@cli.command()
 def version() -> None:
     """Print version information."""
     click.echo(f"Perspicacité v{__version__}")
@@ -2304,7 +2558,14 @@ def main() -> None:
 
         # usecwd=True: search from the working directory, then its parents.
         # Without it find_dotenv starts from this file's directory.
-        load_dotenv(find_dotenv(usecwd=True))
+        found = find_dotenv(usecwd=True)
+        if not found:
+            # An installed Perspicacité keeps its .env in the data home.
+            from perspicacite.config.home import data_home
+
+            home_env = data_home() / ".env"
+            found = str(home_env) if home_env.is_file() else ""
+        load_dotenv(found)
     except ImportError:
         pass  # python-dotenv is a transitive dep (pydantic-settings, litellm);
         # if it's missing for some reason, fall back to shell env only.

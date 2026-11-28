@@ -38,6 +38,29 @@ code --add-mcp '{"name":"perspicacite","type":"http","url":"http://127.0.0.1:800
 streamable HTTP. You can also run **MCP: Add Server** from the Command Palette and choose
 **HTTP**.
 
+## Or let VS Code start Perspicacité (stdio)
+
+Instead of a running server and a URL, register the stdio bridge from your checkout in
+`mcp.json`:
+
+```json
+{
+  "servers": {
+    "perspicacite": {
+      "type": "stdio",
+      "command": "uv",
+      "args": ["run", "--directory", "/path/to/Perspicacite-AI", "perspicacite", "mcp"]
+    }
+  }
+}
+```
+
+The bridge proxies to the server at `/mcp` and starts it in the background (`perspicacite serve`,
+logging to `~/.perspicacite/logs/serve.log`) when it is not running, so all sessions share one
+server. The first start loads the models and takes about a minute; later sessions connect in a
+few seconds. With no `config.yml` in the checkout, the bridge uses the data home
+`~/.perspicacite` and creates it on first use (`perspicacite init`).
+
 ## Check the connection
 
 1. Run **MCP: List Servers** from the Command Palette, select `perspicacite` and check that it
@@ -63,6 +86,6 @@ start of a research task.
 | The server shows an error or stops | The Perspicacité server is not running, or still starting. | Start it, wait for `/api/health` to return `"status":"healthy"`, then **MCP: List Servers → Restart Server**. |
 | Connection refused | Different port. | Use the port the server prints at startup. |
 | Tools are listed but not offered in Chat | The server is not enabled for the session. | Enable its tools in the Chat tool selection. |
-| You set `auth.token` and expect `/mcp` to need it | `auth.token` (or `PERSPICACITE_AUTH_TOKEN`) protects `/api/*` only. | `/mcp` has no authentication today; no `headers` entry is needed. Keep the server on `127.0.0.1`. |
+| `401` from `/mcp` after you set `auth.token` | With a token configured, `/mcp` requires it, like `/api/*`. | Add `"headers": {"Authorization": "Bearer <token>"}` to the server entry, or use the stdio bridge, which sends it itself. |
 
 Next: [Using Perspicacité from an AI agent](../../guides/agents.md).

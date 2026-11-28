@@ -2,7 +2,7 @@
 
 # MCP tools
 
-The Perspicacité MCP server registers **55 tools**, 5 resources and 5 prompts. This page is generated from the live FastMCP registry, so the list and the parameter schemas match the code of this release. The server answers on `/mcp` when started with `perspicacite serve`; the `get_usage_guide` tool returns guidance on choosing tools and modes.
+The Perspicacité MCP server registers **56 tools**, 5 resources and 5 prompts. This page is generated from the live FastMCP registry, so the list and the parameter schemas match the code of this release. The server answers on `/mcp` when started with `perspicacite serve`; the `get_usage_guide` tool returns guidance on choosing tools and modes.
 
 | Family | Tools |
 |---|---|
@@ -16,6 +16,7 @@ The Perspicacité MCP server registers **55 tools**, 5 resources and 5 prompts. 
 | [Structured extraction](#structured-extraction) | 4 |
 | [Claim graph](#claim-graph) | 6 |
 | [Operations](#operations) | 2 |
+| [Other tools](#other-tools) | 1 |
 
 ## Literature search and discovery
 
@@ -649,6 +650,14 @@ Mark a running MCP task as cancelled.
 ### `get_usage_guide`
 
 Return the authoritative guide to using Perspicacité over MCP.
+
+Takes no parameters.
+
+## Other tools
+
+### `get_server_info`
+
+Report what this Perspicacité server is and where its state lives.
 
 Takes no parameters.
 

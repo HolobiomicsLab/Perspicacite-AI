@@ -322,7 +322,7 @@ logging:
 ```yaml
 auth:
   enabled: true
-  token: null   # set via PERSPICACITE_AUTH_TOKEN env var; protects /api/* (not /mcp)
+  token: null   # set via PERSPICACITE_AUTH_TOKEN env var; protects /api/* and /mcp
   allow_insecure_network_bind: false
 ```
 
