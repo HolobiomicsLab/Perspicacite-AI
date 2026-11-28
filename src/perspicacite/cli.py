@@ -10,13 +10,13 @@ import click
 
 from perspicacite import __version__
 from perspicacite.config import load_config
-from perspicacite.config.loader import resolve_config_path
 from perspicacite.config.credentials import (
     apply_exported_env,
     contact_email,
     credential_status,
     get_credential,
 )
+from perspicacite.config.loader import resolve_config_path
 from perspicacite.config.paths import guard_session_db_path
 from perspicacite.logging import (
     get_logger,
@@ -2315,6 +2315,50 @@ def init(force: bool) -> None:
     click.echo(f"Data home: {data_home()}")
     click.echo(f"Config:    {path}")
     click.echo("Next: `perspicacite serve`, or `perspicacite mcp` from an AI harness.")
+
+
+@cli.command()
+@click.option(
+    "--no-start",
+    is_flag=True,
+    help="Fail instead of starting the daemon when it is not running.",
+)
+@click.option(
+    "--wait",
+    "wait_s",
+    type=float,
+    default=120.0,
+    show_default=True,
+    help="Seconds to wait for a starting daemon to initialize.",
+)
+@click.pass_context
+def mcp(ctx: click.Context, no_start: bool, wait_s: float) -> None:
+    """MCP over stdio, for AI harnesses that start a command.
+
+    \b
+    Proxies to the local daemon (`perspicacite serve`) at /mcp, starting it
+    in the background when it is not running, so every harness session
+    shares one server and one set of knowledge bases. With no config
+    anywhere, the data home is created first (`perspicacite init`).
+    Register it with, for example:
+      claude mcp add --scope user perspicacite -- uvx perspicacite mcp
+    """
+    from perspicacite.bridge import DaemonUnavailableError, ensure_daemon, run_stdio_proxy
+    from perspicacite.config.home import init_home
+    from perspicacite.web.auth import resolve_token
+
+    config = ctx.obj["config"]
+    config_file = ctx.obj.get("config_file")
+    if config_file is None and not no_start:
+        config_file = init_home()
+        config = load_config(str(config_file))
+        click.echo(f"Created the data home config {config_file}", err=True)
+    try:
+        base_url = ensure_daemon(config, config_file, start=not no_start, wait_s=wait_s)
+    except DaemonUnavailableError as e:
+        click.echo(f"perspicacite mcp: {e}", err=True)
+        sys.exit(1)
+    run_stdio_proxy(base_url, resolve_token(config))
 
 
 @cli.command()
