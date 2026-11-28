@@ -14,6 +14,7 @@ Literature search, knowledge bases and grounded answers, for you and your AI age
 [![Python](https://img.shields.io/badge/Python-3.12%2B-3776ab?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg?style=flat-square)](LICENSE)
 [![Paper](https://img.shields.io/badge/Paper-ISWC--C%202025-blue?style=flat-square)](#citation)
+[![DOI](https://img.shields.io/badge/DOI-10.5281%2Fzenodo.24627158-1682d4?style=flat-square)](https://doi.org/10.5281/zenodo.24627158)
 
 </div>
 
@@ -156,8 +157,12 @@ Development setup, tests and architecture: [`docs/development/`](docs/developmen
 
 ## Citation
 
-Cite the software with [`CITATION.cff`](CITATION.cff) (GitHub's "Cite this repository" button) and
-the paper:
+Cite the software with [`CITATION.cff`](CITATION.cff) (GitHub's "Cite this repository" button).
+Each release is archived on Zenodo. The concept DOI
+[10.5281/zenodo.24627158](https://doi.org/10.5281/zenodo.24627158) always resolves to the latest
+version; version 2.1.0 is [10.5281/zenodo.24627159](https://doi.org/10.5281/zenodo.24627159).
+
+Cite the paper too:
 
 > L. Pradi, T. Jiang, M. Feraud, M. Bekbergenova, Y. Taghzouti, L.-F. Nothias. *An AI Pipeline for
 > Scientific Literacy and Discovery: a Demonstration of Perspicacité-AI Integration with Knowledge
