@@ -124,7 +124,7 @@ async def _no_cache_for_assets(request, call_next):
 
 @app.middleware("http")
 async def _enforce_api_token(request, call_next):
-    """Require the bearer token on /api/* once one is configured.
+    """Require the bearer token on /api/* and /mcp once one is configured.
 
     No token configured means an unauthenticated API, which the start-time
     guard in ``perspicacite.web.auth`` confines to a loopback bind.
