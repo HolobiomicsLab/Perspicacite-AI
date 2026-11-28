@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 import httpx
 
+from perspicacite.config.credentials import contact_email, get_credential, is_placeholder_email
 from perspicacite.logging import get_logger
 from perspicacite.models.papers import PaperSource
 
@@ -16,6 +17,8 @@ if TYPE_CHECKING:
 logger = get_logger("perspicacite.search.pubchem")
 
 _PUBCHEM_BASE = "https://pubchem.ncbi.nlm.nih.gov/rest/pug"
+# NCBI identity used when no usable contact e-mail is configured.
+_FALLBACK_NCBI_EMAIL = "pubchem@perspicacite.local"
 _INCHIKEY_RE = re.compile(r"^[A-Z]{14}-[A-Z]{10}-[A-Z]$")
 # Characters that appear in SMILES but not in plain names
 _SMILES_CHARS = set("=#()[]@+-/\\%")
@@ -69,26 +72,26 @@ async def _pmids_to_papers(
     pmids: list[int],
     email: str | None,
     max_results: int,
+    api_key: str | None = None,
 ) -> list[Paper]:
     if not pmids:
         return []
     try:
-        from perspicacite.search.pubmed import PubMedSearchAdapter
+        from perspicacite.search.pubmed import PubMedConfigError, PubMedSearchAdapter
 
-        _placeholders = {
-            "",
-            "user@example.com",
-            "you@example.com",
-            "your.email@domain.com",
-            "email@example.com",
-            "test@test.com",
-        }
-        eff_email = (
-            email
-            if email and email.strip().lower() not in _placeholders
-            else "pubchem@perspicacite.local"
-        )
-        adapter = PubMedSearchAdapter(email=eff_email)
+        # Registry order (env > keys > legacy) for both, unless the caller
+        # passed values. A placeholder caller address is skipped in favour of
+        # the registry contact; an address the adapter still rejects falls
+        # back to the tool identity below.
+        caller_email = (email or "").strip()
+        if is_placeholder_email(caller_email):
+            caller_email = ""
+        eff_email = caller_email or contact_email()
+        eff_key = api_key or get_credential("ncbi")
+        try:
+            adapter = PubMedSearchAdapter(email=eff_email or "", api_key=eff_key)
+        except PubMedConfigError:
+            adapter = PubMedSearchAdapter(email=_FALLBACK_NCBI_EMAIL, api_key=eff_key)
         pmid_query = " OR ".join(f"{p}[pmid]" for p in pmids[:max_results])
         return await adapter.search(pmid_query, max_results=max_results)
     except Exception as exc:
@@ -105,8 +108,12 @@ class PubChemSearchProvider:
     tier: str = "external"
     retry: int = 1
 
-    def __init__(self, ncbi_email: str | None = None) -> None:
+    def __init__(
+        self, ncbi_email: str | None = None, ncbi_api_key: str | None = None
+    ) -> None:
+        # None means: resolve from the credential registry at search time.
         self._email = ncbi_email
+        self._api_key = ncbi_api_key
 
     async def search(
         self,
@@ -129,7 +136,9 @@ class PubChemSearchProvider:
             logger.info("pubchem_no_pmids", cid=cid, query=query[:80])
             return []
 
-        papers = await _pmids_to_papers(pmids, self._email, max_results)
+        papers = await _pmids_to_papers(
+            pmids, self._email, max_results, api_key=self._api_key
+        )
         for p in papers:
             p.source = PaperSource.PUBCHEM
         logger.info(

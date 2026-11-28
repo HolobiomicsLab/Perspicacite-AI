@@ -480,36 +480,6 @@ RATE_LIMITED_REASON = "rate limited by {hosts}; no full text retrieved"
 HOST_LIST_SEPARATOR = ", "
 
 
-def _build_pdf_download_kwargs(pdf_config: Any) -> dict[str, Any]:
-    """Keyword args for ``retrieve_paper_content`` from the PDF config.
-
-    Args:
-        pdf_config: The ``pdf_download`` config section, or None when the
-            deployment configures no PDF download settings.
-
-    Returns:
-        Keyword args to splat into ``retrieve_paper_content``; empty when
-        ``pdf_config`` is None.
-    """
-    if not pdf_config:
-        return {}
-    kwargs: dict[str, Any] = {
-        "unpaywall_email": pdf_config.unpaywall_email,
-        "alternative_endpoint": pdf_config.alternative_endpoint,
-        "wiley_tdm_token": pdf_config.wiley_tdm_token,
-        "elsevier_api_key": pdf_config.elsevier_api_key,
-        "aaas_api_key": pdf_config.aaas_api_key,
-        "rsc_api_key": pdf_config.rsc_api_key,
-        "springer_api_key": pdf_config.springer_api_key,
-        # Public full-text HTML (PMC, BMC, MDPI, repositories) needs no
-        # cookies; a configured jar still rides on the client.
-        "enable_landing_capture": True,
-    }
-    if pdf_config.cache_pdfs:
-        kwargs["pdf_cache_dir"] = pdf_config.cache_dir
-    return kwargs
-
-
 def _throttled_without_full_text(result: Any) -> list[str]:
     """Hosts that throttled a retrieval which returned no full text.
 
@@ -588,9 +558,13 @@ async def ingest_dois_into_kb(
     )
     collection_name = chroma_collection_name_for_kb(kb_name)
 
-    pdf_config = app_state.config.pdf_download
-    pdf_kwargs: dict[str, Any] = _build_pdf_download_kwargs(pdf_config)
-    cookies_path: str | None = pdf_config.cookies_path if pdf_config else None
+    from perspicacite.config.credentials import download_kwargs
+
+    # This path has always enabled public landing-page capture and the PDF cache.
+    pdf_kwargs: dict[str, Any] = download_kwargs(
+        app_state.config, include_landing_capture=True, include_pdf_cache=True
+    )
+    cookies_path: str | None = pdf_kwargs["cookies_path"]
 
     papers_to_add: list[Paper] = []
     # DOIs marked "added" on retrieval but not yet embedded. The checkpoint never
@@ -919,16 +893,6 @@ if __name__ == "__main__":
     # Offline smoke check: pure helpers only, no client, no vector store.
     from types import SimpleNamespace
 
-    assert _build_pdf_download_kwargs(None) == {}
-    _cfg = SimpleNamespace(
-        unpaywall_email="a@b.c", alternative_endpoint=None, wiley_tdm_token=None,
-        elsevier_api_key="EK", aaas_api_key=None, rsc_api_key=None,
-        springer_api_key=None, cookies_path="/tmp/cookies.txt",
-        cache_pdfs=False, cache_dir="/tmp/pdfs",
-    )
-    _kw = _build_pdf_download_kwargs(_cfg)
-    assert _kw["elsevier_api_key"] == "EK"
-    assert _kw["enable_landing_capture"] is True
     assert _throttled_without_full_text(
         SimpleNamespace(full_text=None, rate_limited_hosts=["api.example.org"]),
     ) == ["api.example.org"]

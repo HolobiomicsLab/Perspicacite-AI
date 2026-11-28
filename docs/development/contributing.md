@@ -2,7 +2,7 @@
 
 This file covers the practical dev-loop for contributors. For licensing requirements
 and the CLA workflow, see the top-level
-[`CONTRIBUTING.md`](../../CONTRIBUTING.md).
+[`CONTRIBUTING.md`](https://github.com/HolobiomicsLab/Perspicacite-AI/blob/main/CONTRIBUTING.md).
 
 ---
 
@@ -12,11 +12,10 @@ and the CLA workflow, see the top-level
 git clone https://github.com/HolobiomicsLab/Perspicacite-AI.git
 cd Perspicacite-AI
 
-# Install with all dev + test extras
-uv sync
-uv pip install -e ".[scilex,cookies]"
+# Install with the dev extras plus multi-database search and cookies
+uv sync --extra dev --extra scilex --extra cookies
 
-# Copy config and add at least one LLM key
+# Copy config, then uncomment and fill the key of llm.default_provider in .env
 cp config.example.yml config.yml
 cp .env.example .env
 ```
@@ -32,7 +31,8 @@ uv run pytest tests/unit/ -v
 # Skip tests requiring live API keys
 uv run pytest tests/unit/ -m "not live" -v
 
-# Live integration tests (requires MISTRAL_API_KEY and/or SS API key)
+# Live integration tests (each skips without its key, e.g. MISTRAL_API_KEY,
+# SEMANTIC_SCHOLAR_API_KEY; see testing.md)
 uv run pytest tests/integration/ -v
 
 # All tests with coverage
@@ -123,7 +123,7 @@ reference doc. When you add a feature, consider whether it warrants a guide entr
 
 ## Related topics
 
-- [`CONTRIBUTING.md`](../../CONTRIBUTING.md) — CLA and legal requirements
+- [`CONTRIBUTING.md`](https://github.com/HolobiomicsLab/Perspicacite-AI/blob/main/CONTRIBUTING.md) — CLA and legal requirements
 - [development/testing.md](testing.md) — test-gate details
 - [development/architecture.md](architecture.md) — code tour
 - [development/superpowers-workflow.md](superpowers-workflow.md) — design workflow

@@ -12,16 +12,17 @@ This policy covers the `perspicacite` Python package (this repository). It does 
 
 | Version | Supported |
 |---------|-----------|
-| 2.x (current) | Yes |
+| 2.1.x (current) | Yes |
+| 2.0.x | No |
 | < 2.0 | No |
 
-The current package version is `2.0.0` (see `pyproject.toml`). Only the latest release on the `main` branch receives security fixes.
+The current version is in `pyproject.toml` and [`CHANGELOG.md`](../CHANGELOG.md). Only the latest release receives security fixes.
 
 ## Reporting a vulnerability
 
 **Do not open a public GitHub issue for security vulnerabilities.**
 
-Email the maintainers at **louisfelix.nothias@gmail.com** with:
+Email the maintainers at **louis-felix.nothias@cnrs.fr** with:
 
 1. A concise description of the vulnerability.
 2. Steps to reproduce (proof-of-concept or minimal repro code preferred).

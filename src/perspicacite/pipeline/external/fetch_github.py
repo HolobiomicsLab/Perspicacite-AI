@@ -7,10 +7,10 @@ notebooks / tree / data-manifest. Notebook outputs stripped via
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 from typing import Any
 
+from perspicacite.config.credentials import get_credential
 from perspicacite.logging import get_logger
 from perspicacite.pipeline.external.http import (
     http_get_json,
@@ -41,7 +41,9 @@ GITHUB_SCRIPT_EXTS = (".py", ".R", ".r", ".jl")
 
 
 def _auth_headers(token: str | None) -> dict[str, str]:
-    tok = token or os.environ.get("GITHUB_TOKEN") or None
+    # The registry's github entry honours ``github.token_env_var`` of the
+    # active config (default GITHUB_TOKEN), then ``keys.github``.
+    tok = token or get_credential("github")
     headers = {
         "Accept": "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",

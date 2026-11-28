@@ -11,15 +11,20 @@ initialized. Call the `perspicacite://info` resource to verify status.
 
 ### Environment Variables
 
+Each credential is a `keys.<name>` field of the server's `config.yml` with environment
+aliases; the environment wins. Canonical names (aliases in brackets):
+
 | Variable | Required For | Purpose |
 |----------|-------------|---------|
-| `UNPAYWALL_EMAIL` | `get_paper_content` | Unpaywall OA discovery — must be a real email, `@example.com` addresses are rejected |
-| `OPENALEX_MAILTO` | `search_literature`, `get_paper_content` | OpenAlex polite pool (faster) |
-| `SEMANTIC_SCHOLAR_API_KEY` | `search_literature` | Semantic Scholar (higher rate limits) |
-| `SPRINGER_API_KEY` | `get_paper_content` | Springer PDF download |
-| `ELSEVIER_API_KEY` | `get_paper_content` | Elsevier full text |
-| `PUBMED_API_KEY` | `search_literature` | PubMed search |
-| `ZOTERO_API_KEY` | `push_to_zotero` | Zotero Web API key |
+| `PERSPICACITE_CONTACT_EMAIL` (`UNPAYWALL_EMAIL`, `OPENALEX_MAILTO`, `CROSSREF_MAILTO`, `PERSPICACITE_NCBI_EMAIL`) | `get_paper_content`, `search_literature` | Contact e-mail for Unpaywall OA discovery, NCBI PubMed and the OpenAlex/Crossref polite pools. Placeholder addresses (`example.com`, `*.example`, `*.invalid`, `*.test`) count as unset |
+| `NCBI_API_KEY` (`PUBMED_API_KEY`, `SCILEX_PUBMED_API_KEY`) | `search_literature`, `get_paper_content` | PubMed / PMC at 10 requests/s instead of 3 |
+| `SEMANTIC_SCHOLAR_API_KEY` (`SCILEX_SEMANTIC_SCHOLAR_API_KEY`) | `search_literature` | Semantic Scholar (higher rate limits) |
+| `OPENALEX_API_KEY` (`SCILEX_OPENALEX_API_KEY`) | `search_literature`, `get_paper_content` | OpenAlex key, sent as `api_key=` (credits beyond the free daily budget) |
+| `SPRINGER_API_KEY`, `ELSEVIER_API_KEY`, `WILEY_TDM_TOKEN`, `AAAS_API_KEY`, `RSC_API_KEY` | `get_paper_content`, `add_papers_to_kb`, `add_dois_to_kb` | Publisher full text |
+| `ZOTERO_API_KEY` (`PERSPICACITE_ZOTERO_API_KEY`) | `push_to_zotero` | Zotero Web API key (cloud library) |
+
+Full list: `docs/reference/config.md` (Keys). The server operator can run
+`perspicacite -c config.yml keys` to see which keys are set (names only).
 
 If keys are missing, tools still work but with lower rate limits or reduced
 content coverage.
@@ -226,10 +231,12 @@ string or a list of DOI strings.
 ```yaml
 zotero:
   enabled: true
-  api_key: "your_zotero_web_api_key"
-  library_id: "1234567"          # numeric user or group library ID
+  library_id: "<your-library-id>"  # numeric user or group library ID
   library_type: "user"           # "user" (default) or "group"
   collection_key: "ABCD1234"     # optional — push into a specific collection
+  # base_url: ""                 # "" = cloud API; the default is the desktop local API
+keys:
+  zotero: ""                     # Zotero web API key, or ZOTERO_API_KEY in the environment
 ```
 
 **Example call:**
@@ -389,7 +396,7 @@ If `search_knowledge_base` or `generate_report` returns a KB not found error:
 
 ### Rate limiting
 
-- OpenAlex: 10 req/s without email, 100 req/s with `OPENALEX_MAILTO`
-- Semantic Scholar: 100 req/5min without key, higher with key
+- OpenAlex: credit-based daily budget (about 100 searches a day on the free tier, reset at 00:00 UTC); `OPENALEX_API_KEY` adds prepaid credits. See `docs/reference/search-backends.md`
+- Semantic Scholar: throttled without a key; `SEMANTIC_SCHOLAR_API_KEY` paces requests at 1/s
 - Unpaywall: 100k req/day per email
 - PMC S3: no rate limit, but cache results via `add_papers_to_kb`

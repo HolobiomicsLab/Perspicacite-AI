@@ -15,6 +15,23 @@ backends — copy one over `config.yml`, or point at it directly:
 uv run perspicacite -c configs/embedders/openai_large.yml serve
 ```
 
+## Keys
+
+No preset holds a key. Put keys in `.env` (copy `.env.example`) or in the shell; the
+environment wins over any `keys:` block. The startup preflight needs the key of the
+preset's `llm.default_provider`:
+
+- most `embedders/` presets use `default_provider: "openrouter"`, so they need
+  `OPENROUTER_API_KEY`, plus `OPENAI_API_KEY` for the `text-embedding-3-*` embedders
+  (`openai_large.yml`, `qwen3_14b.yml`);
+- `llm/claude_code.yml` and `llm/codex.yml` use the CLI's own subscription login and need
+  no API key; `llm/ollama.yml` needs none; `llm/openrouter-free.yml` needs a free
+  `OPENROUTER_API_KEY`.
+
+Set `PERSPICACITE_CONTACT_EMAIL` too: the standalone PubMed adapter and Unpaywall need a real
+contact address, and the placeholder addresses in these presets count as unset. Full list:
+[`../docs/reference/config.md`](../docs/reference/config.md#keys).
+
 ## `llm/` — LLM provider presets
 
 Swap the chat/synthesis backend. Each sets `llm.*` for one provider; embedding defaults
@@ -22,8 +39,8 @@ to the open local `all-MiniLM-L6-v2`.
 
 | Preset | Backend |
 |--------|---------|
-| [`llm/claude_code.yml`](llm/claude_code.yml) | Claude Code subscription (CLI auth) |
-| [`llm/codex.yml`](llm/codex.yml) | OpenAI Codex CLI subscription |
+| [`llm/claude_code.yml`](llm/claude_code.yml) | Claude Code subscription (CLI auth, no API key) |
+| [`llm/codex.yml`](llm/codex.yml) | OpenAI Codex CLI subscription (CLI auth, no API key) |
 | [`llm/hermes.yml`](llm/hermes.yml) | Hermes Agent (Nous Research) |
 | [`llm/ollama.yml`](llm/ollama.yml) | Local-only / zero cloud cost (Ollama) |
 | [`llm/openclaw.yml`](llm/openclaw.yml) | OpenClaw agent |
@@ -32,7 +49,7 @@ to the open local `all-MiniLM-L6-v2`.
 ## `embedders/` — embedding / retrieval presets
 
 Swap the KB embedding model (and matching reranker). See
-[`../docs/embedding-models.md`](../docs/embedding-models.md) for the benchmark table.
+[`../docs/guides/embedding-models.md`](../docs/guides/embedding-models.md) for the benchmark table.
 A KB must be **rebuilt** when you change its embedding model.
 
 | Preset | Embedding model | Notes |

@@ -7,6 +7,7 @@ from typing import Any
 import yaml
 from pydantic import ValidationError
 
+from perspicacite.config.credentials import redact, secret_paths, set_active_config
 from perspicacite.config.schema import Config
 
 
@@ -39,18 +40,30 @@ def load_yaml_file(path: Path) -> dict[str, Any] | None:
         with open(path, encoding="utf-8") as f:
             return yaml.safe_load(f) or {}
     except yaml.YAMLError as e:
-        raise ValueError(f"Invalid YAML in {path}: {e}") from e
+        # str(e) quotes the offending line, which can hold a secret: report
+        # the problem and its position only.
+        mark = getattr(e, "problem_mark", None)
+        where = f" (line {mark.line + 1}, column {mark.column + 1})" if mark else ""
+        problem = getattr(e, "problem", None) or type(e).__name__
+        raise ValueError(f"Invalid YAML in {path}{where}: {problem}") from None
     except OSError as e:
         raise ValueError(f"Cannot read config file {path}: {e}") from e
 
 
 def load_from_env() -> dict[str, Any]:
-    """Load configuration overrides from environment variables."""
-    overrides = {}
+    """Load non-credential configuration overrides from environment variables.
 
-    # Map of env var -> config path. Keep secrets (api keys, tokens) here so
-    # they don't have to live in config.yml. Standard ZOTERO_API_KEY also
-    # accepted for convenience.
+    Values stay strings: pydantic's lax mode converts ``"8000"`` to int and
+    ``"true"`` to bool where the field type asks for it, and leaves
+    digit-only strings (Zotero library ids) as strings where the field is a
+    string. Credentials are not copied here; ``get_credential`` reads the
+    environment at call time (see ``config/credentials.py``).
+    ``PERSPICACITE_AUTH_TOKEN`` is kept: ``auth.token`` is Perspicacité's own
+    secret, not a registry credential.
+    """
+    overrides: dict[str, dict[str, Any]] = {}
+
+    # Map of env var -> config path.
     env_mappings = {
         "PERSPICACITE_SERVER_HOST": ("server", "host"),
         "PERSPICACITE_SERVER_PORT": ("server", "port"),
@@ -63,9 +76,6 @@ def load_from_env() -> dict[str, Any]:
         "PERSPICACITE_LOG_LEVEL": ("logging", "level"),
         "PERSPICACITE_AUTH_ENABLED": ("auth", "enabled"),
         "PERSPICACITE_AUTH_TOKEN": ("auth", "token"),
-        # Zotero secrets — keep out of config.yml.
-        "PERSPICACITE_ZOTERO_API_KEY": ("zotero", "api_key"),
-        "ZOTERO_API_KEY": ("zotero", "api_key"),  # convenience alias
         "PERSPICACITE_ZOTERO_LIBRARY_ID": ("zotero", "library_id"),
         "PERSPICACITE_ZOTERO_LIBRARY_TYPE": ("zotero", "library_type"),
         "PERSPICACITE_ZOTERO_BASE_URL": ("zotero", "base_url"),
@@ -73,15 +83,7 @@ def load_from_env() -> dict[str, Any]:
 
     for env_var, (section, key) in env_mappings.items():
         if value := os.environ.get(env_var):
-            # Convert types
-            if value.lower() in ("true", "false"):
-                value = value.lower() == "true"
-            elif value.isdigit():
-                value = int(value)
-
-            if section not in overrides:
-                overrides[section] = {}
-            overrides[section][key] = value
+            overrides.setdefault(section, {})[key] = value
 
     return overrides
 
@@ -128,9 +130,15 @@ def load_config(path: str | None = None) -> Config:
 
     # Create and validate config
     try:
-        return Config(**config_dict)
+        config = Config(**config_dict)
     except ValidationError as e:
-        raise ValueError(f"Configuration validation failed: {e}") from e
+        # The models set hide_input_in_errors, so the text carries no input
+        # values; redact() is the second guard (known secrets from the raw
+        # file and the environment, secret-looking query parameters).
+        raise ValueError(f"Configuration validation failed: {redact(str(e), config_dict)}") from e
+    # ``get_credential(name)`` with no config resolves against this one.
+    set_active_config(config)
+    return config
 
 
 def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> None:
@@ -147,8 +155,12 @@ def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> None:
 
 
 def save_config(config: Config, path: Path | None = None) -> None:
-    """
-    Save configuration to file.
+    """Save configuration to a YAML file readable by its owner only (mode 0600).
+
+    Secrets are never written: every path from
+    :func:`credentials.secret_paths` (``keys.<name>``, the legacy key
+    fields, ``auth.token``) is dropped from the dumped dict. Keep keys in
+    the environment or ``.env``, or add them to the file by hand.
 
     Args:
         config: Config to save
@@ -162,13 +174,29 @@ def save_config(config: Config, path: Path | None = None) -> None:
     path = path.expanduser()
     path.parent.mkdir(parents=True, exist_ok=True)
 
-    # Convert to dict and save
-    config_dict = config.model_dump()
+    config_dict = config.model_dump(mode="json")
+    _drop_secret_paths(config_dict)
     # Remove defaults to keep file minimal
     config_dict = _remove_defaults(config_dict)
 
-    with open(path, "w", encoding="utf-8") as f:
-        yaml.dump(config_dict, f, default_flow_style=False, sort_keys=False)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    # O_CREAT's mode applies to a new file only; tighten an existing one.
+    os.fchmod(fd, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        yaml.safe_dump(config_dict, f, default_flow_style=False, sort_keys=False)
+
+
+def _drop_secret_paths(data: dict[str, Any]) -> None:
+    """Remove every :func:`credentials.secret_paths` entry from a dumped config, in place."""
+    for dotted in secret_paths():
+        parts = dotted.split(".")
+        node: Any = data
+        for part in parts[:-1]:
+            node = node.get(part) if isinstance(node, dict) else None
+            if node is None:
+                break
+        if isinstance(node, dict):
+            node.pop(parts[-1], None)
 
 
 def _remove_defaults(data: dict[str, Any]) -> dict[str, Any]:

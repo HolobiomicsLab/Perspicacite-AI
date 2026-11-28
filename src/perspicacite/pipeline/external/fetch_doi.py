@@ -14,11 +14,39 @@ import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlencode
 
+from perspicacite.config.credentials import contact_email, get_credential
 from perspicacite.logging import get_logger
 from perspicacite.pipeline.external.http import http_get_json, http_get_text
 
 logger = get_logger("perspicacite.external.doi")
+
+
+_CROSSREF_UA_BASE = "perspicacite/0.1 (https://github.com/HolobiomicsLab/Perspicacite-AI"
+
+
+def _crossref_user_agent() -> str:
+    """Crossref polite-pool User-Agent; names the contact e-mail when one is set."""
+    email = contact_email()
+    return f"{_CROSSREF_UA_BASE}; mailto:{email})" if email else f"{_CROSSREF_UA_BASE})"
+
+
+def _ncbi_params(*, with_api_key: bool) -> dict[str, str]:
+    """NCBI etiquette params: ``tool``, plus ``email`` and ``api_key`` when set.
+
+    URLs built with an ``api_key`` must be logged only through ``redact``
+    (``pipeline.external.http`` does this for its own log events).
+    """
+    params = {"tool": "perspicacite"}
+    email = contact_email()
+    if email:
+        params["email"] = email
+    if with_api_key:
+        key = get_credential("ncbi")
+        if key:
+            params["api_key"] = key
+    return params
 
 
 def _doi_slug(doi: str) -> str:
@@ -37,7 +65,7 @@ async def fetch_crossref(
     data = await http_get_json(
         url, cache_dir=cache_dir, api="crossref", query=doi,
         ttl_seconds=ttl_seconds,
-        headers={"User-Agent": "perspicacite/0.1 (https://github.com/HolobiomicsLab/Perspicacite-AI; mailto:louisfelix.nothias@gmail.com)"},
+        headers={"User-Agent": _crossref_user_agent()},
     )
     if data is None:
         return None
@@ -59,10 +87,13 @@ async def fetch_unpaywall(
     """Fetch Unpaywall record for ``doi`` (open-access URL discovery).
 
     Unpaywall requires an email in the query string. Pass via ``email``;
-    fall back to a sentinel ``contact@perspicacite.example`` if not set —
-    callers should provide a real email in production.
+    defaults to the registry's contact e-mail (:func:`contact_email`).
+    Without either, the lookup is skipped and None is returned.
     """
-    contact = email or "contact@perspicacite.example"
+    contact = email or contact_email()
+    if not contact:
+        logger.info("unpaywall_no_email", doi=doi)
+        return None
     url = f"https://api.unpaywall.org/v2/{doi}?email={contact}"
     data = await http_get_json(
         url, cache_dir=cache_dir, api="unpaywall", query=doi,
@@ -104,9 +135,10 @@ async def fetch_pubmed(
     ``capsule/external/pubmed/<pmid>.json``.
 
     Returns ``{"pmid": str, "abstract": str | None, "raw_xml_path": str}``."""
+    params = {"db": "pubmed", "id": pmid, "retmode": "xml", **_ncbi_params(with_api_key=True)}
     url = (
-        "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi"
-        f"?db=pubmed&id={pmid}&retmode=xml"
+        "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?"
+        + urlencode(params)
     )
     xml_text = await http_get_text(
         url, cache_dir=cache_dir, api="pubmed", query=pmid,
@@ -140,10 +172,8 @@ async def fetch_pmcid_for_doi(
 ) -> str | None:
     """Resolve a DOI to a PMCID via NCBI's ID-Converter API. Returns PMCID
     string (e.g., ``"PMC1234567"``) or None."""
-    url = (
-        "https://www.ncbi.nlm.nih.gov/pmc/utils/idconv/v1.0/"
-        f"?ids={doi}&format=json&tool=perspicacite&email=contact@perspicacite.example"
-    )
+    params = {"ids": doi, "format": "json", **_ncbi_params(with_api_key=False)}
+    url = "https://www.ncbi.nlm.nih.gov/pmc/utils/idconv/v1.0/?" + urlencode(params)
     data = await http_get_json(
         url, cache_dir=cache_dir, api="pmcid_for_doi", query=doi,
         ttl_seconds=ttl_seconds,

@@ -18,6 +18,8 @@ Nature / BMC may use other host patterns—fallback direct URL can fail for thos
 
 import httpx
 
+from perspicacite.config.credentials import redact
+
 from .base import logger
 
 
@@ -158,7 +160,7 @@ async def download_from_springer(
             )
         return None
     except Exception as e:
-        logger.error("springer_error", doi=doi, error=str(e))
+        logger.error("springer_error", doi=doi, error=redact(str(e)))
         return None
     finally:
         if should_close:
@@ -231,7 +233,7 @@ async def check_springer_open_access(
         return False
 
     except Exception as e:
-        logger.error("springer_oa_check_error", doi=doi, error=str(e))
+        logger.error("springer_oa_check_error", doi=doi, error=redact(str(e)))
         return False
     finally:
         if should_close:
@@ -278,7 +280,7 @@ async def get_springer_metadata(
         return None
 
     except Exception as e:
-        logger.error("springer_metadata_error", doi=doi, error=str(e))
+        logger.error("springer_metadata_error", doi=doi, error=redact(str(e)))
         return None
     finally:
         if should_close:

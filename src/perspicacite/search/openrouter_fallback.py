@@ -10,13 +10,13 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 from typing import Any
 
 import httpx
 
 from perspicacite.logging import get_logger
 from perspicacite.models.papers import Author, Paper, PaperSource
+from perspicacite.search._credentials import resolve_credential
 
 logger = get_logger("perspicacite.search.openrouter_fallback")
 
@@ -46,10 +46,13 @@ _PROMPT_TEMPLATE = (
 
 
 def _resolve_api_key(config_key: str) -> str:
-    """Return config key if non-empty, else OPENROUTER_API_KEY env var, else ''."""
-    if config_key:
-        return config_key
-    return os.environ.get("OPENROUTER_API_KEY", "")
+    """Resolve the OpenRouter key through the credential registry.
+
+    Order: ``OPENROUTER_API_KEY`` / ``OR_API_KEY`` env > ``config_key`` (the
+    caller's config value) > ``keys.openrouter`` >
+    ``google_scholar.openrouter_api_key`` of the active config > ``""``.
+    """
+    return resolve_credential("openrouter", config_key)
 
 
 def _build_payload(

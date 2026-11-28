@@ -1,7 +1,8 @@
-"""OpenAlex — resolve OA PDF URLs by DOI (no API key).
+"""OpenAlex — resolve OA PDF URLs by DOI.
 
-OpenAlex documents polite use of ``mailto=`` on requests:
-https://docs.openalex.org/how-to-use/rate-limits-and-authentication
+OpenAlex documents polite use of ``mailto=`` on requests, and an optional
+``api_key=``: https://docs.openalex.org/how-to-use/rate-limits-and-authentication
+Both come from the credential registry (:func:`openalex_params`).
 
 We fetch ``/works/doi:{doi}`` and try ``pdf_url`` fields from locations, then
 ``best_oa_location``, ``primary_location``, then ``open_access.oa_url`` (may be
@@ -10,23 +11,14 @@ a landing page; we only accept responses that look like PDFs).
 
 from __future__ import annotations
 
-import os
-
 import httpx
 
+from perspicacite.config.credentials import openalex_params
 from perspicacite.logging import get_logger
 
 from .base import PDFDownloader
 
 logger = get_logger("perspicacite.pipeline.download.openalex_oa")
-
-
-def _mailto() -> str | None:
-    return (
-        os.getenv("OPENALEX_MAILTO")
-        or os.getenv("UNPAYWALL_EMAIL")
-        or None
-    )
 
 
 def _collect_pdf_candidate_urls(work: dict) -> list[str]:
@@ -69,10 +61,9 @@ async def download_pdf_from_openalex_oa(
 
     client = http_client or httpx.AsyncClient(timeout=45.0, follow_redirects=True)
     should_close = http_client is None
-    mail = (mailto or _mailto() or "").strip()
-
     try:
-        params = {}
+        params = openalex_params()
+        mail = (mailto or "").strip()
         if mail:
             params["mailto"] = mail
 

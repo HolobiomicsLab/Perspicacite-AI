@@ -13,20 +13,22 @@ Provides three public entry points:
   results back to the Paper. Used by agentic / literature_survey /
   the new ``web_search`` MCP tool.
 
-All three honour the ``CROSSREF_MAILTO`` (or ``UNPAYWALL_EMAIL``) env
-var for the Crossref polite pool — when set, concurrency rises from 2
-to 6 and the per-request 250 ms spacing is dropped.
+All three use the registry's contact e-mail (:func:`contact_email`: env
+``PERSPICACITE_CONTACT_EMAIL``, ``UNPAYWALL_EMAIL``, ``OPENALEX_MAILTO``,
+``CROSSREF_MAILTO``…, then ``keys.contact_email``) for the Crossref polite
+pool — when set, concurrency rises from 2 to 6 and the per-request 250 ms
+spacing is dropped.
 """
 from __future__ import annotations
 
 import asyncio
-import os
 import re
 import urllib.parse
 from typing import Any
 
 import httpx
 
+from perspicacite.config.credentials import contact_email
 from perspicacite.logging import get_logger
 
 logger = get_logger("perspicacite.pipeline.enrichment.crossref")
@@ -119,7 +121,7 @@ async def canonicalize_candidates(
     """Enrich each candidate dict via Crossref in place.
 
     Rate-limit-safe: Semaphore(2) without mailto, Semaphore(6) with.
-    Spacing throttle (250 ms) is dropped when ``CROSSREF_MAILTO`` is set.
+    Spacing throttle (250 ms) is dropped when a contact e-mail is set.
     First runs a DOI-backfill pass for candidates that have a title but
     no DOI, then a canonicalization pass that fills title/authors/year/
     journal/abstract whenever Crossref has a value and the candidate's
@@ -137,11 +139,7 @@ async def canonicalize_candidates(
     from perspicacite.pipeline.download.crossref import enrich_from_crossref
 
     targets = [c for c in candidates if c.get("doi")]
-    mailto = (
-        os.getenv("CROSSREF_MAILTO")
-        or os.getenv("UNPAYWALL_EMAIL")
-        or None
-    )
+    mailto = contact_email()
 
     _default_concurrency = 2 if not mailto else 6
     sem = asyncio.Semaphore(concurrency if concurrency is not None else _default_concurrency)

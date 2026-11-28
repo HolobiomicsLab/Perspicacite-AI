@@ -1,0 +1,60 @@
+/* Lab charter colours for MkDocs Material (theme.palette primary/accent: custom).
+   Marine #0a2238 is the primary colour, pollen #f4c542 the accent. */
+
+:root,
+[data-md-color-scheme="default"] {
+  --pc-marine: #0a2238;
+  --pc-marine-light: #1c3a57;
+  --pc-marine-dark: #06162a;
+  --pc-pollen: #f4c542;
+  --pc-pollen-dark: #8a6a00;
+}
+
+[data-md-color-primary="custom"] {
+  --md-primary-fg-color: var(--pc-marine);
+  --md-primary-fg-color--light: var(--pc-marine-light);
+  --md-primary-fg-color--dark: var(--pc-marine-dark);
+  --md-primary-bg-color: #ffffff;
+  --md-primary-bg-color--light: rgba(255, 255, 255, 0.7);
+}
+
+[data-md-color-accent="custom"] {
+  --md-accent-fg-color: var(--pc-pollen);
+  --md-accent-fg-color--transparent: rgba(244, 197, 66, 0.12);
+  --md-accent-bg-color: var(--pc-marine);
+  --md-accent-bg-color--light: rgba(10, 34, 56, 0.7);
+}
+
+/* Light scheme: pollen on white is too pale for link text, so links use
+   marine and turn a darker pollen on hover. */
+[data-md-color-scheme="default"] {
+  --md-typeset-a-color: var(--pc-marine-light);
+}
+
+[data-md-color-scheme="default"] .md-typeset a:hover,
+[data-md-color-scheme="default"] .md-typeset a:focus {
+  color: var(--pc-pollen-dark);
+}
+
+/* Dark scheme: marine header on the slate background, pollen links. */
+[data-md-color-scheme="slate"] {
+  --pc-marine: #0a2238;
+  --pc-pollen: #f4c542;
+  --md-hue: 210;
+  --md-typeset-a-color: var(--pc-pollen);
+}
+
+[data-md-color-scheme="slate"][data-md-color-primary="custom"] {
+  --md-primary-fg-color: var(--pc-marine);
+  --md-primary-fg-color--light: #1c3a57;
+  --md-primary-fg-color--dark: #06162a;
+}
+
+/* Wide reference tables (generated pages) scroll instead of squeezing. */
+.md-typeset table:not([class]) {
+  font-size: 0.72rem;
+}
+
+.md-typeset table:not([class]) td:first-child code {
+  white-space: nowrap;
+}

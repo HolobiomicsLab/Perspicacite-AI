@@ -65,6 +65,15 @@ async def test_builds_capsule_for_paper_with_pdf(tmp_path, monkeypatch):
         lambda pdf_path, min_px=100: [fake_fig],
     )
 
+    # Supplementary discovery queries Europe PMC for the DOI: keep it offline.
+    async def _no_supplementary(_doi):
+        return {"items": [], "sources_tried": []}
+
+    monkeypatch.setattr(
+        "perspicacite.pipeline.download.supplementary.discover_supplementary",
+        _no_supplementary,
+    )
+
     pdf_path = tmp_path / "paper.pdf"
     pdf_path.write_bytes(b"%PDF-1.4 fake")
 

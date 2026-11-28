@@ -1,15 +1,16 @@
-# Agent-CLI routing — caveats
+# Agent CLIs as the LLM provider
 
-Practical notes on the `agent_cli` / `claude_cli` providers (the
-subprocess-based LLM routing path). Captured from live testing
-during the May 2026 rollout. Keep this in sync as upstream CLIs evolve.
+Perspicacité can send its own LLM calls to an agent CLI (Claude Code, Codex and
+others) through the `agent_cli` / `claude_cli` providers, instead of calling a
+provider API with a key. These notes come from live testing in May 2026; check
+them against your CLI version.
 
 See also:
-- [`configs/llm/claude_code.yml`](../configs/llm/claude_code.yml)
-- [`configs/llm/codex.yml`](../configs/llm/codex.yml)
-- [`configs/llm/openclaw.yml`](../configs/llm/openclaw.yml)
-- [`configs/llm/hermes.yml`](../configs/llm/hermes.yml)
-- [`src/perspicacite/llm/agent_cli.py`](../src/perspicacite/llm/agent_cli.py)
+- [`configs/llm/claude_code.yml`](https://github.com/HolobiomicsLab/Perspicacite-AI/blob/main/configs/llm/claude_code.yml)
+- [`configs/llm/codex.yml`](https://github.com/HolobiomicsLab/Perspicacite-AI/blob/main/configs/llm/codex.yml)
+- [`configs/llm/openclaw.yml`](https://github.com/HolobiomicsLab/Perspicacite-AI/blob/main/configs/llm/openclaw.yml)
+- [`configs/llm/hermes.yml`](https://github.com/HolobiomicsLab/Perspicacite-AI/blob/main/configs/llm/hermes.yml)
+- [`src/perspicacite/llm/agent_cli.py`](https://github.com/HolobiomicsLab/Perspicacite-AI/blob/main/src/perspicacite/llm/agent_cli.py)
 
 ## What "agent CLI" routing means
 
@@ -170,7 +171,7 @@ installed version).
   `hermes setup`), not by a CLI flag.
 - **Simpler alternative for Hermes models:** the Hermes family is
   published on Ollama as `hermes-3:70b` etc. Use
-  [`configs/llm/ollama.yml`](../configs/llm/ollama.yml) with
+  [`configs/llm/ollama.yml`](https://github.com/HolobiomicsLab/Perspicacite-AI/blob/main/configs/llm/ollama.yml) with
   `default_model: "hermes-3:70b"` — fully supported today, no CLI
   dependency.
 

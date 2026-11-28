@@ -9,6 +9,7 @@ from typing import Any
 import bibtexparser
 import httpx
 
+from perspicacite.config.credentials import download_kwargs
 from perspicacite.logging import get_logger
 from perspicacite.models.kb import ChunkConfig, KnowledgeBase, chroma_collection_name_for_kb
 from perspicacite.models.papers import Paper
@@ -169,13 +170,20 @@ async def enrich_papers_with_pdf(
     unpaywall_email: str | None,
     alternative_endpoint: str | None = None,
     wiley_tdm_token: str | None = None,
+    elsevier_api_key: str | None = None,
     aaas_api_key: str | None = None,
     rsc_api_key: str | None = None,
     springer_api_key: str | None = None,
+    cookies_path: str | None = None,
+    cookie_domains: list[str] | None = None,
     pdf_cache_dir: str | None = None,
+    enable_landing_capture: bool = False,
     abstract_only: bool = False,
 ) -> dict[str, int]:
     """Download content and set paper.full_text where possible.
+
+    The download keyword args match ``retrieve_paper_content`` and are
+    normally the output of ``credentials.download_kwargs(config)``.
 
     When ``abstract_only=True`` the PDF pipeline is bypassed: each paper
     with a DOI gets only the discovery-tier abstract (no PDF download,
@@ -236,10 +244,14 @@ async def enrich_papers_with_pdf(
                 alternative_endpoint=alternative_endpoint,
                 unpaywall_email=unpaywall_email,
                 wiley_tdm_token=wiley_tdm_token,
+                elsevier_api_key=elsevier_api_key,
                 aaas_api_key=aaas_api_key,
                 rsc_api_key=rsc_api_key,
                 springer_api_key=springer_api_key,
+                cookies_path=cookies_path,
+                cookie_domains=cookie_domains,
                 pdf_cache_dir=pdf_cache_dir,
+                enable_landing_capture=enable_landing_capture,
             )
             if result.success and result.full_text:
                 paper.full_text = result.full_text
@@ -317,21 +329,16 @@ async def create_kb_from_bibtex(
     )
     await session_store.save_kb_metadata(kb)
 
-    pdf_cfg = config.pdf_download
+    # BibTeX ingest has always used the PDF cache, without landing capture.
+    pdf_kwargs = download_kwargs(config, include_pdf_cache=True)
     pdf_parser = PDFParser()
     from perspicacite.pipeline.download.cookies import build_authenticated_client
-    async with build_authenticated_client(cookies_path=pdf_cfg.cookies_path) as http_client:
+    async with build_authenticated_client(cookies_path=pdf_kwargs["cookies_path"]) as http_client:
         pdf_stats = await enrich_papers_with_pdf(
             papers,
             http_client=http_client,
             pdf_parser=pdf_parser,
-            unpaywall_email=pdf_cfg.unpaywall_email,
-            alternative_endpoint=pdf_cfg.alternative_endpoint,
-            wiley_tdm_token=pdf_cfg.wiley_tdm_token,
-            aaas_api_key=pdf_cfg.aaas_api_key,
-            rsc_api_key=pdf_cfg.rsc_api_key,
-            springer_api_key=pdf_cfg.springer_api_key,
-            pdf_cache_dir=(pdf_cfg.cache_dir if pdf_cfg.cache_pdfs else None),
+            **pdf_kwargs,
             abstract_only=(config.knowledge_base.ingest_mode == "abstract_only"),
         )
 
@@ -427,21 +434,16 @@ async def add_bibtex_to_existing_kb(
     logger.info("add_bibtex_start", kb=safe_name, bib=str(bib_path), entries=len(papers))
 
     # Download PDFs
-    pdf_cfg = config.pdf_download
+    # BibTeX ingest has always used the PDF cache, without landing capture.
+    pdf_kwargs = download_kwargs(config, include_pdf_cache=True)
     pdf_parser = PDFParser()
     from perspicacite.pipeline.download.cookies import build_authenticated_client
-    async with build_authenticated_client(cookies_path=pdf_cfg.cookies_path) as http_client:
+    async with build_authenticated_client(cookies_path=pdf_kwargs["cookies_path"]) as http_client:
         pdf_stats = await enrich_papers_with_pdf(
             papers,
             http_client=http_client,
             pdf_parser=pdf_parser,
-            unpaywall_email=pdf_cfg.unpaywall_email,
-            alternative_endpoint=pdf_cfg.alternative_endpoint,
-            wiley_tdm_token=pdf_cfg.wiley_tdm_token,
-            aaas_api_key=pdf_cfg.aaas_api_key,
-            rsc_api_key=pdf_cfg.rsc_api_key,
-            springer_api_key=pdf_cfg.springer_api_key,
-            pdf_cache_dir=(pdf_cfg.cache_dir if pdf_cfg.cache_pdfs else None),
+            **pdf_kwargs,
             abstract_only=(config.knowledge_base.ingest_mode == "abstract_only"),
         )
 

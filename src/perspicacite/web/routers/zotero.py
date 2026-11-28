@@ -12,6 +12,8 @@ from typing import Any
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
+from perspicacite.config.credentials import download_kwargs, get_credential
+
 router = APIRouter(prefix="/api/zotero", tags=["zotero"])
 
 
@@ -38,7 +40,7 @@ async def zotero_status() -> dict[str, Any]:
     return {
         "enabled": True,
         "mode": "local" if is_local else "cloud",
-        "has_api_key": bool(cfg.api_key),
+        "has_api_key": bool(get_credential("zotero", app_state.config)),
         "has_library_id": bool(cfg.library_id),
     }
 
@@ -60,7 +62,8 @@ async def zotero_push(payload: PushRequest) -> dict[str, Any]:
     from perspicacite.web.state import app_state
 
     cfg = getattr(getattr(app_state, "config", None), "zotero", None)
-    if not cfg or not cfg.enabled or not cfg.api_key or not cfg.library_id:
+    api_key = get_credential("zotero", getattr(app_state, "config", None))
+    if not cfg or not cfg.enabled or not api_key or not cfg.library_id:
         raise HTTPException(status_code=503, detail="zotero not configured")
     if len(payload.dois) > 100:
         raise HTTPException(status_code=400, detail="At most 100 DOIs per request")
@@ -77,9 +80,17 @@ async def zotero_push(payload: PushRequest) -> dict[str, Any]:
         own_client = httpx.AsyncClient(timeout=60.0, follow_redirects=True)
         http_client = own_client
 
+    # Metadata-only fetches: credentials (contact e-mail, publisher keys)
+    # ride along, but no PDF cache and no landing-page capture.
+    fetch_kwargs = {
+        **download_kwargs(getattr(app_state, "config", None)),
+        "enable_landing_capture": False,
+        "pdf_cache_dir": None,
+    }
+
     try:
         zotero = ZoteroClient(
-            api_key=cfg.api_key,
+            api_key=api_key,
             library_id=cfg.library_id,
             library_type=cfg.library_type,
             collection_key=cfg.collection_key,
@@ -98,6 +109,7 @@ async def zotero_push(payload: PushRequest) -> dict[str, Any]:
                     doi,
                     http_client=http_client,
                     pdf_parser=None,  # metadata-only — no slow PDF download
+                    **fetch_kwargs,
                 )
                 paper: dict[str, Any] = dict(content.metadata or {})
                 paper["doi"] = doi

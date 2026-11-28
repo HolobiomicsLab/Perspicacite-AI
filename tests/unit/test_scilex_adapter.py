@@ -5,6 +5,17 @@ import pytest
 from perspicacite.search.scilex_adapter import SciLExAdapter, SciLExSearchProvider
 
 
+@pytest.fixture(autouse=True)
+def _no_credential_env(monkeypatch):
+    """Hide the developer's real keys: the environment wins over test values."""
+    from perspicacite.config import credentials as cred
+
+    for spec in cred.CREDENTIALS:
+        for var in spec.env:
+            monkeypatch.delenv(var, raising=False)
+    cred.set_active_config(None)
+
+
 class TestSciLExAdapter:
     """Tests for SciLExAdapter."""
 

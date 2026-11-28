@@ -10,6 +10,15 @@ import pytest
 from perspicacite.pipeline.download.unified import retrieve_paper_content
 
 
+@pytest.fixture(autouse=True)
+def _offline_crossref(monkeypatch):
+    """Crossref metadata enrichment runs after discovery and is a network call."""
+    monkeypatch.setattr(
+        "perspicacite.pipeline.download.crossref.enrich_from_crossref",
+        AsyncMock(return_value={}),
+    )
+
+
 # ── retrieve_paper_content abstract_only flag ─────────────────────────────────
 
 

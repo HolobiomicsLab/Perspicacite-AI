@@ -41,47 +41,52 @@ cp config.example.yml config.yml
 cp .env.example .env
 ```
 
-Edit `.env` and add at least one API key (the CLI auto-loads `.env` from
-the current working directory on startup):
+Edit `.env` (the CLI auto-loads `.env` from the current working directory on
+startup). Every line of `.env.example` is commented out: uncomment the ones you use.
+The startup preflight needs the key of `llm.default_provider`, which is `anthropic` in
+`config.example.yml`:
 
 ```bash
-# DeepSeek (default, cheapest)
-DEEPSEEK_API_KEY=sk-...
-
-# Or Anthropic
+# Anthropic (default in config.example.yml)
 ANTHROPIC_API_KEY=sk-ant-...
 
-# Or OpenAI
-OPENAI_API_KEY=sk-...
+# Or DeepSeek / OpenAI / OpenRouter — then change llm.default_provider to match
+# DEEPSEEK_API_KEY=sk-...
+# OPENAI_API_KEY=sk-...
+# OPENROUTER_API_KEY=sk-or-...
+
+# Contact e-mail for Unpaywall, NCBI PubMed, OpenAlex and Crossref
+PERSPICACITE_CONTACT_EMAIL=you@example.org   # replace: placeholder addresses count as unset
 ```
 
 > Shell-exported variables (e.g. `export ANTHROPIC_API_KEY=...` in `~/.zshrc`)
-> take precedence over `.env`. Either source is fine — pick whichever fits
-> your secret-management style.
+> take precedence over `.env`, and the environment takes precedence over the
+> `keys:` block of `config.yml`. Any of the three is fine — pick whichever fits
+> your secret-management style. `uv run perspicacite -c config.yml keys` lists
+> where each key comes from, never its value. Full list of keys and their
+> variables: [`docs/reference/config.md`](../reference/config.md#keys).
 >
 > For offline / mocked-LLM development, set
 > `PERSPICACITE_ALLOW_MISSING_LLM_KEYS=1` to bypass the startup preflight.
 >
-> **Embeddings:** the default `embedding_model: text-embedding-3-small`
-> requires `OPENAI_API_KEY`. Without it, embeddings transparently fall
-> back to `all-MiniLM-L6-v2` (local sentence-transformers). For
-> full-speed embeddings, add `OPENAI_API_KEY` *in addition to* your
-> chat-provider key, or set `knowledge_base.embedding_model:
-> "all-MiniLM-L6-v2"` in `config.yml`.
+> **Embeddings:** `config.example.yml` ships `embedding_model:
+> "all-MiniLM-L6-v2"` (local sentence-transformers, no key). Hosted
+> embedders such as `text-embedding-3-small` need `OPENAI_API_KEY` *in
+> addition to* your chat-provider key.
 
 The minimal `config.yml` block to edit:
 
 ```yaml
 llm:
-  default_provider: "deepseek"
-  default_model: "deepseek-chat"
+  default_provider: "anthropic"
+  default_model: "claude-sonnet-4-5"
 
-pdf_download:
-  unpaywall_email: "your@email.com"   # required for open-access PDF discovery
+keys:
+  contact_email: "you@example.org"   # or PERSPICACITE_CONTACT_EMAIL in .env; replace the placeholder
 ```
 
 All other config values have sensible defaults. See
-[`docs/reference/config.md`](reference/config.md) for the full schema.
+[`docs/reference/config.md`](../reference/config.md) for the full schema.
 
 ---
 
@@ -186,11 +191,11 @@ curl -sN -X POST http://localhost:8000/api/chat \
 
 ## What to read next
 
-- [concepts/knowledge-bases.md](concepts/knowledge-bases.md) — understand KB storage
+- [concepts/knowledge-bases.md](../concepts/knowledge-bases.md) — understand KB storage
   and multi-KB routing
-- [concepts/rag-modes.md](concepts/rag-modes.md) — choose the right mode for your
+- [concepts/rag-modes.md](../concepts/rag-modes.md) — choose the right mode for your
   question type
-- [guides/ingest-bibtex.md](guides/ingest-bibtex.md) — BibTeX import in depth
-- [guides/search-to-kb.md](guides/search-to-kb.md) — build a KB from a literature
+- [guides/ingest-bibtex.md](../guides/ingest-bibtex.md) — BibTeX import in depth
+- [guides/search-to-kb.md](../guides/search-to-kb.md) — build a KB from a literature
   search without a pre-existing `.bib`
-- [reference/config.md](reference/config.md) — full configuration reference
+- [reference/config.md](../reference/config.md) — full configuration reference

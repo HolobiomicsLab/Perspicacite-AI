@@ -8,6 +8,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
+from perspicacite.config.credentials import get_credential
 from perspicacite.integrations.zotero import ZoteroClient
 from perspicacite.integrations.zotero_ingest import (
     ZoteroKBPlanEntry,
@@ -39,10 +40,14 @@ def _client_from_state(
     eff_library_type = library_type or cfg.library_type
     base_url = getattr(cfg, "base_url", "") or None
     is_local = bool(base_url) and ("localhost" in base_url or "127.0.0.1" in base_url)
-    if not cfg.api_key and not is_local:
+    api_key = get_credential("zotero", getattr(app_state, "config", None)) or ""
+    if not api_key and not is_local:
         raise HTTPException(
             status_code=503,
-            detail="Zotero api_key required for cloud access. Set zotero.api_key (or switch base_url to a local Zotero).",
+            detail=(
+                "Zotero api_key required for cloud access. Set ZOTERO_API_KEY "
+                "(or keys.zotero), or switch base_url to a local Zotero."
+            ),
         )
     # Local loopback: library_id is optional — the desktop API exposes a
     # default library when the user is signed in. We pass "0" as a
@@ -57,7 +62,7 @@ def _client_from_state(
                 detail="library_id required for cloud Zotero. Set zotero.library_id in config.",
             )
     return ZoteroClient(
-        api_key=cfg.api_key,
+        api_key=api_key,
         library_id=eff_library_id,
         library_type=eff_library_type,
         collection_key=cfg.collection_key,

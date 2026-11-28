@@ -1,214 +1,139 @@
-# INSTALL_AGENT — Perspicacité-AI
+# INSTALL_AGENT: installing Perspicacité for a user
 
-Step-by-step install guide for a Claude Code-style agent (or any copilot in a
-shell) to bring Perspicacité up on a fresh machine semi-autonomously. Each
-step ends with a **verify** the agent must run and match against the expected
-output before continuing.
+A step-by-step install guide for an AI agent (Claude Code, Codex or another assistant with a
+shell) that sets up Perspicacité 2.1.0 on a user's machine. Every step ends with a check and its
+expected output. The human-oriented version of the same steps is
+[docs/start/installation.md](docs/start/installation.md).
 
-This is the operational sibling of [`README.md`](README.md) and
-[`docs/getting-started.md`](docs/getting-started.md) — same flow, more
-defensive, explicit verification at every checkpoint.
+## Rules
 
-## Operating contract
+- Run every check. Stop at the first mismatch, report it to the user with the exact output, and
+  do not improvise a workaround.
+- Never print, paste, log or commit a key. The user fills keys into `.env` (or under `keys:` in
+  `config.yml`) themselves. `uv run perspicacite -c config.yml keys` reports names and sources,
+  never values; use it instead of reading either file.
+- Stay in the repository root. The CLI loads `.env` from the current directory at startup.
+- Non-interactive shells (agents, `nohup`, systemd, CI) do not read `~/.zshrc`. Keys exported
+  there are invisible to the server. Put them in `.env` in the repository root.
+- Keep the server on `127.0.0.1`. The MCP endpoint has no authentication.
 
-- Every step has an explicit verify. Stop on first mismatch; report; do not
-  improvise.
-- Stay in the repo root for every step. The CLI loads `.env` from
-  `Path.cwd()` (and parents) at startup.
-- Perspicacité has a strict LLM-key preflight that fails fast if no provider
-  key is reachable. The dev-only escape hatch is
-  `PERSPICACITE_ALLOW_MISSING_LLM_KEYS=1`.
-- **Non-interactive shells (nohup, agents, systemd, CI) do not source `~/.zshrc`.**
-  Variables exported there are invisible. Two reliable ways to launch from a
-  non-interactive context: (a) put keys in `.env` at the repo root — the CLI
-  auto-loads them; or (b) launch via `bash -c '. ~/.zshrc; uv run perspicacite -c config.yml serve'`
-  to explicitly source the rc file.
-
----
-
-## Step 0 — Preconditions
+## Step 0: prerequisites
 
 ```bash
-python3 --version          # need 3.12+ for hatchling+pydantic2 toolchain
-which uv && uv --version   # need uv ≥ 0.5; install via `brew install uv` or `pipx install uv`
+python3 --version        # 3.12 or later
+uv --version             # if missing: brew install uv, or curl -LsSf https://astral.sh/uv/install.sh | sh
 git --version
 ```
 
-If `uv` is missing:
+## Step 1: clone and install
 
 ```bash
-brew install uv   # macOS
-# or
-curl -LsSf https://astral.sh/uv/install.sh | sh   # Linux
-```
-
----
-
-## Step 1 — Clone
-
-```bash
-cd ~/git
 git clone https://github.com/HolobiomicsLab/Perspicacite-AI.git
 cd Perspicacite-AI
-```
-
-**Verify:**
-
-```bash
-test -f pyproject.toml && test -f config.example.yml && echo OK
-```
-
----
-
-## Step 2 — Install Python deps
-
-```bash
 uv sync
 ```
 
-This creates `.venv/`, installs Perspicacité in editable mode plus all
-declared deps (FastAPI, ChromaDB, sentence-transformers, litellm, fastmcp,
-etc.). First run downloads ~2 GB; takes 2–5 min.
+The first `uv sync` downloads about 2 GB and takes a few minutes. For multi-database search
+(Semantic Scholar, OpenAlex, arXiv through SciLEx), use `uv sync --extra scilex` instead. Name
+every extra in one command; a later plain `uv sync` removes the others. Extras are listed in
+[docs/start/installation.md](docs/start/installation.md#optional-extras).
 
-**Optional extras:**
-
-```bash
-uv pip install -e ".[scilex]"      # multi-database literature search
-uv pip install -e ".[cookies]"     # institutional PDF access
-uv pip install -e ".[code-parsing]" # tree-sitter chunker
-uv pip install -e ".[html-ingest]"  # URL-to-KB ingestion
-uv pip install -e ".[youtube-ingest]" # YouTube captions
-uv pip install -e ".[browser]"     # headless Chromium fallback
-```
-
-**Verify:**
+**Check:**
 
 ```bash
 uv run perspicacite version
-# Expected: "Perspicacité v2.0.0" (or current)
+# Perspicacité v2.1.0
 ```
 
----
-
-## Step 3 — Configure
+## Step 2: configuration files
 
 ```bash
-cp config.example.yml config.yml
 cp .env.example .env
+cp config.example.yml config.yml
 ```
 
-Edit `.env` to add at least one provider key. The CLI loads `.env` from the
-current working directory at startup; shell-exported variables override.
+Ask the user to open `.env` and uncomment two lines, with real values after `=`:
+
+- the key of `llm.default_provider`, which is `anthropic` in `config.example.yml`
+  (`ANTHROPIC_API_KEY`). If they use another provider, they change `llm.default_provider` and
+  `llm.default_model` in `config.yml` to match;
+- `PERSPICACITE_CONTACT_EMAIL`, their real address. Placeholder addresses such as
+  `you@example.com` count as unset.
+
+No placeholder text may remain after `=`: it would be sent to the provider as a key.
+
+The default embedding model (`all-MiniLM-L6-v2`) runs locally and needs no key.
+
+**Check:**
 
 ```bash
-# choose the provider that matches config.yml's llm.default_provider
-ANTHROPIC_API_KEY=sk-ant-...
-# or
-DEEPSEEK_API_KEY=sk-...
-# or
-OPENROUTER_API_KEY=sk-or-v1-...   # config.yml ships with openrouter as default
+uv run perspicacite -c config.yml keys
+# The line of the default provider (e.g. "anthropic") shows a source other than "unset".
+# contact_email shows a source other than "unset".
 ```
 
-Edit `config.yml` only if you need a non-default provider. The key fields:
+## Step 3: start the server
 
-```yaml
-llm:
-  default_provider: "deepseek"   # one of: anthropic, deepseek, openai, openrouter
-
-pdf_download:
-  unpaywall_email: "your@email.com"   # required for OA PDF discovery
-```
-
-**Verify:**
+Start it in the background so the shell stays free, and keep the log:
 
 ```bash
-# Key present in .env without echoing the secret
-grep -E "^(ANTHROPIC|DEEPSEEK|OPENROUTER|OPENAI)_API_KEY=" .env | wc -l
-# Expected: 1 or more
+mkdir -p logs
+nohup uv run perspicacite -c config.yml serve > logs/serve.out 2>&1 &
 ```
 
-> **Embeddings note.** `config.yml` defaults to `embedding_model:
-> text-embedding-3-small` (OpenAI). Without `OPENAI_API_KEY`, the embedding
-> layer transparently falls back to `all-MiniLM-L6-v2`
-> (sentence-transformers, local, ~80 MB). The fallback works fine but adds
-> ~3 s to first boot for model download/load. For full-speed embeddings,
-> add `OPENAI_API_KEY` to `.env` *in addition to* your chat-provider key, or
-> set `knowledge_base.embedding_model: "all-MiniLM-L6-v2"` in `config.yml`
-> to skip OpenAI entirely.
+The first start takes about a minute while the embedding model loads.
 
----
-
-## Step 4 — First serve
+**Check:**
 
 ```bash
-uv run perspicacite -c config.yml serve
+curl -s http://127.0.0.1:8000/api/health
+# {"status":"healthy","initialized":true,...}
 ```
 
-The startup runs a preflight that fails fast if the provider key is missing.
-A clean start looks like:
+`"status":"initializing"` means still loading: wait and retry. No answer after two minutes: read
+`logs/serve.out`.
 
-```
-🚀 Starting Perspicacité v2.0.0
-   Server: http://0.0.0.0:8000
-   MCP: http://0.0.0.0:8000
-INFO:     Application startup complete.
-INFO:     Uvicorn running on http://0.0.0.0:8000
-```
+## Step 4: connect the user's harness
 
-**Verify (in another shell):**
+Use the page for the user's harness. Each gives the command and a check:
+
+- [Claude Code](docs/start/harnesses/claude-code.md):
+  `claude mcp add --transport http --scope user perspicacite http://127.0.0.1:8000/mcp`
+- [Codex](docs/start/harnesses/codex.md): `[mcp_servers.perspicacite]` with
+  `url = "http://127.0.0.1:8000/mcp"` in `~/.codex/config.toml`
+- [VS Code](docs/start/harnesses/vscode.md), [Cursor](docs/start/harnesses/cursor.md),
+  [Claude Desktop](docs/start/harnesses/claude-desktop.md),
+  [other clients](docs/start/harnesses/other.md)
+
+**Check:** the harness lists the `perspicacite` server as connected, and a call to the
+`get_usage_guide` tool returns JSON with `"success": true`. Most harnesses load new MCP servers
+only in a new session; tell the user if they need to restart it.
+
+## Step 5: smoke test (optional)
 
 ```bash
-curl -s http://localhost:8000/api/health | head -c 200
-# Expected: {"status":"healthy","initialized":true,...}
-```
-
-`Ctrl+C` to stop. The MCP endpoint is at the same port + `/mcp`.
-
----
-
-## Step 5 — Smoke a knowledge base (optional)
-
-Once the server is running, a 30-second smoke:
-
-```bash
-# in another shell — create an empty KB
-uv run perspicacite -c config.yml create-kb smoke --description "first smoke"
+uv run perspicacite -c config.yml create-kb smoke --description "install smoke test"
 uv run perspicacite -c config.yml list-kb
 ```
 
-**Verify:**
+**Check:** `smoke` appears in the list. Remove it afterwards only if the user agrees:
+`uv run perspicacite -c config.yml delete-kb smoke`.
 
-```bash
-uv run perspicacite -c config.yml list-kb | grep smoke
-```
-
-To populate by DOI:
-
-```bash
-curl -sN -X POST http://localhost:8000/api/kb/smoke/dois/async \
-  -H "Content-Type: application/json" \
-  -d '{"dois": ["10.1038/s41586-023-06924-6"]}'
-```
-
----
-
-## Common failure modes
+## Failure modes
 
 | Symptom | Cause | Fix |
-|---------|-------|-----|
-| `LLM preflight failed: default_provider='X' but X_API_KEY is not set` | no provider key in shell or `.env` | add key to `.env` (CLI auto-loads) or `export X_API_KEY=...` |
-| Server starts but `/api/health` never responds | startup hung (e.g. sentence-transformers downloading first-run model) | watch `logs/web_app_*.log`; first start takes 30–60 s |
-| `pdf_cookies_missing` warning | paywalled-PDF fetches will fail | (warning only) run `perspicacite import-browser-cookies` if you need them |
-| `httpx` resolver conflict on `uv sync` | scilex pins httpx<0.28 vs fastmcp >=0.28 | already resolved via `[tool.uv] override-dependencies` — if you see it, run `uv sync --no-cache` |
-| `Address already in use` on :8000 | another process holds the port | `lsof -nP -i :8000` to find owner; either kill it or `uv run perspicacite -c config.yml serve --port 8001` |
-| Want to dev without keys | preflight blocks | `PERSPICACITE_ALLOW_MISSING_LLM_KEYS=1 uv run perspicacite -c config.yml serve` |
-
----
+|---|---|---|
+| `LLM preflight failed: default_provider='X' but ... is not set` | No key for the default provider in the shell, `.env` or `config.yml`. | Ask the user to add it to `.env`; rerun `keys`. |
+| Key in `~/.zshrc` not seen | Non-interactive shell. | Move the key to `.env`. |
+| `Address already in use` on 8000 | Another process holds the port. | `lsof -nP -i :8000`; ask before stopping it, or use `serve --port 8001` and that port everywhere. |
+| `refusing to serve on ... without an API token` | Non-loopback host in `config.yml`. | Set `server.host` and `mcp.host` back to `127.0.0.1`. |
+| `httpx` resolver conflict on `uv sync` | Stale cache. | `uv sync --no-cache`. |
+| Empty search results | Quota, missing key or backend down. | Read the `warnings` list in the result; see [docs/reference/search-backends.md](docs/reference/search-backends.md). |
 
 ## After install
 
-- 32 MCP tools at `http://localhost:8000/mcp` — full catalog: [`docs/reference/mcp-tools.md`](docs/reference/mcp-tools.md)
-- REST API: [`docs/reference/rest-api.md`](docs/reference/rest-api.md)
-- CLI reference: [`docs/reference/cli.md`](docs/reference/cli.md)
-- Concepts (KBs, RAG modes, capsules, provenance): [`docs/concepts/`](docs/concepts/)
-- Recipe book for common workflows: [`docs/recipe-book-2026-05-15.md`](docs/recipe-book-2026-05-15.md)
+- Workflow for agents: [docs/guides/agents.md](docs/guides/agents.md)
+- First KB and first question: [docs/start/first-knowledge-base.md](docs/start/first-knowledge-base.md),
+  [docs/start/first-question.md](docs/start/first-question.md)
+- References: [MCP tools](docs/reference/mcp-tools.md), [CLI](docs/reference/cli.md),
+  [REST API](docs/reference/rest-api.md), [configuration](docs/reference/configuration.md)

@@ -31,9 +31,10 @@ class SimpleOpenAIEmbeddingProvider:
         self._dimension = self._get_dimension()
 
     def _get_api_key(self) -> str:
-        """Get API key from environment."""
-        import os
-        key = os.environ.get("OPENAI_API_KEY")
+        """Get the OpenAI key from the credential registry (env, then keys.openai)."""
+        from perspicacite.config.credentials import get_credential
+
+        key = get_credential("openai")
         if not key:
             raise ValueError("OPENAI_API_KEY not set")
         return key

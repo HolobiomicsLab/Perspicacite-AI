@@ -167,8 +167,13 @@ google_scholar:
 # PDF Download (works without API keys — OA routes only)
 # =============================================================================
 
+# Contact e-mail for the Unpaywall / Crossref / OpenAlex / NCBI polite pools:
+# set keys.contact_email (or PERSPICACITE_CONTACT_EMAIL). The placeholder
+# below counts as unset until you replace it.
+keys:
+  contact_email: "you@example.com"
+
 pdf_download:
-  unpaywall_email: "your@email.com"   # replace with your email for polite pool
   timeout: 30
   max_retries: 3
 

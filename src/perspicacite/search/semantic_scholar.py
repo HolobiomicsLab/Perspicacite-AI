@@ -7,11 +7,11 @@ arXiv ID, PMID, or Semantic Scholar corpus ID.
 API docs: https://api.semanticscholar.org/api-docs/graph#tag/Paper-Data/operation/get_graph_paper_retrieval
 """
 
-import os
 import re
 
 import httpx
 
+from perspicacite.config.credentials import get_credential
 from perspicacite.logging import get_logger
 from perspicacite.models.papers import Author, Paper, PaperSource
 
@@ -31,25 +31,13 @@ _PMID_RE = re.compile(r"^\d{7,8}$")
 
 
 def _get_api_key() -> str | None:
-    """Resolve Semantic Scholar API key from environment or config.yml.
+    """Resolve the Semantic Scholar API key through the credential registry.
 
-    Priority: env vars, then config.yml (pdf_download.semantic_scholar_api_key).
+    Order: ``SEMANTIC_SCHOLAR_API_KEY`` / ``SCILEX_SEMANTIC_SCHOLAR_API_KEY``
+    env > ``keys.semantic_scholar`` > legacy
+    ``pdf_download.semantic_scholar_api_key`` of the active config.
     """
-    # 1. Environment variables
-    key = (
-        os.environ.get("SCILEX_SEMANTIC_SCHOLAR_API_KEY")
-        or os.environ.get("SEMANTIC_SCHOLAR_API_KEY")
-    )
-    if key:
-        return key
-
-    # 2. config.yml
-    try:
-        from perspicacite.config.loader import load_config
-        config = load_config()
-        return config.pdf_download.semantic_scholar_api_key
-    except Exception:
-        return None
+    return get_credential("semantic_scholar")
 
 
 def normalize_paper_id(raw_id: str) -> str:

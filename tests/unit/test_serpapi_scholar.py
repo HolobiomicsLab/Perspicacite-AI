@@ -11,6 +11,17 @@ from perspicacite.search.serpapi_scholar import (
     SerpApiScholarProvider,
 )
 
+
+@pytest.fixture(autouse=True)
+def _no_credential_env(monkeypatch):
+    """Hide the developer's real keys: the environment wins over test values."""
+    from perspicacite.config import credentials as cred
+
+    for spec in cred.CREDENTIALS:
+        for var in spec.env:
+            monkeypatch.delenv(var, raising=False)
+    cred.set_active_config(None)
+
 SAMPLE = {
     "organic_results": [
         {
@@ -101,6 +112,30 @@ async def test_serpapi_no_key_is_noop(monkeypatch):
     p = SerpApiScholarProvider(api_key="")
     assert p.available is False
     assert await p.search("anything") == []
+
+
+def test_serpapi_constructor_key_used_when_env_unset():
+    assert SerpApiScholarProvider(api_key="test-serp-config")._api_key == "test-serp-config"
+
+
+def test_serpapi_env_wins_over_constructor_key(monkeypatch):
+    """Registry rule: SERPAPI_API_KEY beats the configured key (it used to lose)."""
+    monkeypatch.setenv("SERPAPI_API_KEY", "test-serp-env")
+    assert SerpApiScholarProvider(api_key="test-serp-config")._api_key == "test-serp-env"
+
+
+def test_serpapi_alias_env_is_read(monkeypatch):
+    monkeypatch.setenv("SERPAPI_KEY", "test-serp-alias")
+    assert SerpApiScholarProvider()._api_key == "test-serp-alias"
+
+
+def test_serpapi_reads_legacy_config_path_of_active_config():
+    from perspicacite.config.credentials import set_active_config
+
+    set_active_config({"google_scholar": {"serpapi_api_key": "test-serp-legacy"}})
+    p = SerpApiScholarProvider()
+    assert p.available is True
+    assert p._api_key == "test-serp-legacy"
 
 
 @pytest.mark.asyncio

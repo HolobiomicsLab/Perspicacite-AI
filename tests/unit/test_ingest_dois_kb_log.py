@@ -215,39 +215,59 @@ async def test_genuine_abstract_only_paper_is_still_added(tmp_path):
     assert list(ck.remaining_ids(retry_failed=True)) == []
 
 
-def test_pdf_kwargs_carry_elsevier_key_and_landing_capture():
-    from perspicacite.pipeline.search_to_kb import _build_pdf_download_kwargs
+@pytest.fixture
+def _no_credential_env(monkeypatch):
+    """Keep developer-shell publisher keys out of the assertions."""
+    from perspicacite.config import credentials as cred
 
-    kwargs = _build_pdf_download_kwargs(
-        _pdf_config(elsevier_api_key="EK", cookies_path="/tmp/cookies.txt"),
-    )
-
-    assert kwargs["elsevier_api_key"] == "EK"
-    assert kwargs["enable_landing_capture"] is True
-
-
-def test_pdf_kwargs_omit_new_keys_without_pdf_config():
-    from perspicacite.pipeline.search_to_kb import _build_pdf_download_kwargs
-
-    assert _build_pdf_download_kwargs(None) == {}
+    for spec in cred.CREDENTIALS:
+        for var in spec.env:
+            monkeypatch.setenv(var, "")
+            monkeypatch.delenv(var)
 
 
-def test_pdf_kwargs_stay_clean_when_config_sets_neither():
-    """Config present but empty keeps keys unset; public landing capture
-    stays on, since full-text HTML needs no cookie jar."""
-    from perspicacite.pipeline.search_to_kb import _build_pdf_download_kwargs
+def test_search_to_kb_has_no_private_builder():
+    """ingest_dois_into_kb uses credentials.download_kwargs, not a copy."""
+    from perspicacite.pipeline import search_to_kb
 
-    kwargs = _build_pdf_download_kwargs(_pdf_config())
-
-    assert kwargs["elsevier_api_key"] is None
-    assert kwargs["enable_landing_capture"] is True
+    assert not hasattr(search_to_kb, "_build_pdf_download_kwargs")
 
 
 @pytest.mark.asyncio
-async def test_pdf_kwargs_reach_retrieve_paper_content(tmp_path):
+async def test_pdf_kwargs_without_pdf_config_keep_landing_capture(
+    tmp_path, _no_credential_env,
+):
+    """No pdf_download section: keys stay unset, public landing capture on."""
+    state = _app_state(tmp_path)
+    seen: dict = {}
+
+    async def fake_retrieve(_doi, **kw):
+        seen.update(kw)
+        return _abstract_result([])
+
+    with patch(
+        "perspicacite.pipeline.download.retrieve_paper_content", new=fake_retrieve,
+    ), patch(
+        "perspicacite.pipeline.download.cookies.build_authenticated_client",
+    ) as ctx, patch(
+        "perspicacite.rag.dynamic_kb.DynamicKnowledgeBase",
+    ) as mock_dkb:
+        ctx.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
+        ctx.return_value.__aexit__ = AsyncMock(return_value=False)
+        mock_dkb.return_value.add_papers = AsyncMock(return_value=1)
+        await ingest_dois_into_kb(state, "kb1", ["10.1/none"])
+
+    assert seen["elsevier_api_key"] is None
+    assert seen["enable_landing_capture"] is True
+    assert ctx.call_args.kwargs == {"cookies_path": None}
+
+
+@pytest.mark.asyncio
+async def test_pdf_kwargs_reach_retrieve_paper_content(tmp_path, _no_credential_env):
     state = _app_state(tmp_path)
     state.config.pdf_download = _pdf_config(
         elsevier_api_key="EK", cookies_path="/tmp/cookies.txt",
+        cache_pdfs=True, cache_dir="/tmp/pdf-cache",
     )
     seen: dict = {}
 
@@ -268,4 +288,8 @@ async def test_pdf_kwargs_reach_retrieve_paper_content(tmp_path):
         await ingest_dois_into_kb(state, "kb1", ["10.1/kw"])
 
     assert seen["elsevier_api_key"] == "EK"
+    # As at 84805342 (_build_pdf_download_kwargs): landing capture and cache.
     assert seen["enable_landing_capture"] is True
+    assert seen["pdf_cache_dir"] == "/tmp/pdf-cache"
+    assert seen["cookies_path"] == "/tmp/cookies.txt"
+    assert ctx.call_args.kwargs == {"cookies_path": "/tmp/cookies.txt"}

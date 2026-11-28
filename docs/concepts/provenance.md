@@ -29,7 +29,7 @@ This data is stored in SQLite alongside the conversation history.
 ### Per-message provenance
 
 ```bash
-curl http://localhost:5468/api/conversations/{conv_id}/messages/{msg_id}/provenance
+curl http://127.0.0.1:8000/api/conversations/{conv_id}/messages/{msg_id}/provenance
 ```
 
 Returns a JSON object with the retrieved chunks, model, mode, and latency for that
@@ -38,7 +38,7 @@ specific message.
 ### All provenance for a conversation
 
 ```bash
-curl http://localhost:5468/api/conversations/{conv_id}/provenance
+curl http://127.0.0.1:8000/api/conversations/{conv_id}/provenance
 ```
 
 Returns an array of provenance records, one per synthesized message in the
@@ -51,7 +51,7 @@ conversation.
 ### Markdown export
 
 ```bash
-curl "http://localhost:5468/api/conversations/{conv_id}/export?format=markdown" \
+curl "http://127.0.0.1:8000/api/conversations/{conv_id}/export?format=markdown" \
   -o conversation.md
 ```
 
@@ -61,7 +61,7 @@ section at the bottom listing the papers retrieved.
 ### RO-Crate export
 
 ```bash
-curl "http://localhost:5468/api/conversations/{conv_id}/export?format=ro-crate" \
+curl "http://127.0.0.1:8000/api/conversations/{conv_id}/export?format=ro-crate" \
   -o provenance_bundle.zip
 ```
 

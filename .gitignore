@@ -106,6 +106,7 @@ packages_to_use/
 !README.md
 !CHANGELOG.md
 !CONTRIBUTING.md
+!CODE_OF_CONDUCT.md
 !INSTALL_AGENT.md
 !.claude/commands/*.md
 !.claude/skills/**/*.md
@@ -149,6 +150,9 @@ packages_to_use/
 !docs/*.md
 !docs/concepts/*.md
 !docs/guides/*.md
+!docs/start/*.md
+!docs/start/harnesses/*.md
+!docs/archive/*.md
 !docs/reference/*.md
 !docs/development/*.md
 !docs/handoffs/*.md
@@ -223,3 +227,6 @@ tests/audit/results/*.md
 .worktrees/
 
 config_openai_large.yml
+
+# MkDocs build output
+/site/

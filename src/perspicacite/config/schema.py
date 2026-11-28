@@ -4,7 +4,10 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from perspicacite.config.credentials import REGISTRY as _CREDENTIALS
+from perspicacite.config.credentials import mask_config_dict
 
 
 class ServerConfig(BaseModel):
@@ -777,7 +780,7 @@ class RAGModesConfig(BaseModel):
             "(SciFact dev: ms-marco CE −1.4pp / bge-reranker-v2-m3 −1.0pp on "
             "Qwen3-8B full; up to −4.7pp on QADS-masked vectors). Keep ON for "
             "weak local embedders like all-MiniLM-L6-v2, where CE adds ~+10pp. "
-            "See docs/embedding_reranker_policy.md."
+            "See docs/concepts/embeddings-and-reranking.md."
         ),
     )
 
@@ -883,9 +886,16 @@ class SciLexAPIConfig(BaseModel):
 class SciLexConfig(BaseModel):
     """SciLEx integration configuration."""
 
+    # Holds a deprecated contact address: never echo inputs in errors.
+    model_config = ConfigDict(hide_input_in_errors=True)
+
     enabled: bool = True
     config_path: Path | None = None
-    pubmed_email: str = ""
+    pubmed_email: str = Field(
+        default="",
+        repr=False,
+        description="Deprecated: use keys.contact_email (env PERSPICACITE_CONTACT_EMAIL).",
+    )
 
     apis: dict[str, SciLexAPIConfig] = Field(
         default_factory=lambda: {
@@ -928,10 +938,17 @@ class ZoteroConfig(BaseModel):
     back to empty.
     """
 
+    # Numeric library ids written unquoted in YAML arrive as int.
+    model_config = ConfigDict(coerce_numbers_to_str=True, hide_input_in_errors=True)
+
     enabled: bool = False
     # API key — REQUIRED for cloud (api.zotero.org), OPTIONAL for the
     # local desktop API (base_url on loopback).
-    api_key: str = ""
+    api_key: str = Field(
+        default="",
+        repr=False,
+        description="Deprecated: use keys.zotero (env ZOTERO_API_KEY).",
+    )
     # Library id — REQUIRED for cloud, OPTIONAL for the local API where
     # the client can auto-discover. Provide a specific id to scope to a
     # particular group library.
@@ -1040,8 +1057,16 @@ class ExternalResourcesConfig(BaseModel):
 class PDFDownloadConfig(BaseModel):
     """PDF download configuration."""
 
+    # Holds deprecated publisher keys: never echo inputs in errors.
+    model_config = ConfigDict(hide_input_in_errors=True)
+
     unpaywall_email: str | None = Field(
-        default=None, description="Email for Unpaywall API. Required for querying open access PDFs."
+        default=None,
+        repr=False,
+        description=(
+            "Deprecated: use keys.contact_email (env PERSPICACITE_CONTACT_EMAIL). "
+            "Contact e-mail for Unpaywall and other polite pools."
+        ),
     )
     alternative_endpoint: str | None = Field(
         default=None,
@@ -1060,28 +1085,53 @@ class PDFDownloadConfig(BaseModel):
     # Institutional access (API keys needed)
     wiley_tdm_token: str | None = Field(
         default=None,
-        description="Wiley TDM (Text and Data Mining) API client token. Register at https://developer.wiley.com/",
+        repr=False,
+        description=(
+            "Deprecated: use keys.wiley_tdm (env WILEY_TDM_TOKEN). Wiley TDM "
+            "(Text and Data Mining) API client token. Register at https://developer.wiley.com/"
+        ),
     )
     elsevier_api_key: str | None = Field(
         default=None,
-        description="Elsevier ScienceDirect API key. Register at https://dev.elsevier.com/",
+        repr=False,
+        description=(
+            "Deprecated: use keys.elsevier (env ELSEVIER_API_KEY). Elsevier "
+            "ScienceDirect API key. Register at https://dev.elsevier.com/"
+        ),
     )
     aaas_api_key: str | None = Field(
-        default=None, description="AAAS (Science) API key for institutional access."
+        default=None,
+        repr=False,
+        description=(
+            "Deprecated: use keys.aaas (env AAAS_API_KEY). AAAS (Science) API key "
+            "for institutional access."
+        ),
     )
     rsc_api_key: str | None = Field(
         default=None,
-        description="Royal Society of Chemistry API key. Register at https://api.rsc.org/",
+        repr=False,
+        description=(
+            "Deprecated: use keys.rsc (env RSC_API_KEY). Royal Society of Chemistry "
+            "API key. Register at https://api.rsc.org/"
+        ),
     )
     springer_api_key: str | None = Field(
         default=None,
-        description="Springer Nature API key. Register at https://dev.springernature.com/",
+        repr=False,
+        description=(
+            "Deprecated: use keys.springer (env SPRINGER_API_KEY). Springer Nature "
+            "API key. Register at https://dev.springernature.com/"
+        ),
     )
     # ACS typically uses IP-based access, no API key
 
     semantic_scholar_api_key: str | None = Field(
         default=None,
-        description="Semantic Scholar API key. Register at https://www.semanticscholar.org/product/api#api-key",
+        repr=False,
+        description=(
+            "Deprecated: use keys.semantic_scholar (env SEMANTIC_SCHOLAR_API_KEY). "
+            "Register at https://www.semanticscholar.org/product/api#api-key"
+        ),
     )
 
     timeout: float = Field(default=30.0, gt=0)
@@ -1187,6 +1237,11 @@ class PDFDownloadConfig(BaseModel):
     )
 
 
+# Prefixes of GitHub tokens (classic PAT, fine-grained PAT, OAuth, user-to-server,
+# server-to-server, refresh).
+_GITHUB_TOKEN_PREFIXES = ("ghp_", "github_pat_", "gho_", "ghu_", "ghs_", "ghr_")
+
+
 class GitHubConfig(BaseModel):
     """GitHub fetcher knobs (2026-05-15 spec).
 
@@ -1195,12 +1250,34 @@ class GitHubConfig(BaseModel):
     docs/superpowers/specs/2026-05-15-github-skill-bundle-ingest-design.md.
     """
 
-    token_env_var: str = Field(default="GITHUB_TOKEN", min_length=1)
+    # A pasted token here must not reach a validation error.
+    model_config = ConfigDict(hide_input_in_errors=True)
+
+    # The NAME of the variable holding the token, never the token itself.
+    token_env_var: str = Field(
+        default="GITHUB_TOKEN", min_length=1, max_length=64, pattern=r"^[A-Za-z_][A-Za-z0-9_]*$"
+    )
     cache_dir: Path = Path("data/github_cache")
     cache_max_mb: int = Field(default=2048, gt=0)
     default_branch: str = Field(default="HEAD", min_length=1)
     user_agent: str = Field(default="Perspicacite/2.0", min_length=1)
     api_base: str = "https://api.github.com"
+
+    @field_validator("token_env_var")
+    @classmethod
+    def _token_env_var_is_a_name(cls, v: str) -> str:
+        """Reject a token pasted in place of a variable name.
+
+        The message never quotes the value.
+        """
+        # Classic 40-hex personal access tokens have no prefix.
+        is_hex_pat = len(v) == 40 and all(c in "0123456789abcdefABCDEF" for c in v)
+        if v.lower().startswith(_GITHUB_TOKEN_PREFIXES) or is_hex_pat:
+            raise ValueError(
+                "github.token_env_var holds a GitHub token; set it to the name of "
+                "the environment variable that holds the token (e.g. GITHUB_TOKEN)"
+            )
+        return v
 
     @field_validator("api_base")
     @classmethod
@@ -1268,8 +1345,11 @@ class AuthConfig(BaseModel):
     bind is restricted to loopback — see ``web.auth.assert_bind_is_safe``.
     """
 
+    model_config = ConfigDict(hide_input_in_errors=True)
+
     enabled: bool = True
-    token: str | None = None  # Set via env: PERSPICACITE_AUTH_TOKEN
+    # Set via env: PERSPICACITE_AUTH_TOKEN. Kept out of repr().
+    token: str | None = Field(default=None, repr=False)
     allow_insecure_network_bind: bool = Field(
         default=False,
         description=(
@@ -1341,6 +1421,9 @@ class QueryOptimizationConfig(BaseModel):
 class SearchConfig(BaseModel):
     """Search provider routing configuration."""
 
+    # Holds deprecated provider keys: never echo inputs in errors.
+    model_config = ConfigDict(hide_input_in_errors=True)
+
     provider_timeout_s: float = Field(
         default=20.0, ge=1.0,
         description=(
@@ -1362,11 +1445,19 @@ class SearchConfig(BaseModel):
     )
     core_api_key: str = Field(
         default="",
-        description="CORE API v3 key (optional; raises rate limit when set).",
+        repr=False,
+        description=(
+            "Deprecated: use keys.core (env CORE_API_KEY). CORE API v3 key "
+            "(optional; raises rate limit when set)."
+        ),
     )
     ads_api_key: str = Field(
         default="",
-        description="NASA ADS token (required for ADS provider; skipped if absent).",
+        repr=False,
+        description=(
+            "Deprecated: use keys.ads (env ADS_API_KEY). NASA ADS token "
+            "(required for ADS provider; skipped if absent)."
+        ),
     )
     query_optimization: QueryOptimizationConfig = Field(
         default_factory=QueryOptimizationConfig,
@@ -1390,6 +1481,9 @@ class CustomDatabase(BaseModel):
 
 class GoogleScholarConfig(BaseModel):
     """Google Scholar search via headless Chromium (optional [browser] dep)."""
+
+    # Holds deprecated provider keys: never echo inputs in errors.
+    model_config = ConfigDict(hide_input_in_errors=True)
 
     enabled: bool = Field(
         default=False,
@@ -1422,12 +1516,16 @@ class GoogleScholarConfig(BaseModel):
         default=False,
         description=(
             "Call OpenRouter web_search when Scholar returns a CAPTCHA. "
-            "Requires openrouter_api_key or OPENROUTER_API_KEY env var."
+            "Requires keys.openrouter or the OPENROUTER_API_KEY env var."
         ),
     )
     openrouter_api_key: str = Field(
         default="",
-        description="OpenRouter API key. Also read from OPENROUTER_API_KEY env var.",
+        repr=False,
+        description=(
+            "Deprecated: use keys.openrouter (env OPENROUTER_API_KEY, OR_API_KEY). "
+            "OpenRouter API key."
+        ),
     )
     openrouter_fallback_model: str = Field(
         default="deepseek/deepseek-chat",
@@ -1455,7 +1553,9 @@ class GoogleScholarConfig(BaseModel):
     )
     serpapi_api_key: str = Field(
         default="",
+        repr=False,
         description=(
+            "Deprecated: use keys.serpapi (env SERPAPI_API_KEY, SERPAPI_KEY). "
             "SerpApi key for the Google Scholar engine. When set (and the "
             "google_scholar provider is enabled), the reliable SerpApi backend "
             "is used instead of headless-Chromium scraping. Also read from "
@@ -1491,8 +1591,76 @@ class AnchorConfig(BaseModel):
     )
 
 
+class KeysConfig(BaseModel):
+    """Credentials, one field per entry of the registry in ``config/credentials.py``.
+
+    The environment wins over these fields (see ``get_credential``); empty
+    means unset. Read them through ``perspicacite.config.credentials``,
+    never directly.
+    """
+
+    # Unknown names are typos; digit-only tokens written unquoted in YAML
+    # arrive as int.
+    model_config = ConfigDict(
+        extra="forbid", coerce_numbers_to_str=True, hide_input_in_errors=True
+    )
+
+    contact_email: str = Field(
+        default="", repr=False, description=_CREDENTIALS["contact_email"].description
+    )
+    ncbi: str = Field(default="", repr=False, description=_CREDENTIALS["ncbi"].description)
+    semantic_scholar: str = Field(
+        default="", repr=False, description=_CREDENTIALS["semantic_scholar"].description
+    )
+    openalex: str = Field(default="", repr=False, description=_CREDENTIALS["openalex"].description)
+    valency: str = Field(default="", repr=False, description=_CREDENTIALS["valency"].description)
+    serpapi: str = Field(default="", repr=False, description=_CREDENTIALS["serpapi"].description)
+    openrouter: str = Field(
+        default="", repr=False, description=_CREDENTIALS["openrouter"].description
+    )
+    ads: str = Field(default="", repr=False, description=_CREDENTIALS["ads"].description)
+    core: str = Field(default="", repr=False, description=_CREDENTIALS["core"].description)
+    springer: str = Field(default="", repr=False, description=_CREDENTIALS["springer"].description)
+    elsevier: str = Field(default="", repr=False, description=_CREDENTIALS["elsevier"].description)
+    wiley_tdm: str = Field(
+        default="", repr=False, description=_CREDENTIALS["wiley_tdm"].description
+    )
+    aaas: str = Field(default="", repr=False, description=_CREDENTIALS["aaas"].description)
+    rsc: str = Field(default="", repr=False, description=_CREDENTIALS["rsc"].description)
+    ieee: str = Field(default="", repr=False, description=_CREDENTIALS["ieee"].description)
+    zotero: str = Field(default="", repr=False, description=_CREDENTIALS["zotero"].description)
+    github: str = Field(default="", repr=False, description=_CREDENTIALS["github"].description)
+    openai: str = Field(default="", repr=False, description=_CREDENTIALS["openai"].description)
+    anthropic: str = Field(
+        default="", repr=False, description=_CREDENTIALS["anthropic"].description
+    )
+    deepseek: str = Field(default="", repr=False, description=_CREDENTIALS["deepseek"].description)
+    minimax: str = Field(default="", repr=False, description=_CREDENTIALS["minimax"].description)
+    gemini: str = Field(default="", repr=False, description=_CREDENTIALS["gemini"].description)
+    mistral: str = Field(default="", repr=False, description=_CREDENTIALS["mistral"].description)
+    huggingface: str = Field(
+        default="", repr=False, description=_CREDENTIALS["huggingface"].description
+    )
+
+    @field_validator("*", mode="before")
+    @classmethod
+    def _none_is_unset(cls, v: Any) -> Any:
+        """A bare ``name:`` in YAML is None; treat it as unset."""
+        return "" if v is None else v
+
+
 class Config(BaseModel):
-    """Main configuration for Perspicacité v2."""
+    """Main configuration for Perspicacité v2.
+
+    Secrets (every ``keys.<name>`` field, the deprecated credential fields
+    and ``auth.token``) are kept out of ``repr()`` / ``str()``, and
+    validation errors never echo input values. ``model_dump()`` and
+    ``model_dump_json()`` are explicit serialisations and DO contain the
+    secrets; use :meth:`to_dict` for anything that is logged or shown.
+    """
+
+    # Validation errors would otherwise print input_value=<secret>.
+    model_config = ConfigDict(hide_input_in_errors=True)
 
     version: str = "2.0.0"
     config_name: str = "default"
@@ -1520,6 +1688,10 @@ class Config(BaseModel):
     bundles: BundlesConfig = Field(default_factory=BundlesConfig)
     google_scholar: GoogleScholarConfig = Field(default_factory=GoogleScholarConfig)
     anchor: AnchorConfig = Field(default_factory=AnchorConfig)
+    keys: KeysConfig = Field(
+        default_factory=KeysConfig,
+        description="Credentials; the environment wins (see config/credentials.py).",
+    )
     # User-defined databases shown in the composer's DB picker. These
     # are display-only: the frontend renders them with a favicon pulled
     # from `homepage`. Wiring a custom DB into the search pipeline is
@@ -1551,9 +1723,9 @@ class Config(BaseModel):
         return v
 
     def to_dict(self) -> dict[str, Any]:
-        """Convert to dict, masking secrets."""
-        d = self.model_dump()
-        # Mask auth token if present
-        if self.auth.token:
-            d["auth"]["token"] = "***"
-        return d
+        """Convert to dict, masking secrets.
+
+        Every ``keys.<name>`` field, every legacy credential path and
+        ``auth.token`` is replaced with ``***`` when set.
+        """
+        return mask_config_dict(self.model_dump())

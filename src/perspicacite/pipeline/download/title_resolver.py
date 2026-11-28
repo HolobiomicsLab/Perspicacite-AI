@@ -36,10 +36,10 @@ tier here exists for non-agent server-side callers (batch ingest,
 """
 from __future__ import annotations
 
-import os
 import re
 from typing import Any
 
+from perspicacite.config.credentials import openalex_params
 from perspicacite.logging import get_logger
 
 logger = get_logger(__name__)
@@ -175,10 +175,7 @@ async def _try_openalex(
     *,
     http_client: Any,
 ) -> str | None:
-    mailto = os.getenv("OPENALEX_MAILTO") or os.getenv("UNPAYWALL_EMAIL") or ""
-    params: dict[str, Any] = {"search": title, "per-page": 5}
-    if mailto:
-        params["mailto"] = mailto
+    params: dict[str, Any] = {**openalex_params(), "search": title, "per-page": 5}
     r = await http_client.get(
         "https://api.openalex.org/works", params=params, timeout=20.0,
     )

@@ -53,12 +53,12 @@ Then add papers by DOI via REST API or MCP:
 
 ```bash
 # Synchronous (small sets, < 10 DOIs)
-curl -X POST http://localhost:5468/api/kb/my-kb/dois \
+curl -X POST http://127.0.0.1:8000/api/kb/my-kb/dois \
   -H "Content-Type: application/json" \
   -d '{"dois": ["10.1038/s41586-023-06924-6"]}'
 
 # Asynchronous with SSE progress stream (recommended for > 10 DOIs)
-curl -X POST http://localhost:5468/api/kb/my-kb/dois/async \
+curl -X POST http://127.0.0.1:8000/api/kb/my-kb/dois/async \
   -H "Content-Type: application/json" \
   -d '{"dois": ["10.1038/s41586-023-06924-6", "10.1103/PhysRevLett.131.013001"]}'
 ```
@@ -89,7 +89,7 @@ perspicacite list-kb
 perspicacite list-kb --json | jq '.[] | {name, paper_count, embedding_model}'
 
 # REST: KB stats (paper count, chunk count, year histogram, source breakdown)
-curl http://localhost:5468/api/kb/my-kb/stats
+curl http://127.0.0.1:8000/api/kb/my-kb/stats
 ```
 
 ---
@@ -132,7 +132,7 @@ simultaneously — use auto-routing:
 
 ```bash
 # REST: auto-route to the best KB(s)
-curl -sN -X POST http://localhost:5468/api/chat \
+curl -sN -X POST http://127.0.0.1:8000/api/chat \
   -H "Content-Type: application/json" \
   -d '{"query": "metabolomics annotation", "kb_name": "auto", "mode": "basic", "stream": true}'
 ```
@@ -144,7 +144,7 @@ SSE event showing which KBs were selected and their scores.
 To query a fixed list of KBs simultaneously:
 
 ```bash
-curl -sN -X POST http://localhost:5468/api/chat \
+curl -sN -X POST http://127.0.0.1:8000/api/chat \
   -H "Content-Type: application/json" \
   -d '{"query": "...", "kb_names": ["sensors_2024", "sensors_2023"], "mode": "basic", "stream": true}'
 ```
@@ -171,7 +171,7 @@ the scored KB list without generating an answer.
 ```bash
 perspicacite delete-kb my-kb
 # or
-curl -X DELETE http://localhost:5468/api/kb/my-kb
+curl -X DELETE http://127.0.0.1:8000/api/kb/my-kb
 ```
 
 Deletion is permanent: the SQLite metadata row and the Chroma collection are both

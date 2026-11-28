@@ -169,7 +169,7 @@ class TestTryResolveUrl:
         """arXiv URLs are mapped to 10.48550/arXiv.<id> and routed through retrieve."""
         captured = {}
 
-        async def mock_retrieve(doi, pdf_parser=None, unpaywall_email=None):
+        async def mock_retrieve(doi, pdf_parser=None, unpaywall_email=None, **_kwargs):
             captured["doi"] = doi
             return _MockRetrieveResult(
                 full_text="Full paper text here with detailed content.",
@@ -201,7 +201,7 @@ class TestTryResolveUrl:
         """Version suffix is stripped before constructing the DOI."""
         captured = {}
 
-        async def mock_retrieve(doi, pdf_parser=None, unpaywall_email=None):
+        async def mock_retrieve(doi, pdf_parser=None, unpaywall_email=None, **_kwargs):
             captured["doi"] = doi
             return _MockRetrieveResult(metadata={"title": "P", "doi": doi})
 
@@ -217,7 +217,7 @@ class TestTryResolveUrl:
         """A doi.org URL feeds the DOI directly into retrieve_paper_content."""
         captured = {}
 
-        async def mock_retrieve(doi, pdf_parser=None, unpaywall_email=None):
+        async def mock_retrieve(doi, pdf_parser=None, unpaywall_email=None, **_kwargs):
             captured["doi"] = doi
             return _MockRetrieveResult(
                 full_text="Full text from DOI paper.",
@@ -251,7 +251,7 @@ class TestTryResolveUrl:
         path produced ``authors=[], year=None`` and the references section
         rendered "Unknown, None".
         """
-        async def mock_retrieve(doi, pdf_parser=None, unpaywall_email=None):
+        async def mock_retrieve(doi, pdf_parser=None, unpaywall_email=None, **_kwargs):
             return _MockRetrieveResult(
                 full_text="Body of the paper.",
                 metadata={
@@ -275,7 +275,7 @@ class TestTryResolveUrl:
     @pytest.mark.asyncio
     async def test_url_with_trailing_punctuation_stripped(self, monkeypatch):
         """Trailing .,;:) is stripped from the detected URL before resolution."""
-        async def mock_retrieve(doi, pdf_parser=None, unpaywall_email=None):
+        async def mock_retrieve(doi, pdf_parser=None, unpaywall_email=None, **_kwargs):
             return _MockRetrieveResult(metadata={"title": "T", "doi": doi})
 
         self._patch_retrieve(monkeypatch, mock_retrieve)
@@ -287,7 +287,7 @@ class TestTryResolveUrl:
     @pytest.mark.asyncio
     async def test_mixed_query_with_url(self, monkeypatch):
         """URL in a longer query is still detected and resolved."""
-        async def mock_retrieve(doi, pdf_parser=None, unpaywall_email=None):
+        async def mock_retrieve(doi, pdf_parser=None, unpaywall_email=None, **_kwargs):
             return _MockRetrieveResult(
                 metadata={"title": "Paper Title", "doi": doi, "arxiv_id": "2604.06788"},
             )
@@ -306,7 +306,7 @@ class TestTryResolveUrl:
         """When retrieve returns no full text, falls back to Semantic Scholar lookup."""
         from perspicacite.models.papers import Author, Paper
 
-        async def mock_retrieve(doi, pdf_parser=None, unpaywall_email=None):
+        async def mock_retrieve(doi, pdf_parser=None, unpaywall_email=None, **_kwargs):
             return _MockRetrieveResult(success=False, full_text=None)
 
         async def mock_lookup(paper_id, http_client=None):

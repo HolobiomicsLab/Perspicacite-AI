@@ -11,6 +11,12 @@ import logging
 import os
 from typing import Any
 
+from perspicacite.config.credentials import (
+    LLM_PROVIDER_CREDENTIALS,
+    apply_exported_env,
+    env_names,
+    get_credential,
+)
 from perspicacite.config.paths import guard_session_db_path
 from perspicacite.jobs.registry import JobRegistry
 from perspicacite.memory.session_store import SessionStore
@@ -19,22 +25,15 @@ from perspicacite.provenance.store import ProvenanceStore
 logger = logging.getLogger(__name__)
 
 
-# F-31: Map provider name -> env var that must be present for the provider to
-# function. Used by the startup preflight in AppState.initialize. We don't
-# guess models or API URLs here; that's the provider's job. We only refuse to
-# serve when the default provider's auth credential is missing.
-_PROVIDER_KEY_ENV: dict[str, str] = {
-    "anthropic":      "ANTHROPIC_API_KEY",
-    "openrouter":     "OPENROUTER_API_KEY",
-    "openai":         "OPENAI_API_KEY",
-    "deepseek":       "DEEPSEEK_API_KEY",
-    "minimax":        "MINIMAX_API_KEY",
-}
-
-
 def _preflight_llm_keys(config: Any) -> None:
     """Refuse to serve when the configured default LLM provider's API key is
-    missing from the process environment.
+    missing.
+
+    F-31. The provider -> key mapping is the credential registry's
+    ``LLM_PROVIDER_CREDENTIALS``, shared with ``llm/providers.py``. A key
+    resolves from the environment (canonical name or alias) or from
+    ``keys.<name>`` in config.yml. Unknown provider names (agent CLIs,
+    ollama) are left to the provider itself.
 
     Operators can bypass with PERSPICACITE_ALLOW_MISSING_LLM_KEYS=1 (for
     offline dev / mocked-LLM tests). Bypass logs a loud WARN so the choice
@@ -44,22 +43,24 @@ def _preflight_llm_keys(config: Any) -> None:
     if llm_cfg is None:
         return
     default_provider = (llm_cfg.default_provider or "anthropic").lower()
-    required_env = _PROVIDER_KEY_ENV.get(default_provider)
-    if not required_env:
+    credential = LLM_PROVIDER_CREDENTIALS.get(default_provider)
+    if not credential:
         # Unknown provider name — let the provider itself complain later.
         return
-    if os.environ.get(required_env):
+    if get_credential(credential, config):
         return
+    candidates = " or ".join(env_names(credential, config))
     if os.environ.get("PERSPICACITE_ALLOW_MISSING_LLM_KEYS"):
         logger.warning(
             "preflight_llm_key_missing_bypassed provider=%s env=%s — calls will fail",
-            default_provider, required_env,
+            default_provider, candidates,
         )
         return
     raise RuntimeError(
         f"LLM preflight failed: default_provider='{default_provider}' but "
-        f"{required_env} is not set in the environment. Export the key (in "
-        f"~/.zshrc or the launching shell); if it's already set there, run "
+        f"{candidates} is not set in the environment and keys.{credential} "
+        f"is empty in config.yml. Export the key (in .env, ~/.zshrc or the "
+        f"launching shell); if it's already set there, run "
         f"`source ~/.zshrc` (or `source ~/.profile`) in this shell. Or set "
         f"PERSPICACITE_ALLOW_MISSING_LLM_KEYS=1 to bypass for offline / "
         f"mocked-LLM development."
@@ -103,6 +104,13 @@ class AppState:
         from perspicacite.retrieval import ChromaVectorStore
 
         config = load_config(self._config_path)
+
+        # LiteLLM and huggingface read their keys from os.environ. The CLI
+        # exports config-held keys (keys.<name>) at start; do it here too so
+        # an app started without the CLI sees them. Existing env wins.
+        exported = apply_exported_env(config)
+        if exported:
+            logger.debug("credentials_exported_from_config env_vars=%s", exported)
 
         # F-31: Preflight check — refuse to serve when the configured default
         # LLM provider's API key isn't in env. Silent 401s deep in the RAG

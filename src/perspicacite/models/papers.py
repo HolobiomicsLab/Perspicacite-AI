@@ -33,6 +33,7 @@ class PaperSource(str, Enum):
     EUROPE_PMC = "europe_pmc"
     PUBCHEM = "pubchem"
     CORE = "core"
+    VALENCY = "valency"
     INSPIRE_HEP = "inspire_hep"
     ADS = "ads"
     OPENCITATIONS = "opencitations"

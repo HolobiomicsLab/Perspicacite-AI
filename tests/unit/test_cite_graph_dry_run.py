@@ -10,6 +10,18 @@ import pytest
 from perspicacite.config.schema import CiteGraphConfig, KnowledgeBaseConfig
 
 
+@pytest.fixture(autouse=True)
+def _no_opencitations(monkeypatch):
+    """Keep the COCI leg offline: enrich_kb_from_cite_graph also queries
+    OpenCitations for the seed DOI."""
+    from perspicacite.pipeline.download import opencitations
+
+    async def _none(*_a, **_k):
+        return []
+
+    monkeypatch.setattr(opencitations, "fetch_opencitations_citations", _none)
+
+
 @pytest.mark.asyncio
 async def test_dry_run_returns_ranked_hits():
     from perspicacite.pipeline.cite_graph import enrich_kb_from_cite_graph

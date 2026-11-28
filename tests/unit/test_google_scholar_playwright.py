@@ -6,12 +6,25 @@ from __future__ import annotations
 
 from unittest.mock import patch
 
+import pytest
+
 from perspicacite.search.google_scholar_playwright import (
     GoogleScholarPlaywrightProvider,
     _build_scholar_url,
     _extract_doi_from_url,
     _parse_meta_line,
 )
+
+
+@pytest.fixture(autouse=True)
+def _no_credential_env(monkeypatch):
+    """Hide the developer's real keys: the environment wins over test values."""
+    from perspicacite.config import credentials as cred
+
+    for spec in cred.CREDENTIALS:
+        for var in spec.env:
+            monkeypatch.delenv(var, raising=False)
+    cred.set_active_config(None)
 
 # ── Pure helper tests (no mock needed) ───────────────────────────────────────
 
@@ -317,3 +330,53 @@ async def test_captcha_fallback_raises_returns_empty():
         papers = await provider.search("test", max_results=5)
 
     assert papers == []
+
+
+async def _capture_openrouter_key(provider) -> list[str]:
+    """Run provider.search with a CAPTCHA page and return the keys sent to OpenRouter."""
+    from perspicacite.search.google_scholar_playwright import _CAPTCHA_SENTINEL
+
+    keys: list[str] = []
+
+    async def fake_render(url, *, delay, headless, user_agent):
+        return _CAPTCHA_SENTINEL
+
+    async def fake_openrouter(query, *, api_key, model, max_results, allowed_domains):
+        keys.append(api_key)
+        return []
+
+    with patch(
+        "perspicacite.search.google_scholar_playwright._render_and_extract_cards",
+        new=fake_render,
+    ), patch(
+        "perspicacite.search.openrouter_fallback.openrouter_academic_search",
+        new=fake_openrouter,
+    ):
+        await provider.search("test", max_results=3)
+    return keys
+
+
+async def test_openrouter_fallback_reached_with_env_key_only(monkeypatch):
+    """The documented OPENROUTER_API_KEY fallback works without a config key."""
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-openrouter-env")
+    provider = GoogleScholarPlaywrightProvider(
+        delay_seconds=0.0, openrouter_fallback_enabled=True, openrouter_api_key=""
+    )
+    assert await _capture_openrouter_key(provider) == ["test-openrouter-env"]
+
+
+async def test_openrouter_env_key_wins_over_configured_key(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-openrouter-env")
+    provider = GoogleScholarPlaywrightProvider(
+        delay_seconds=0.0,
+        openrouter_fallback_enabled=True,
+        openrouter_api_key="test-openrouter-config",
+    )
+    assert await _capture_openrouter_key(provider) == ["test-openrouter-env"]
+
+
+async def test_openrouter_fallback_not_called_without_any_key():
+    provider = GoogleScholarPlaywrightProvider(
+        delay_seconds=0.0, openrouter_fallback_enabled=True, openrouter_api_key=""
+    )
+    assert await _capture_openrouter_key(provider) == []

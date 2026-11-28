@@ -13,6 +13,7 @@ from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
+from perspicacite.config.credentials import download_kwargs
 from perspicacite.integrations.local_docs import (
     LocalDocsDisabledError,
     LocalDocsValidationError,
@@ -154,8 +155,7 @@ async def _bibtex_ingest_worker(
             await registry.finish(job_id, {"added_papers": 0, "added_chunks": 0, "skipped": 0})
             return
 
-        pdf_config = app_state.config.pdf_download if app_state.config else None
-        pdf_kw = _get_pdf_fallback_kwargs(pdf_config)
+        pdf_kw = _pdf_kwargs()
 
         papers_to_add = []
         skipped = 0
@@ -305,8 +305,7 @@ async def _dois_ingest_worker(
             await registry.fail(job_id, f"Knowledge base '{name}' not found")
             return
 
-        pdf_config = app_state.config.pdf_download if app_state.config else None
-        pdf_kw = _get_pdf_fallback_kwargs(pdf_config)
+        pdf_kw = _pdf_kwargs()
 
         papers_to_add: list = []
         skipped: list = []
@@ -440,40 +439,17 @@ async def _dois_ingest_worker(
 MARKDOWN_MEDIA_TYPE = "text/markdown; charset=utf-8"
 
 
-def _get_pdf_fallback_kwargs(pdf_config) -> dict:
-    """Build keyword args for retrieve_paper_content from PDFDownloadConfig.
+def _pdf_kwargs() -> dict:
+    """``retrieve_paper_content`` kwargs for the KB routes.
 
-    Carries the same set the search-to-KB path passes. Dropping any of
-    them degrades ingestion silently: without the cookie jar the
-    publisher routes cannot authenticate, and without ``pdf_cache_dir``
-    a downloaded PDF is parsed and then discarded, leaving nothing on
-    disk for Zotero push or export-kb to attach.
-
-    Args:
-        pdf_config: The ``pdf_download`` config section, or None.
-
-    Returns:
-        Keyword args to splat into ``retrieve_paper_content``. Public HTML
-        capture is enabled even when ``pdf_config`` is None.
+    Credentials from the registry, plus public landing-page capture and the
+    PDF cache, which these routes have always enabled: without the cache a
+    downloaded PDF is parsed and discarded, leaving nothing on disk for
+    Zotero push or export-kb to attach.
     """
-    if not pdf_config:
-        return {"enable_landing_capture": True}
-    kwargs = {
-        "alternative_endpoint": pdf_config.alternative_endpoint,
-        "unpaywall_email": pdf_config.unpaywall_email,
-        "wiley_tdm_token": pdf_config.wiley_tdm_token,
-        "elsevier_api_key": pdf_config.elsevier_api_key,
-        "aaas_api_key": pdf_config.aaas_api_key,
-        "rsc_api_key": pdf_config.rsc_api_key,
-        "springer_api_key": pdf_config.springer_api_key,
-        "cookies_path": pdf_config.cookies_path,
-        "cookie_domains": list(pdf_config.cookie_domains or []),
-        # Open HTML full text does not require cookies.
-        "enable_landing_capture": True,
-    }
-    if pdf_config.cache_pdfs:
-        kwargs["pdf_cache_dir"] = pdf_config.cache_dir
-    return kwargs
+    return download_kwargs(
+        app_state.config, include_landing_capture=True, include_pdf_cache=True
+    )
 
 
 def _validated_local_pdf(raw_path: str | None) -> Path | None:
@@ -803,8 +779,7 @@ async def add_papers_to_kb(name: str, request: KBAddPapersRequest):
     skipped_duplicates = []
     download_stats = {"attempted": 0, "success": 0, "failed": 0}
 
-    pdf_config = app_state.config.pdf_download if app_state.config else None
-    pdf_kw = _get_pdf_fallback_kwargs(pdf_config)
+    pdf_kw = _pdf_kwargs()
 
     for pd in request.papers:
         import hashlib
@@ -1220,8 +1195,7 @@ async def add_bibtex_to_kb(name: str, request: Request):
         "local_pdf": 0, "metadata_only": 0,
     }
 
-    pdf_config = app_state.config.pdf_download if app_state.config else None
-    pdf_kw = _get_pdf_fallback_kwargs(pdf_config)
+    pdf_kw = _pdf_kwargs()
 
     for paper in papers:
         # Use DOI as ID if available, otherwise generate from title
@@ -1424,8 +1398,7 @@ async def add_dois_to_kb(name: str, request: KBAddDOIsRequest):
     from perspicacite.pipeline.download import retrieve_paper_content
     from perspicacite.rag.dynamic_kb import DynamicKnowledgeBase
 
-    pdf_config = app_state.config.pdf_download if app_state.config else None
-    pdf_kw = _get_pdf_fallback_kwargs(pdf_config)
+    pdf_kw = _pdf_kwargs()
 
     papers_to_add: list = []
     skipped: list = []
@@ -1573,7 +1546,7 @@ async def get_paper_detail(doi: str):
     doi = doi.strip().replace("https://doi.org/", "")
     from perspicacite.pipeline.download import retrieve_paper_content
 
-    pdf_kw = _get_pdf_fallback_kwargs(app_state.config.pdf_download if app_state.config else None)
+    pdf_kw = _pdf_kwargs()
     try:
         result = await retrieve_paper_content(doi, pdf_parser=None, **pdf_kw)
     except Exception as e:
@@ -1617,15 +1590,15 @@ async def get_paper_markdown(doi: str, refresh: bool = False):
     if not doi:
         raise HTTPException(status_code=400, detail="doi required")
 
-    pdf_config = app_state.config.pdf_download if app_state.config else None
-    cache_dir = pdf_config.cache_dir if (pdf_config and pdf_config.cache_pdfs) else None
+    pdf_kw = _pdf_kwargs()
+    cache_dir = pdf_kw.get("pdf_cache_dir")
     if cache_dir and not refresh:
         cached = get_cached_markdown(doi, cache_dir)
         if cached:
             return Response(content=cached, media_type=MARKDOWN_MEDIA_TYPE)
 
     result = await retrieve_paper_content(
-        doi, pdf_parser=app_state.pdf_parser, **_get_pdf_fallback_kwargs(pdf_config)
+        doi, pdf_parser=app_state.pdf_parser, **pdf_kw
     )
     try:
         markdown = render_paper_markdown(doi, result)

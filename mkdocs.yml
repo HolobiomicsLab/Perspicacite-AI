@@ -1,0 +1,156 @@
+# Documentation site: https://holobiomicslab.github.io/Perspicacite-AI/
+#
+# Build locally:
+#   pip install -e ".[docs]"
+#   python scripts/docs/generate.py      # refresh the generated reference pages
+#   mkdocs serve                         # or: mkdocs build --strict
+#
+# CI (.github/workflows/docs.yml) runs `generate.py --check` and
+# `mkdocs build --strict` on every pull request that touches the docs.
+
+site_name: Perspicacité
+site_description: >-
+  Local-first scientific literature research assistant: knowledge bases,
+  six RAG modes, a REST API and an MCP server for agents.
+site_url: https://holobiomicslab.github.io/Perspicacite-AI/
+repo_url: https://github.com/HolobiomicsLab/Perspicacite-AI
+repo_name: HolobiomicsLab/Perspicacite-AI
+edit_uri: edit/main/docs/
+copyright: Copyright &copy; HolobiomicsLab. Apache License 2.0.
+
+docs_dir: docs
+
+# Working notes, dated status reports and agent handoffs stay in the
+# repository but are not part of the site (gitignore syntax).
+exclude_docs: |
+  archive/
+  superpowers/
+  handoffs/
+  upstream-prompts/
+  rules/
+  /*-20[0-9][0-9]-*.md
+
+theme:
+  name: material
+  language: en
+  logo: assets/brand/mark.svg
+  favicon: assets/brand/favicon.svg
+  icon:
+    repo: fontawesome/brands/github
+    edit: material/pencil
+  palette:
+    - media: "(prefers-color-scheme)"
+      toggle:
+        icon: material/brightness-auto
+        name: Switch to light mode
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/brightness-4
+        name: Switch to system preference
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.instant
+    - navigation.top
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - content.action.edit
+
+extra_css:
+  - stylesheets/extra.css
+
+plugins:
+  - search
+
+extra:
+  # mike writes versions.json at the site root when versioned deploys are
+  # enabled; until then the version selector stays hidden.
+  version:
+    provider: mike
+  social:
+    - icon: fontawesome/brands/github
+      link: https://github.com/HolobiomicsLab/Perspicacite-AI
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.details
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.inlinehilite
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.tabbed:
+      alternate_style: true
+
+validation:
+  nav:
+    omitted_files: info
+    not_found: warn
+  links:
+    not_found: warn
+    anchors: warn
+
+nav:
+  - Home: index.md
+  - Start:
+      - start/installation.md
+      - start/first-knowledge-base.md
+      - start/first-question.md
+      - Harnesses:
+          - start/harnesses/claude-code.md
+          - start/harnesses/codex.md
+          - start/harnesses/vscode.md
+          - start/harnesses/cursor.md
+          - start/harnesses/claude-desktop.md
+          - start/harnesses/other.md
+  - Guides:
+      - guides/agents.md
+      - guides/agent-cli-providers.md
+      - guides/embedding-and-rag-configuration.md
+      - guides/embedding-models.md
+      - guides/expand-via-citations.md
+      - guides/github-and-skill-bundles.md
+      - guides/ingest-bibtex.md
+      - guides/institutional-pdf-access.md
+      - guides/obsidian-export.md
+      - guides/pdf-extraction.md
+      - guides/search-to-kb.md
+      - guides/zotero-integration.md
+  - Concepts:
+      - concepts/capsules.md
+      - concepts/citation-graph.md
+      - concepts/embeddings-and-reranking.md
+      - concepts/knowledge-bases.md
+      - concepts/provenance.md
+      - concepts/rag-modes.md
+  - Reference:
+      - reference/mcp-tools.md
+      - reference/cli.md
+      - reference/configuration.md
+      - reference/rest-api.md
+      - reference/search-backends.md
+      - reference/paper-source-enum.md
+  - Develop:
+      - development/architecture.md
+      - development/testing.md
+      - development/contributing.md
+      - development/superpowers-workflow.md
+  - Changelog: https://github.com/HolobiomicsLab/Perspicacite-AI/blob/main/CHANGELOG.md

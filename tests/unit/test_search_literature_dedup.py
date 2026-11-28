@@ -17,6 +17,18 @@ def _passthrough_opt(query: str, **_kwargs) -> OptimizationResult:
     )
 
 
+@pytest.fixture(autouse=True)
+def _no_crossref_enrichment(monkeypatch):
+    """search_literature Crossref-enriches its hits; these tests are offline."""
+
+    async def passthrough(papers, *args, **kwargs):
+        return papers
+
+    monkeypatch.setattr(
+        "perspicacite.pipeline.enrichment.crossref_enrich.enrich_papers", passthrough,
+    )
+
+
 _OPT_PATCH = patch(
     "perspicacite.search.query_optimizer.optimize_query",
     new=AsyncMock(side_effect=lambda **kw: _passthrough_opt(**kw)),

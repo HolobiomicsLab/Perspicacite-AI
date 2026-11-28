@@ -34,8 +34,11 @@ def app_state():
 def _stub_aggregator_with_scilex(dropped: list[str], papers=None) -> MagicMock:
     """Aggregator with a SciLEx provider that reports dropped_apis."""
     scilex = MagicMock(spec=SciLExAdapter)
+    scilex.name = "scilex"
     scilex._last_dropped_apis = dropped
     scilex._last_quota_warning = None
+    scilex._last_rate_limit_block = None
+    scilex._last_partial_collection = None
 
     agg = MagicMock()
     agg.available = True
@@ -106,3 +109,49 @@ async def test_search_literature_skips_enrich_when_disabled(app_state):
     ):
         await mcp_server.search_literature(query="q", enrich=False)
     mock_enrich.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_unknown_only_database_filter_never_falls_back(app_state):
+    """The MCP layer preserves an explicit empty filter and returns a warning."""
+    agg = _stub_aggregator_with_scilex(dropped=[])
+    with patch(
+        "perspicacite.search.domain_aggregator.build_aggregator",
+        return_value=agg,
+    ), patch(
+        "perspicacite.search.query_optimizer.optimize_query",
+        AsyncMock(return_value=_OPT_PASSTHROUGH),
+    ):
+        raw = await mcp_server.search_literature(
+            query="q", databases=["unknown_backend"], enrich=False
+        )
+
+    assert agg.search.await_args.kwargs["databases"] == []
+    payload = json.loads(raw)
+    assert payload["warnings"][0]["kind"] == "requested_databases_unavailable"
+    assert payload["warnings"][0]["databases"] == ["unknown_backend"]
+
+
+@pytest.mark.asyncio
+async def test_openalex_quota_warning_reaches_mcp_response(app_state):
+    """Structured OpenAlex credit exhaustion must survive MCP serialization."""
+    agg = _stub_aggregator_with_scilex(dropped=[])
+    scilex = agg._providers[0]
+    scilex._last_rate_limit_block = {
+        "kind": "openalex_quota_exhausted",
+        "retry_after_s": 3600,
+        "remaining_credits": 0,
+    }
+    with patch(
+        "perspicacite.search.domain_aggregator.build_aggregator",
+        return_value=agg,
+    ), patch(
+        "perspicacite.search.query_optimizer.optimize_query",
+        AsyncMock(return_value=_OPT_PASSTHROUGH),
+    ):
+        raw = await mcp_server.search_literature(query="q", enrich=False)
+
+    warning = json.loads(raw)["warnings"][0]
+    assert warning["kind"] == "openalex_quota_exhausted"
+    assert warning["retry_after_s"] == 3600
+    assert warning["remaining_credits"] == 0
