@@ -138,7 +138,8 @@ Perspicacité is research software in active use in the lab, at version 2.1.0 (s
 - The local embedding model pulls PyTorch, so the first install is large.
 - Free API tiers (Semantic Scholar, OpenAlex, Valency) have quotas; Perspicacité paces itself and
   reports exhaustion, but heavy use needs your own keys.
-- The claim-extraction tools need [`indicium`](https://github.com/HolobiomicsLab/indicium), which is not yet published as an installable package.
+- The claim-extraction tools need [`indicium`](https://github.com/HolobiomicsLab/indicium), which is not
+  declared as an extra yet: install it into the environment with `uv pip install indicium-standard indicium-adapters`.
 
 ## Family
 

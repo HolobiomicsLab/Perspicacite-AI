@@ -52,7 +52,7 @@ is set, add `-H "Authorization: Bearer $PERSPICACITE_AUTH_TOKEN"`. Endpoints:
 
 Start with `basic` or `advanced`. Move to the other modes when the question asks for a survey,
 a synthesis across many papers or an agreement check. A seventh mode, `reasoning`, works over a
-claim graph and needs the unpublished `indicium` package.
+claim graph and needs the `indicium` package (`uv pip install indicium-standard indicium-adapters`).
 
 Details and per-mode settings: [RAG modes](../concepts/rag-modes.md).
 

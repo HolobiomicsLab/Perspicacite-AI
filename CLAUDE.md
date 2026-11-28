@@ -131,9 +131,9 @@ FastAPI app is defined in [src/perspicacite/web/app.py](src/perspicacite/web/app
 
 Defined in [src/perspicacite/mcp/server.py](src/perspicacite/mcp/server.py) using `fastmcp`. It has its own `MCPState` singleton (separate from `AppState`) and is mounted at `/mcp` by the CLI. Tool usage patterns are documented in [docs/guides/agents.md](docs/guides/agents.md) (and the live `get_usage_guide` tool is the source of truth).
 
-The claim/standardization tool `extract_claims_from_passages` needs the [`indicium`](../indicium) standard package (typed claims: Bucur 5-slot SuperPattern + ECO/CiTO/SEPIO; SHACL-validated). It degrades with a clear error when it is absent, which is the normal state for anyone outside the lab. `export_astra` has no private dependency: it projects a claim set onto an ASTRA Analysis via the vendored `provenance/astra_min.py`, and reports any claim it could not ground in a DOI or artifact instead of emitting it without evidence.
+The claim/standardization tool `extract_claims_from_passages` needs the [`indicium`](https://github.com/HolobiomicsLab/indicium) standard package (typed claims: Bucur 5-slot SuperPattern + ECO/CiTO/SEPIO; SHACL-validated). It degrades with a clear error when it is absent. `export_astra` has no extra dependency: it projects a claim set onto an ASTRA Analysis via the vendored `provenance/astra_min.py`, and reports any claim it could not ground in a DOI or artifact instead of emitting it without evidence.
 
-`indicium` and its two adapter siblings are private and unpublished, so they are **not** declared in `pyproject.toml` — `uv lock` resolves every extra, so one undeclarable requirement breaks `uv sync` on every fresh clone (issue #29). Maintainers who hold the sibling checkouts install them into the synced venv instead:
+`indicium` is public: `indicium-standard` (import `indicium`) and `indicium-adapters` are on PyPI, `indicium-adapters-metabolomics` is on GitHub only, and Perspicacité imports nothing from it. None of them is declared in `pyproject.toml` yet (issue #29: `uv lock` resolves every extra, so one unresolvable requirement breaks `uv sync`; declaring the two PyPI packages is a separate change). Install them into the synced venv with `uv pip install indicium-standard indicium-adapters`, or, with the sibling checkouts:
 
 ```bash
 uv sync --extra dev --extra graph

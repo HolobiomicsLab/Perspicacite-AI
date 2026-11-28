@@ -168,13 +168,14 @@ graph = [
 
 # The indicium stack — indicium-standard, indicium-adapters,
 # indicium-adapters-metabolomics — backs validate_claims(), build_claim_graph()
-# and export_astra(). Those packages are private and absent from PyPI, so they
-# are deliberately NOT declared here, in any extra, and NOT wired up through
-# [tool.uv.sources]. `uv lock` resolves every extra regardless of which one is
+# and export_astra(). They were private when issue #29 was fixed, so they are
+# deliberately NOT declared here, in any extra, and NOT wired up through
+# [tool.uv.sources]. Since Nov 2026 they are public and indicium-standard and
+# indicium-adapters are on PyPI; declaring them is a separate, tested change. `uv lock` resolves every extra regardless of which one is
 # requested, so a single undeclarable requirement breaks `uv sync` on every
 # fresh clone — issue #29, and issue #5 before it.
 #
-# Never re-add them. tests/unit/test_pyproject_packaging.py and the
+# Until then, do not re-add them: tests/unit/test_pyproject_packaging.py and the
 # `uv-resolve` CI job fail if they come back.
 #
 # The PyPI name `indicium` belongs to an unrelated project (a key-value store,
@@ -182,8 +183,9 @@ graph = [
 # `indicium` requirement installs the wrong package and clobbers the import.
 # The standard publishes as `indicium-standard`; the import name is unchanged.
 #
-# Maintainers holding the private sibling checkouts install them into the
-# synced venv, without editing this file:
+# Install them into the synced venv without editing this file, from PyPI
+# (uv pip install indicium-standard indicium-adapters) or from the sibling
+# checkouts:
 #
 #   uv sync --extra dev --extra graph
 #   uv pip install -e ../indicium -e ../indicium-adapters \

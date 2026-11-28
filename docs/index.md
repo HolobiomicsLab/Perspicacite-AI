@@ -52,8 +52,7 @@ tools:
   evidence-grounded skill collections and the provenance of agent runs. ASB calls Perspicacité
   over MCP to ground skills in the literature.
 - [Indicium](https://github.com/HolobiomicsLab/indicium): typed scientific claims. The
-  claim-graph tools in Perspicacité need the `indicium` package, which is not yet published as
-  an installable package.
+  claim-graph tools in Perspicacité need it: `uv pip install indicium-standard indicium-adapters`.
 
 ## Other pages
 

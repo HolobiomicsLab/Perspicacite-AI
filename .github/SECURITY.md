@@ -22,7 +22,7 @@ The current version is in `pyproject.toml` and [`CHANGELOG.md`](../CHANGELOG.md)
 
 **Do not open a public GitHub issue for security vulnerabilities.**
 
-Email the maintainers at **louisfelix.nothias@gmail.com** with:
+Email the maintainers at **louis-felix.nothias@cnrs.fr** with:
 
 1. A concise description of the vulnerability.
 2. Steps to reproduce (proof-of-concept or minimal repro code preferred).
