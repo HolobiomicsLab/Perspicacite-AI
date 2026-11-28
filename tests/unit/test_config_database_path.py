@@ -64,6 +64,8 @@ async def test_app_state_opens_the_configured_database(monkeypatch, tmp_path):
             return None
 
     monkeypatch.setattr(state_module, "SessionStore", _RecordingSessionStore)
+    # The reranker prewarm downloads a model; unit tests run offline.
+    monkeypatch.setattr(state_module, "_prewarm_reranker", lambda model_name: None)
 
     app_state = state_module.AppState()
     await app_state.initialize()

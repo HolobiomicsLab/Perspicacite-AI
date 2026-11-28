@@ -34,12 +34,28 @@ class TestCountTokens:
         count = count_tokens(text)
         assert count > 100
 
-    def test_count_with_model(self):
-        """Test counting with specific model."""
-        text = "Hello world"
-        # Should use tiktoken for GPT models
-        count = count_tokens(text, model="gpt-4")
-        assert count > 0
+    def test_count_with_model(self, monkeypatch):
+        """GPT models are counted with tiktoken's encoder for that model."""
+        import sys
+        import types
+
+        # A local encoder: the real one is downloaded on first use, and unit
+        # tests run offline.
+        requested: list[str] = []
+
+        class _Encoder:
+            def encode(self, text):
+                return text.split()
+
+        def encoding_for_model(model):
+            requested.append(model)
+            return _Encoder()
+
+        fake = types.SimpleNamespace(encoding_for_model=encoding_for_model)
+        monkeypatch.setitem(sys.modules, "tiktoken", fake)
+
+        assert count_tokens("Hello world", model="gpt-4") == 2
+        assert requested == ["gpt-4"]
 
 
 class TestCountMessageTokens:

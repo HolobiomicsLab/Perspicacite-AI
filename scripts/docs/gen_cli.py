@@ -52,6 +52,11 @@ def _type_name(param: click.Parameter) -> str:
 def _default(param: click.Parameter) -> str:
     value: Any = param.default
     if value is _UNSET or value is None:
+        # A boolean flag left unset is off. Click < 8.3 reports False here,
+        # later releases the sentinel; render both the same so the page does
+        # not depend on the installed click.
+        if getattr(param, "is_bool_flag", False):
+            return code("false")
         return "—"
     if callable(value):
         return "computed at run time"

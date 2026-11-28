@@ -45,8 +45,20 @@ class TestCollectFromBackend:
         assert successful == ["SemanticScholar"]
         assert failed == []
 
-    def test_failing_backend_logs_warning_and_appends_to_failed(self):
+    def test_failing_backend_logs_warning_and_appends_to_failed(self, monkeypatch):
+        import structlog
         from structlog.testing import capture_logs
+
+        from perspicacite.search import scilex_adapter
+
+        # The module logger is cached on first use (cache_logger_on_first_use)
+        # with the processor list of that moment. capture_logs() edits the
+        # current list in place, so if an earlier test logged through this
+        # logger and setup_logging() ran again afterwards, the capture sees
+        # nothing. A fresh proxy binds under the capture configuration.
+        monkeypatch.setattr(
+            scilex_adapter, "logger", structlog.get_logger("perspicacite.search.scilex")
+        )
 
         adapter = self._make_adapter()
         collector = MagicMock()
