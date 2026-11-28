@@ -17,7 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   home lets concurrent sessions start only one server. `--no-start` fails instead.
 - Data home: an install without a checkout keeps its `config.yml`, `.env`, knowledge bases and
   logs in `$PERSPICACITE_HOME` or `~/.perspicacite`. The config search reads it after the working
-  directory, and `serve` runs inside it when its config comes from there.
+  directory. When the config comes from there, every command runs inside the data home. Paths
+  typed on the command line keep meaning what they meant where they were typed.
 - `perspicacite init` writes a commented data-home config: loopback bind, and local embeddings
   with `all-MiniLM-L6-v2`, which need no API key. Existing configs and knowledge bases keep
   their embedding model.

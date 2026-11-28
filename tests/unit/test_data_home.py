@@ -133,3 +133,62 @@ def test_serve_from_a_checkout_stays_in_place(home, monkeypatch):
         os.chdir(start)
     assert result.exit_code == 0, result.output
     assert seen["cwd"] == start
+
+
+def _probe_command(seen):
+    """A throwaway subcommand that records its cwd and path parameters."""
+    import click
+
+    from perspicacite.cli import _DataHomeCommand
+
+    @click.command("probe-paths", cls=_DataHomeCommand)
+    @click.option("--out", type=click.Path(path_type=Path))
+    @click.option("--db", type=click.Path(), default="data/perspicacite.db")
+    @click.argument("inputs", nargs=-1, type=click.Path())
+    def probe(out, db, inputs):
+        seen.update(cwd=Path.cwd(), out=out, db=db, inputs=inputs)
+
+    return probe
+
+
+def test_every_command_runs_in_the_home_with_typed_paths_kept(home, monkeypatch):
+    import os
+
+    from perspicacite.cli import cli
+
+    init_home()
+    seen = {}
+    monkeypatch.setitem(cli.commands, "probe-paths", _probe_command(seen))
+    typed_from = Path.cwd()
+    try:
+        result = CliRunner().invoke(
+            cli, ["probe-paths", "--out", "hits.bib", "a.pdf", "/abs/b.pdf"]
+        )
+    finally:
+        os.chdir(typed_from)
+        os.environ.pop("PERSPICACITE_CONFIG_PATH", None)
+    assert result.exit_code == 0, result.output
+    assert seen["cwd"] == home.resolve()
+    # Typed relative paths still mean where the user typed them.
+    assert seen["out"] == typed_from / "hits.bib"
+    assert seen["inputs"] == (str(typed_from / "a.pdf"), "/abs/b.pdf")
+    # Defaults stay relative: they resolve inside the data home.
+    assert seen["db"] == "data/perspicacite.db"
+
+
+def test_checkout_commands_keep_the_working_directory(home, monkeypatch):
+    from perspicacite.cli import cli
+
+    (Path.cwd() / "config.yml").write_text("server:\n  host: 127.0.0.1\n")
+    seen = {}
+    monkeypatch.setitem(cli.commands, "probe-paths", _probe_command(seen))
+    result = CliRunner().invoke(cli, ["probe-paths", "--out", "hits.bib"])
+    assert result.exit_code == 0, result.output
+    assert seen["cwd"] == Path.cwd()
+    assert seen["out"] == Path("hits.bib")
+
+
+def test_every_registered_command_is_data_home_aware():
+    from perspicacite.cli import _DataHomeCommand, cli
+
+    assert all(isinstance(c, _DataHomeCommand) for c in cli.commands.values())

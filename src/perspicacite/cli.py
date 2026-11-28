@@ -42,7 +42,68 @@ from perspicacite.pipeline.github_kb import (
 logger = get_logger("perspicacite.cli")
 
 
-@click.group()
+def _absolute_from(cwd: Path, value: Any) -> Any:
+    """``value`` (a path, or a tuple of them) made absolute against ``cwd``."""
+    if isinstance(value, (tuple, list)):
+        return type(value)(_absolute_from(cwd, v) for v in value)
+    if isinstance(value, (str, Path)) and str(value) != "-":
+        path = Path(value).expanduser()
+        if not path.is_absolute():
+            path = cwd / path
+        return path if isinstance(value, Path) else str(path)
+    return value
+
+
+def _enter_data_home(ctx: click.Context) -> None:
+    """Run the command inside the data home when its config comes from there.
+
+    Many modules address their state relative to the working directory
+    (``data/...``, ``./chroma_db``), so an installed Perspicacité works from
+    the data home. Paths typed on the command line still mean what they meant
+    where the user typed them: they are made absolute first. Defaults are left
+    relative, so they resolve inside the data home.
+    """
+    import os
+
+    from perspicacite.config.home import data_home, is_home_config
+
+    obj = ctx.find_root().obj or {}
+    if obj.get("in_data_home") or not is_home_config(obj.get("config_file")):
+        return
+    cwd = Path.cwd()
+    typed = (
+        click.core.ParameterSource.COMMANDLINE,
+        click.core.ParameterSource.ENVIRONMENT,
+        click.core.ParameterSource.PROMPT,
+    )
+    for param in ctx.command.params:
+        if (
+            isinstance(param.type, click.Path)
+            and param.name in ctx.params
+            and ctx.get_parameter_source(param.name) in typed
+        ):
+            ctx.params[param.name] = _absolute_from(cwd, ctx.params[param.name])
+    home = data_home()
+    # Child processes (daemon, workers) load the same config.
+    os.environ["PERSPICACITE_CONFIG_PATH"] = str((home / "config.yml").resolve())
+    os.chdir(home)
+    obj["in_data_home"] = True
+    logger.debug("using_data_home", home=str(home))
+
+
+class _DataHomeCommand(click.Command):
+    """A subcommand that runs inside the data home when its config is there."""
+
+    def invoke(self, ctx: click.Context) -> Any:
+        _enter_data_home(ctx)
+        return super().invoke(ctx)
+
+
+class _DataHomeGroup(click.Group):
+    command_class = _DataHomeCommand
+
+
+@click.group(cls=_DataHomeGroup)
 @click.option(
     "--config",
     "-c",
@@ -181,16 +242,12 @@ def serve(
     if config_path := ctx.obj.get("config_path"):
         os.environ["PERSPICACITE_CONFIG_PATH"] = str(Path(config_path).expanduser().resolve())
 
-    # A config from the data home means an installed Perspicacité: its state
-    # lives next to that file, and many modules address it relative to the
-    # working directory, so the server runs inside the data home.
-    from perspicacite.config.home import data_home, is_home_config
+    # With the data-home config, _DataHomeCommand has already moved this
+    # process into the data home (and set PERSPICACITE_CONFIG_PATH).
+    from perspicacite.config.home import is_home_config
 
     if is_home_config(ctx.obj.get("config_file")):
-        home = data_home()
-        os.environ["PERSPICACITE_CONFIG_PATH"] = str((home / "config.yml").resolve())
-        os.chdir(home)
-        logger.info("serving_from_data_home", home=str(home))
+        logger.info("serving_from_data_home", home=str(Path.cwd()))
 
     import uvicorn
 
