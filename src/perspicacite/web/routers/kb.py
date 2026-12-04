@@ -1604,13 +1604,16 @@ async def get_paper_markdown(doi: str, refresh: bool = False):
     not from knowledge-base chunks.
 
     Renders once and serves the cached copy afterwards; ``?refresh=true``
-    forces a re-fetch.
+    forces a re-fetch. A full-text route that failed for this DOI is not
+    retried until its record expires (see route_failures.py);
+    ``?refresh=true`` forgets those records too.
     """
     from perspicacite.pipeline.download import retrieve_paper_content
     from perspicacite.pipeline.download.pdf_cache import (
         get_cached_markdown,
         store_markdown,
     )
+    from perspicacite.pipeline.download.route_failures import clear_failures
     from perspicacite.pipeline.paper_markdown import render_paper_markdown
 
     doi = (doi or "").strip().replace("https://doi.org/", "")
@@ -1624,8 +1627,13 @@ async def get_paper_markdown(doi: str, refresh: bool = False):
         if cached:
             return Response(content=cached, media_type=MARKDOWN_MEDIA_TYPE)
 
+    if refresh:
+        clear_failures(doi)
     result = await retrieve_paper_content(
-        doi, pdf_parser=app_state.pdf_parser, **_get_pdf_fallback_kwargs(pdf_config)
+        doi,
+        pdf_parser=app_state.pdf_parser,
+        use_failure_cache=True,
+        **_get_pdf_fallback_kwargs(pdf_config),
     )
     try:
         markdown = render_paper_markdown(doi, result)

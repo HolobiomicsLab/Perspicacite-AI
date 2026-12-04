@@ -11,7 +11,7 @@ Priority flow:
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 import httpx
@@ -43,13 +43,19 @@ from .base import (
 from .biorxiv import get_content_from_biorxiv, is_biorxiv_doi
 from .cookies import looks_like_paywall_html
 from .discovery import discover_paper_sources
-from .elsevier import get_content_from_elsevier
+from .elsevier import get_content_from_elsevier, is_elsevier_refusal
 from .europepmc import get_content_from_europepmc
 from .html_capture import FULL_TEXT_HTML_TIER, capture_landing_html
 from .interstitial import PDF_MAGIC, interstitial_marker
-from .pmc import get_fulltext_from_pmc
+from .pmc import europepmc_search_failed, get_fulltext_from_pmc
 from .publisher_routing import is_elsevier_paper, is_wiley_paper
 from .rate_limit import RateLimited, host_key_for_url, polite_get
+from .route_failures import (
+    DEFINITIVE_FAILURE_TTL,
+    TRANSIENT_FAILURE_TTL,
+    active_failures,
+    record_failure,
+)
 from .rsc import download_from_rsc, is_rsc_doi
 from .springer import download_from_springer, is_springer_doi
 from .url_extractors import extract_repository_pdf_url
@@ -58,6 +64,9 @@ from .wiley import (
     download_from_wiley_direct,
     download_from_wiley_tdm,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
 
 logger = get_logger("perspicacite.pipeline.download.unified")
 
@@ -82,6 +91,74 @@ STATUS_RATE_LIMITED = "rate_limited"
 STATUS_BLOCKED = "blocked"
 # ``reason`` of a skip: the host served a bot wall earlier in this call.
 REASON_HOST_WALLED = "host_walled"
+# ``reason`` of a skip: the route failed on an earlier call, not long ago.
+REASON_RECENT_FAILURE = "recent_failure"
+# Route labels of the tiers that have no PDF-source label of their own.
+ROUTE_EUROPEPMC = "europepmc"
+ROUTE_ELSEVIER = "elsevier"
+ROUTE_ALTERNATIVE = "alternative"
+ROUTE_LANDING = "landing_html"
+# From this HTTP status up, the server failed rather than refused.
+HTTP_SERVER_ERROR_FLOOR = 500
+
+
+def _is_passing_fault(attempt: dict[str, Any]) -> bool:
+    """Whether `attempt` failed in a way a later try may not repeat."""
+    if attempt.get("status") == STATUS_ERROR:
+        return True
+    return int(attempt.get("http_status") or 0) >= HTTP_SERVER_ERROR_FLOOR
+
+
+class _FailureLedger:
+    """The failed routes of one DOI, as one retrieval reads and extends them.
+
+    Disabled, it skips nothing and remembers nothing: that is what a caller
+    gets when it did not opt into the failure cache.
+    """
+
+    def __init__(self, doi: str, attempts: list[dict[str, Any]], *, enabled: bool) -> None:
+        """Load the active failures of `doi`; skips are noted in `attempts`."""
+        self._doi = doi
+        self._attempts = attempts
+        self._enabled = enabled
+        self._known = active_failures(doi) if enabled else {}
+
+    def should_skip(self, route: str) -> bool:
+        """Whether `route` failed recently; the skip is noted in the attempts."""
+        record = self._known.get(route)
+        if record is None:
+            return False
+        self._attempts.append({
+            "source": route,
+            "status": STATUS_SKIP,
+            "reason": REASON_RECENT_FAILURE,
+            "failure": record.get("reason"),
+            "retry_after": record.get("expires_at"),
+        })
+        return True
+
+    def record(self, route: str, reason: str, *, definitive: bool) -> None:
+        """Remember `route` as failed: a day when definitive, minutes otherwise."""
+        if not self._enabled:
+            return
+        ttl = DEFINITIVE_FAILURE_TTL if definitive else TRANSIENT_FAILURE_TTL
+        record_failure(self._doi, route, reason, ttl)
+
+    def record_attempts(self, route: str, new_attempts: list[dict[str, Any]]) -> None:
+        """Remember `route` as failed, judged by the attempts it just left.
+
+        A throttled route is not remembered: a 429 says nothing about the
+        paper. A transport error, a 5xx or no stated cause may pass, so it
+        is kept for minutes; any other answer is a refusal, kept for a day.
+        """
+        statuses = [attempt.get("status") for attempt in new_attempts]
+        if STATUS_RATE_LIMITED in statuses:
+            return
+        may_pass = not new_attempts or any(_is_passing_fault(a) for a in new_attempts)
+        reason = STATUS_BLOCKED if STATUS_BLOCKED in statuses else str(
+            statuses[-1] if statuses else STATUS_MISS
+        )
+        self.record(route, reason, definitive=not may_pass)
 
 
 class _WalledHosts:
@@ -269,27 +346,78 @@ async def _elsevier_full_text(
     api_key: str | None,
     client: httpx.AsyncClient,
     attempts: list[dict[str, Any]],
+    failures: _FailureLedger,
 ) -> str | None:
     """Full text of an Elsevier paper from Elsevier's API.
 
     Inputs: the bare DOI, the API key (None when not configured), the HTTP
-    client and the audit trail. Returns the text, or None after recording
-    in `attempts` why there is none.
+    client, the audit trail and the failure ledger. Returns the text, or
+    None after recording in `attempts` why there is none.
     """
     if not api_key:
         attempts.append(
-            {"source": "elsevier", "status": STATUS_SKIP, "reason": "no_api_key"}
+            {"source": ROUTE_ELSEVIER, "status": STATUS_SKIP, "reason": "no_api_key"}
         )
+        return None
+    if failures.should_skip(ROUTE_ELSEVIER):
         return None
     result = await get_content_from_elsevier(doi, api_key, client)
     if result.success and result.content:
         return result.content
     attempts.append({
-        "source": "elsevier",
+        "source": ROUTE_ELSEVIER,
         "status": STATUS_ERROR if result.error else STATUS_MISS,
         **({"error": result.error} if result.error else {}),
     })
+    failures.record(
+        ROUTE_ELSEVIER, result.error or STATUS_MISS, definitive=is_elsevier_refusal(result)
+    )
     return None
+
+
+async def _pmc_structured_content(
+    doi: str, client: httpx.AsyncClient, disc: PaperDiscovery
+) -> PaperContent | None:
+    """Structured full text from PMC, then from Europe PMC, or None.
+
+    PMC runs regardless of ``disc.pmcid``: get_fulltext_from_pmc resolves
+    its own PMCID through Europe PMC, which catches papers that are in PMC
+    but whose PMCID discovery did not surface. Europe PMC's fullTextXML
+    covers a broader open-access set.
+    """
+    text, sections = await get_fulltext_from_pmc(doi, client)
+    if text and len(text.strip()) > MIN_EXTRACTED_TEXT_CHARS:
+        return PaperContent(
+            success=True,
+            doi=doi,
+            content_type=CONTENT_TYPE_STRUCTURED,
+            full_text=text,
+            sections=sections,
+            references=_load_cached_references(doi),
+            abstract=disc.abstract,
+            content_source="pmc",
+            metadata=_metadata_from_discovery(disc, doi),
+        )
+    epmc = await get_content_from_europepmc(
+        doi=doi,
+        pmid=None,  # PaperDiscovery has no pmid field; only DOI+PMCID resolution
+        pmcid=disc.pmcid,
+        http_client=client,
+    )
+    epmc_text = (epmc.full_text or "") if epmc is not None else ""
+    if epmc is None or not epmc.success or len(epmc_text.strip()) <= MIN_EXTRACTED_TEXT_CHARS:
+        return None
+    return PaperContent(
+        success=True,
+        doi=doi,
+        content_type=CONTENT_TYPE_STRUCTURED,
+        full_text=epmc.full_text,
+        sections=epmc.sections,
+        references=epmc.references,
+        abstract=disc.abstract,
+        content_source="europepmc",
+        metadata=_metadata_from_discovery(disc, doi, epmc.metadata),
+    )
 
 
 async def retrieve_paper_content(
@@ -310,6 +438,7 @@ async def retrieve_paper_content(
     pdf_cache_dir: str | None = None,
     abstract_only: bool = False,
     enable_landing_capture: bool = False,
+    use_failure_cache: bool = False,
 ) -> PaperContent:
     """Retrieve paper content using the unified priority pipeline.
 
@@ -335,6 +464,10 @@ async def retrieve_paper_content(
         springer_api_key: Springer API key.
         enable_landing_capture: Try public HTML full text after PDF sources.
             Configured cookies remain available on the supplied client.
+        use_failure_cache: Skip a route that failed for this DOI on a recent
+            call, and remember the routes that fail on this one (see
+            route_failures.py). Off by default, so ingestion keeps retrying;
+            clear_failures(doi) reopens every route.
 
     Returns:
         PaperContent with the best available content. ``success`` reports
@@ -356,6 +489,7 @@ async def retrieve_paper_content(
     # Hosts that throttled us outside the PDF-tier attempts trail.
     throttled_hosts: list[str] = []
     walled_hosts = _WalledHosts()
+    failures = _FailureLedger(clean, attempts, enabled=use_failure_cache)
 
     # Bound before the try so the finally can never reference an unbound
     # name when client construction itself fails.
@@ -430,46 +564,16 @@ async def retrieve_paper_content(
 
         # ── STEP 2: STRUCTURED FULL TEXT ────────────────────────────────
 
-        # 2a. PMC JATS XML (sections + references).
-        # Run regardless of disc.pmcid: get_fulltext_from_pmc resolves its own
-        # PMCID via Europe PMC, which catches papers that are in PMC but whose
-        # PMCID OpenAlex/Unpaywall discovery did not surface. It short-circuits
-        # cheaply when the DOI is not in PMC.
-        text, sections = await get_fulltext_from_pmc(clean, client)
-        if text and len(text.strip()) > MIN_EXTRACTED_TEXT_CHARS:
-            refs = _load_cached_references(clean)
-            return PaperContent(
-                success=True,
-                doi=clean,
-                content_type=CONTENT_TYPE_STRUCTURED,
-                full_text=text,
-                sections=sections,
-                references=refs,
-                abstract=disc.abstract,
-                content_source="pmc",
-                metadata=_metadata_from_discovery(disc, clean),
-            )
-
-        # 2a-bis. Europe PMC fullTextXML (broader OA coverage)
-        epmc = await get_content_from_europepmc(
-            doi=clean,
-            pmid=None,  # PaperDiscovery has no pmid field; only DOI+PMCID resolution
-            pmcid=disc.pmcid,
-            http_client=client,
-        )
-        epmc_text = (epmc.full_text or "") if epmc is not None else ""
-        if epmc is not None and epmc.success and len(epmc_text.strip()) > MIN_EXTRACTED_TEXT_CHARS:
-            # Preserve discovery-derived metadata
-            return PaperContent(
-                success=True,
-                doi=clean,
-                content_type=CONTENT_TYPE_STRUCTURED,
-                full_text=epmc.full_text,
-                sections=epmc.sections,
-                references=epmc.references,
-                abstract=disc.abstract,
-                content_source="europepmc",
-                metadata=_metadata_from_discovery(disc, clean, epmc.metadata),
+        # 2a. PMC JATS XML, then Europe PMC fullTextXML. Both rest on the
+        # same Europe PMC search, so they are remembered as one route.
+        if not failures.should_skip(ROUTE_EUROPEPMC):
+            pmc_content = await _pmc_structured_content(clean, client, disc)
+            if pmc_content is not None:
+                return pmc_content
+            failures.record(
+                ROUTE_EUROPEPMC,
+                "no_full_text",
+                definitive=not europepmc_search_failed(clean),
             )
 
         # 2b. arXiv HTML
@@ -533,6 +637,7 @@ async def retrieve_paper_content(
                     springer_api_key=springer_api_key,
                     attempts=attempts,
                     walled_hosts=walled_hosts,
+                    failures=failures,
                 )
                 if pdf_result and pdf_cache_dir:
                     # Persist the winning bytes so the next ingest is free.
@@ -564,7 +669,7 @@ async def retrieve_paper_content(
         # Elsevier API (structured text, not PDF), for Elsevier papers only.
         if is_elsevier_paper(clean, disc.publisher):
             elsevier_text = await _elsevier_full_text(
-                clean, elsevier_api_key, client, attempts
+                clean, elsevier_api_key, client, attempts, failures
             )
             if elsevier_text:
                 pc = PaperContent(
@@ -585,26 +690,32 @@ async def retrieve_paper_content(
         # publisher PDF tier has missed. Useful for paywalled papers
         # the user has rights to via an institutional cache, without
         # competing with structured-text sources for OA content.
-        if alternative_endpoint and pdf_parser is not None:
+        if (
+            alternative_endpoint
+            and pdf_parser is not None
+            and not failures.should_skip(ROUTE_ALTERNATIVE)
+        ):
             alt_pdf = await download_from_alternative_endpoint(
                 clean, alternative_endpoint, client,
             )
-            if alt_pdf:
-                text = await _parse_pdf_bytes(alt_pdf, pdf_parser)
-                if text:
-                    return _finalize(
-                        PaperContent(
-                            success=True,
-                            doi=clean,
-                            content_type=CONTENT_TYPE_FULL_TEXT,
-                            full_text=text,
-                            abstract=disc.abstract,
-                            content_source="alternative",
-                            metadata=_metadata_from_discovery(disc, clean),
-                        ),
-                        attempts,
-                        throttled_hosts,
-                    )
+            text = await _parse_pdf_bytes(alt_pdf, pdf_parser) if alt_pdf else None
+            if text:
+                return _finalize(
+                    PaperContent(
+                        success=True,
+                        doi=clean,
+                        content_type=CONTENT_TYPE_FULL_TEXT,
+                        full_text=text,
+                        abstract=disc.abstract,
+                        content_source="alternative",
+                        metadata=_metadata_from_discovery(disc, clean),
+                    ),
+                    attempts,
+                    throttled_hosts,
+                )
+            attempts.append({"source": ROUTE_ALTERNATIVE, "status": STATUS_MISS})
+            # The downloader does not say why it missed.
+            failures.record(ROUTE_ALTERNATIVE, STATUS_MISS, definitive=False)
 
         # Public HTML can provide full text without cookies.
         landing_url = disc.oa_url or f"https://doi.org/{clean}"
@@ -618,9 +729,14 @@ async def retrieve_paper_content(
         )
         if enable_landing_capture and landing_is_walled:
             attempts.append(
-                {"source": "landing_html", "status": STATUS_SKIP, "reason": REASON_HOST_WALLED}
+                {"source": ROUTE_LANDING, "status": STATUS_SKIP, "reason": REASON_HOST_WALLED}
             )
-        elif enable_landing_capture and landing_url not in blocked_urls:
+        elif (
+            enable_landing_capture
+            and landing_url not in blocked_urls
+            and not failures.should_skip(ROUTE_LANDING)
+        ):
+            capture_start = len(attempts)
             try:
                 cap = await capture_landing_html(
                     doi=clean,
@@ -645,6 +761,7 @@ async def retrieve_paper_content(
                     metadata=_metadata_from_discovery(disc, clean),
                 )
                 return _finalize(pc, attempts, throttled_hosts)
+            failures.record_attempts(ROUTE_LANDING, attempts[capture_start:])
 
         # ── STEP 4: ABSTRACT ONLY ───────────────────────────────────────
         if disc.abstract and len(disc.abstract.strip()) > MIN_PLAUSIBLE_ABSTRACT_CHARS:
@@ -721,6 +838,7 @@ async def _try_pdf_sources(
     springer_api_key: str | None = None,
     attempts: list[dict[str, Any]] | None = None,
     walled_hosts: _WalledHosts | None = None,
+    failures: _FailureLedger | None = None,
 ) -> tuple[bytes, str] | None:
     """Try PDF sources in priority order. Returns (bytes, source_label) or None.
 
@@ -731,16 +849,38 @@ async def _try_pdf_sources(
 
     A host that serves a bot wall is added to ``walled_hosts`` and is not
     asked again here; the caller reads the same object to spare its own
-    later routes.
+    later routes. With ``failures``, a tier that failed on a recent call is
+    skipped and a tier that fails now is remembered.
     """
     walled = walled_hosts if walled_hosts is not None else _WalledHosts()
+    trail: list[dict[str, Any]] = attempts if attempts is not None else []
+    ledger = failures if failures is not None else _FailureLedger(doi, trail, enabled=False)
 
     def _record(src: str, status: str, **extra: Any) -> None:
-        if attempts is None:
-            return
         rec: dict[str, Any] = {"source": src, "status": status}
         rec.update(extra)
-        attempts.append(rec)
+        trail.append(rec)
+
+    def _tier_failed(route: str, tier_start: int) -> None:
+        """Remember `route` as failed, from the attempts it left since then."""
+        if len(trail) > tier_start:
+            ledger.record_attempts(route, trail[tier_start:])
+
+    async def _publisher_pdf(
+        route: str,
+        download: Callable[[], Awaitable[bytes | None]],
+        **miss_detail: Any,
+    ) -> tuple[bytes, str] | None:
+        """Run one publisher downloader unless its route failed recently."""
+        if ledger.should_skip(route):
+            return None
+        pdf = await download()
+        if pdf:
+            return pdf, route
+        _record(route, STATUS_MISS, **miss_detail)
+        # The downloader does not say why it missed.
+        ledger.record(route, STATUS_MISS, definitive=False)
+        return None
 
     visited: set[str] = set()
     publisher_url = disc.publisher_url or f"https://doi.org/{doi}"
@@ -806,10 +946,14 @@ async def _try_pdf_sources(
     # 3a. Publisher OA PDFs from discovery, best candidate first. The
     # single oa_url is the fallback for a discovery that predates the
     # ranked list, so no route regresses.
-    for oa_url in disc.oa_candidates or ([disc.oa_url] if disc.oa_url else []):
-        result = await _fetch("publisher_oa_pdf", oa_url, resolve_landing=True)
-        if result:
-            return result
+    candidates = disc.oa_candidates or ([disc.oa_url] if disc.oa_url else [])
+    if candidates and not ledger.should_skip("publisher_oa_pdf"):
+        tier_start = len(trail)
+        for oa_url in candidates:
+            result = await _fetch("publisher_oa_pdf", oa_url, resolve_landing=True)
+            if result:
+                return result
+        _tier_failed("publisher_oa_pdf", tier_start)
 
     # 3b. arXiv PDF
     if disc.arxiv_id or is_arxiv_doi(doi) or (url and is_arxiv_url(url)):
@@ -819,62 +963,66 @@ async def _try_pdf_sources(
         _record("arxiv_pdf", STATUS_MISS)
 
     # 3c. Unpaywall PDF URL
-    if disc.unpaywall_pdf_url:
+    if disc.unpaywall_pdf_url and not ledger.should_skip("unpaywall_pdf"):
+        tier_start = len(trail)
         result = await _fetch("unpaywall_pdf", disc.unpaywall_pdf_url, resolve_landing=True)
         if result:
             return result
+        _tier_failed("unpaywall_pdf", tier_start)
 
     # 3d. Publisher-specific APIs. The former OpenAlex OA tier is gone:
     # discovery already ranks OpenAlex's OA urls into oa_candidates, so
     # re-fetching the same work here only cost a second API round trip.
     if is_acs_doi(doi):
-        pdf = await download_from_acs(doi, client)
-        if pdf:
-            return pdf, "acs_pdf"
-        _record("acs_pdf", STATUS_MISS)
+        result = await _publisher_pdf("acs_pdf", lambda: download_from_acs(doi, client))
+        if result:
+            return result
 
-    if is_rsc_doi(doi):
-        if not rsc_api_key:
-            _record("rsc_pdf", STATUS_SKIP, reason="no_api_key")
-        else:
-            pdf = await download_from_rsc(doi, rsc_api_key, client)
-            if pdf:
-                return pdf, "rsc_pdf"
-            _record("rsc_pdf", STATUS_MISS)
+    if is_rsc_doi(doi) and not rsc_api_key:
+        _record("rsc_pdf", STATUS_SKIP, reason="no_api_key")
+    elif is_rsc_doi(doi):
+        result = await _publisher_pdf(
+            "rsc_pdf", lambda: download_from_rsc(doi, rsc_api_key, client)
+        )
+        if result:
+            return result
 
-    if is_aaas_doi(doi):
-        if not aaas_api_key:
-            _record("aaas_pdf", STATUS_SKIP, reason="no_api_key")
-        else:
-            pdf = await download_from_aaas(doi, aaas_api_key, client)
-            if pdf:
-                return pdf, "aaas_pdf"
-            _record("aaas_pdf", STATUS_MISS)
+    if is_aaas_doi(doi) and not aaas_api_key:
+        _record("aaas_pdf", STATUS_SKIP, reason="no_api_key")
+    elif is_aaas_doi(doi):
+        result = await _publisher_pdf(
+            "aaas_pdf", lambda: download_from_aaas(doi, aaas_api_key, client)
+        )
+        if result:
+            return result
 
-    if is_springer_doi(doi):
-        if not springer_api_key:
-            _record("springer_pdf", STATUS_SKIP, reason="no_api_key")
-        else:
-            pdf = await download_from_springer(doi, springer_api_key, client)
-            if pdf:
-                return pdf, "springer_pdf"
-            _record("springer_pdf", STATUS_MISS,
-                    hint="API key present but no PDF returned — check entitlement or DOI type")
+    if is_springer_doi(doi) and not springer_api_key:
+        _record("springer_pdf", STATUS_SKIP, reason="no_api_key")
+    elif is_springer_doi(doi):
+        result = await _publisher_pdf(
+            "springer_pdf",
+            lambda: download_from_springer(doi, springer_api_key, client),
+            hint="API key present but no PDF returned — check entitlement or DOI type",
+        )
+        if result:
+            return result
 
     is_wiley = is_wiley_paper(doi, disc.publisher)
     if is_wiley and walled.covers(WILEY_PDF_DIRECT_URL):
         _record("wiley_pdf", STATUS_SKIP, reason=REASON_HOST_WALLED)
     elif is_wiley:
-        pdf = await download_from_wiley_direct(doi, client)
-        if pdf:
-            return pdf, "wiley_pdf"
-        _record("wiley_pdf", STATUS_MISS)
+        result = await _publisher_pdf(
+            "wiley_pdf", lambda: download_from_wiley_direct(doi, client)
+        )
+        if result:
+            return result
 
     if is_wiley and wiley_tdm_token:
-        pdf = await download_from_wiley_tdm(doi, wiley_tdm_token, client)
-        if pdf:
-            return pdf, "wiley_tdm_pdf"
-        _record("wiley_tdm_pdf", STATUS_MISS)
+        result = await _publisher_pdf(
+            "wiley_tdm_pdf", lambda: download_from_wiley_tdm(doi, wiley_tdm_token, client)
+        )
+        if result:
+            return result
 
     return None
 

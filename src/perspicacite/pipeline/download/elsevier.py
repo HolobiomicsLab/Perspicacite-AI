@@ -19,6 +19,25 @@ import httpx
 from .base import ROUTE_TIMEOUT, ContentResult, logger
 from .rate_limit import polite_get
 
+ERROR_NOT_ENTITLED = "Not entitled to content"
+ERROR_INVALID_DOI = "Invalid DOI"
+ERROR_NO_CONTENT = "No content extracted from XML"
+# Errors by which Elsevier answered "no", as opposed to not answering.
+ELSEVIER_REFUSALS = frozenset({ERROR_NOT_ENTITLED, ERROR_INVALID_DOI, ERROR_NO_CONTENT})
+# Start of the error text of any other 4xx answer ("HTTP 404").
+HTTP_CLIENT_ERROR_PREFIX = "HTTP 4"
+
+
+def is_elsevier_refusal(result: ContentResult) -> bool:
+    """Whether Elsevier answered and declined, rather than failed to answer.
+
+    Input: the result of get_content_from_elsevier. A refusal (no
+    entitlement, unknown DOI, any 4xx, nothing extractable) will repeat on
+    the next call; a timeout or a 5xx may not.
+    """
+    error = result.error or ""
+    return error in ELSEVIER_REFUSALS or error.startswith(HTTP_CLIENT_ERROR_PREFIX)
+
 
 async def get_content_from_elsevier(
     doi: str,
@@ -72,10 +91,10 @@ async def get_content_from_elsevier(
     except httpx.HTTPStatusError as e:
         error_msg = None
         if e.response.status_code == 403:
-            error_msg = "Not entitled to content"
+            error_msg = ERROR_NOT_ENTITLED
             logger.warning("elsevier_api_not_entitled", doi=doi)
         elif e.response.status_code == 400:
-            error_msg = "Invalid DOI"
+            error_msg = ERROR_INVALID_DOI
             logger.warning("elsevier_api_invalid_doi", doi=doi)
         else:
             error_msg = f"HTTP {e.response.status_code}"
@@ -156,7 +175,7 @@ async def _parse_elsevier_xml(xml_text: str, doi: str) -> ContentResult:
                 content=None,
                 content_type="text",
                 source="elsevier_api",
-                error="No content extracted from XML",
+                error=ERROR_NO_CONTENT,
             )
 
     except ET.ParseError as e:
