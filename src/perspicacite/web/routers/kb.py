@@ -1613,12 +1613,15 @@ async def get_paper_markdown(doi: str, refresh: bool = False):
     retrieval pipeline (structured XML, or text extracted from the PDF),
     not from knowledge-base chunks.
 
-    Renders once and serves the cached copy afterwards; ``?refresh=true``
-    forces a re-fetch. A full-text route that failed for this DOI is not
-    retried until its record expires (see route_failures.py);
-    ``?refresh=true`` forgets those records too.
+    A render that carries full text is cached and served afterwards;
+    ``?refresh=true`` forces a re-fetch. An abstract-only render is served
+    but not cached: the full-text routes that failed are remembered instead
+    (see route_failures.py), so the next call answers at once and full text
+    is tried again when those records expire. ``?refresh=true`` forgets
+    them too.
     """
     from perspicacite.pipeline.download import retrieve_paper_content
+    from perspicacite.pipeline.download.base import has_full_text
     from perspicacite.pipeline.download.pdf_cache import (
         get_cached_markdown,
         store_markdown,
@@ -1649,7 +1652,7 @@ async def get_paper_markdown(doi: str, refresh: bool = False):
         markdown = render_paper_markdown(doi, result)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    if cache_dir:
+    if cache_dir and has_full_text(result.content_type):
         store_markdown(doi, markdown, cache_dir)
     return Response(content=markdown, media_type=MARKDOWN_MEDIA_TYPE)
 

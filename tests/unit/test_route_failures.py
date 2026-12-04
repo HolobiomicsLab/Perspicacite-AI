@@ -249,3 +249,55 @@ class TestMarkdownEndpoint:
         await self._call(monkeypatch, tmp_path, refresh=True)
 
         assert active_failures(WILEY_DOI) == {}
+
+
+class TestMarkdownCacheHoldsFullTextOnly:
+    """An abstract-only render must not be frozen as the paper's markdown."""
+
+    @staticmethod
+    async def _render(tmp_path, content: PaperContent) -> None:
+        """Serve `content` through the handler with the markdown cache on."""
+        from perspicacite.web.routers import kb as kb_router
+
+        async def _fake(_doi: str, **_kwargs: Any) -> PaperContent:
+            return content
+
+        pdf_download = SimpleNamespace(
+            cache_pdfs=True, cache_dir=str(tmp_path), alternative_endpoint=None,
+            unpaywall_email=None, wiley_tdm_token=None, elsevier_api_key=None,
+            aaas_api_key=None, rsc_api_key=None, springer_api_key=None,
+            cookies_path=None, cookie_domains=[],
+        )
+        state = SimpleNamespace(config=SimpleNamespace(pdf_download=pdf_download), pdf_parser=None)
+        with (
+            patch.object(kb_router, "app_state", state),
+            patch("perspicacite.pipeline.download.retrieve_paper_content", _fake),
+        ):
+            await kb_router.get_paper_markdown(content.doi)
+
+    @pytest.mark.asyncio
+    async def test_abstract_only_render_is_not_cached(self, cache_dir):
+        """Otherwise the failure records expire and full text is still never retried."""
+        from perspicacite.pipeline.download.pdf_cache import get_cached_markdown
+
+        degraded = PaperContent(
+            success=True, doi=WILEY_DOI, content_type="abstract",
+            abstract="Short.", metadata={"title": "T"},
+        )
+        await self._render(cache_dir, degraded)
+
+        assert get_cached_markdown(WILEY_DOI, cache_dir) is None
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("content_type", ["full_text", "structured"])
+    async def test_full_text_render_is_cached(self, cache_dir, content_type):
+        """A render that carries the body is still kept (negative)."""
+        from perspicacite.pipeline.download.pdf_cache import get_cached_markdown
+
+        complete = PaperContent(
+            success=True, doi=WILEY_DOI, content_type=content_type,
+            full_text="The body of the paper.", metadata={"title": "T"},
+        )
+        await self._render(cache_dir, complete)
+
+        assert "The body of the paper." in get_cached_markdown(WILEY_DOI, cache_dir)
