@@ -91,6 +91,9 @@ HOST_POLICIES: dict[str, HostPolicy] = {
     # bioRxiv answers 429 with a 17-byte text/plain body on .full.pdf and
     # .source.xml (measured 2026-08), so serialise and space its requests.
     "biorxiv.org": HostPolicy(max_concurrency=1, min_interval_s=1.0, max_attempts=4),
+    # Wiley documents about 3 requests per second for its TDM API (see
+    # wiley.py), under the default 5 per second.
+    "api.wiley.com": HostPolicy(max_concurrency=2, min_interval_s=0.34, max_attempts=3),
 }
 
 

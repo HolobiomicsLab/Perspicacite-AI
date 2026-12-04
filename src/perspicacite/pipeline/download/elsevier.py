@@ -16,7 +16,8 @@ Optional headers (not set here) from the same spec: ``Authorization`` (OAuth),
 
 import httpx
 
-from .base import ContentResult, logger
+from .base import ROUTE_TIMEOUT, ContentResult, logger
+from .rate_limit import polite_get
 
 
 async def get_content_from_elsevier(
@@ -51,7 +52,7 @@ async def get_content_from_elsevier(
             "Accept": "text/xml",
         }
 
-        response = await client.get(url, headers=headers)
+        response = await polite_get(client, url, headers=headers, timeout=ROUTE_TIMEOUT)
         response.raise_for_status()
 
         content_type = response.headers.get("content-type", "").lower()

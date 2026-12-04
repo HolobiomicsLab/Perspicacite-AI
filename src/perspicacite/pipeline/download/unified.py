@@ -35,6 +35,7 @@ from .base import (
     CONTENT_TYPE_STRUCTURED,
     MIN_EXTRACTED_TEXT_CHARS,
     MIN_PLAUSIBLE_PDF_BYTES,
+    ROUTE_TIMEOUT,
     PaperContent,
     PaperDiscovery,
     is_abstract_only,
@@ -52,7 +53,11 @@ from .rate_limit import RateLimited, host_key_for_url, polite_get
 from .rsc import download_from_rsc, is_rsc_doi
 from .springer import download_from_springer, is_springer_doi
 from .url_extractors import extract_repository_pdf_url
-from .wiley import download_from_wiley_direct, download_from_wiley_tdm
+from .wiley import (
+    WILEY_PDF_DIRECT_URL,
+    download_from_wiley_direct,
+    download_from_wiley_tdm,
+)
 
 logger = get_logger("perspicacite.pipeline.download.unified")
 
@@ -75,6 +80,37 @@ STATUS_SKIP = "skip"
 STATUS_ERROR = "error"
 STATUS_RATE_LIMITED = "rate_limited"
 STATUS_BLOCKED = "blocked"
+# ``reason`` of a skip: the host served a bot wall earlier in this call.
+REASON_HOST_WALLED = "host_walled"
+
+
+class _WalledHosts:
+    """Hosts that answered one retrieval with a bot wall.
+
+    A wall on one URL means the next URL of that host, or of a host above
+    or below it, meets the same wall: asking again only waits. Sibling
+    hosts stay open, so a wall on onlinelibrary.wiley.com says nothing
+    about api.wiley.com.
+    """
+
+    def __init__(self) -> None:
+        """Start with no walled host."""
+        self._hosts: set[str] = set()
+
+    def add(self, url: str) -> None:
+        """Remember that the host of `url` served a bot wall."""
+        host = (urlsplit(url).hostname or "").lower()
+        if host:
+            self._hosts.add(host)
+
+    def covers(self, url: str) -> bool:
+        """Whether `url` is on a walled host, or directly above or below one."""
+        host = (urlsplit(url).hostname or "").lower()
+        return any(
+            host == walled or host.endswith(f".{walled}") or walled.endswith(f".{host}")
+            for walled in self._hosts
+            if host
+        )
 
 
 def _none_result(doi: str) -> PaperContent:
@@ -319,6 +355,7 @@ async def retrieve_paper_content(
     attempts: list[dict[str, Any]] = []
     # Hosts that throttled us outside the PDF-tier attempts trail.
     throttled_hosts: list[str] = []
+    walled_hosts = _WalledHosts()
 
     # Bound before the try so the finally can never reference an unbound
     # name when client construction itself fails.
@@ -495,6 +532,7 @@ async def retrieve_paper_content(
                     rsc_api_key=rsc_api_key,
                     springer_api_key=springer_api_key,
                     attempts=attempts,
+                    walled_hosts=walled_hosts,
                 )
                 if pdf_result and pdf_cache_dir:
                     # Persist the winning bytes so the next ingest is free.
@@ -575,7 +613,14 @@ async def retrieve_paper_content(
             for attempt in attempts if attempt.get("status") == STATUS_BLOCKED
             for key in ("url", "final_url") if attempt.get(key)
         }
-        if enable_landing_capture and landing_url not in blocked_urls:
+        landing_is_walled = walled_hosts.covers(landing_url) or walled_hosts.covers(
+            disc.publisher_url or ""
+        )
+        if enable_landing_capture and landing_is_walled:
+            attempts.append(
+                {"source": "landing_html", "status": STATUS_SKIP, "reason": REASON_HOST_WALLED}
+            )
+        elif enable_landing_capture and landing_url not in blocked_urls:
             try:
                 cap = await capture_landing_html(
                     doi=clean,
@@ -675,6 +720,7 @@ async def _try_pdf_sources(
     rsc_api_key: str | None = None,
     springer_api_key: str | None = None,
     attempts: list[dict[str, Any]] | None = None,
+    walled_hosts: _WalledHosts | None = None,
 ) -> tuple[bytes, str] | None:
     """Try PDF sources in priority order. Returns (bytes, source_label) or None.
 
@@ -682,7 +728,12 @@ async def _try_pdf_sources(
     record so the caller can surface why nothing worked. A tier whose host
     throttled us is recorded with STATUS_RATE_LIMITED and its host, which
     is how the caller learns the miss is not evidence of absence.
+
+    A host that serves a bot wall is added to ``walled_hosts`` and is not
+    asked again here; the caller reads the same object to spare its own
+    later routes.
     """
+    walled = walled_hosts if walled_hosts is not None else _WalledHosts()
 
     def _record(src: str, status: str, **extra: Any) -> None:
         if attempts is None:
@@ -701,8 +752,13 @@ async def _try_pdf_sources(
         if candidate_url in visited:
             return None
         visited.add(candidate_url)
+        if walled.covers(candidate_url):
+            _record(src, STATUS_SKIP, url=candidate_url, reason=REASON_HOST_WALLED)
+            return None
         try:
-            response = await polite_get(client, candidate_url, follow_redirects=True)
+            response = await polite_get(
+                client, candidate_url, follow_redirects=True, timeout=ROUTE_TIMEOUT
+            )
         except RateLimited as exc:
             _record(src, STATUS_RATE_LIMITED, url=candidate_url, host=exc.host)
             return None
@@ -716,6 +772,8 @@ async def _try_pdf_sources(
             str(response.url), response.headers.get("content-type", ""), response.content,
         )
         if marker:
+            walled.add(candidate_url)
+            walled.add(str(response.url))
             _record(src, STATUS_BLOCKED, url=candidate_url,
                     final_url=str(response.url), marker=marker)
             return None
@@ -804,7 +862,9 @@ async def _try_pdf_sources(
                     hint="API key present but no PDF returned — check entitlement or DOI type")
 
     is_wiley = is_wiley_paper(doi, disc.publisher)
-    if is_wiley:
+    if is_wiley and walled.covers(WILEY_PDF_DIRECT_URL):
+        _record("wiley_pdf", STATUS_SKIP, reason=REASON_HOST_WALLED)
+    elif is_wiley:
         pdf = await download_from_wiley_direct(doi, client)
         if pdf:
             return pdf, "wiley_pdf"

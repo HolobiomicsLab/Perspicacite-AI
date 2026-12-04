@@ -28,6 +28,14 @@ MIN_PLAUSIBLE_PDF_BYTES = 1024
 # Below this, an extraction produced page furniture rather than body text.
 MIN_EXTRACTED_TEXT_CHARS = 200
 
+# A route must connect, then keep sending, within these bounds or it is
+# abandoned. The read bound is per chunk, so a large PDF that keeps
+# arriving is never cut; a Cloudflare 522 that took 19 s to arrive is
+# (measured 2026-12-04).
+ROUTE_CONNECT_TIMEOUT_S = 5.0
+ROUTE_READ_TIMEOUT_S = 10.0
+ROUTE_TIMEOUT = httpx.Timeout(ROUTE_READ_TIMEOUT_S, connect=ROUTE_CONNECT_TIMEOUT_S)
+
 
 def is_abstract_only(content_type: str | None) -> bool:
     """Whether `content_type` names an abstract-only result.

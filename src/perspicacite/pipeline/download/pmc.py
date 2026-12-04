@@ -17,14 +17,28 @@ Fallback order after PMCID resolution:
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
+from typing import Any
 from xml.etree import ElementTree
 
 import httpx
 
 from perspicacite.logging import get_logger
 
+from .rate_limit import RateLimited, polite_get
+
 logger = get_logger("perspicacite.pipeline.download.pmc")
+
+EUROPEPMC_SEARCH_URL = "https://www.ebi.ac.uk/europepmc/webservices/rest/search"
+# A healthy search answers in about 0.2 s; on 2026-12-04 the same query
+# took 5 to 19 s. Past this bound the search counts as failed.
+EUROPEPMC_SEARCH_TIMEOUT_S = 10.0
+# How long one answer serves every step asking about the same DOI.
+EUROPEPMC_MEMO_TTL_S = 600.0
+# A failed search is not repeated by the next step of the same retrieval.
+EUROPEPMC_FAILURE_MEMO_TTL_S = 60.0
+EUROPEPMC_MEMO_MAX_ENTRIES = 2048
 
 # ---------------------------------------------------------------------------
 # File cache
@@ -517,29 +531,84 @@ def _extract_references_from_xml(xml_bytes: bytes) -> list[dict] | None:
 # ---------------------------------------------------------------------------
 
 
+class EuropePMCSearchError(Exception):
+    """Europe PMC's search did not answer: timeout, transport or HTTP error."""
+
+
+# Lowercased DOI -> (monotonic expiry, record | None | EuropePMCSearchError).
+_search_memo: dict[str, tuple[float, Any]] = {}
+
+
+def _remembered_search(doi: str) -> tuple[bool, Any]:
+    """(True, outcome) when a search for `doi` is still remembered."""
+    entry = _search_memo.get(doi.lower())
+    if entry is None or entry[0] <= time.monotonic():
+        return False, None
+    return True, entry[1]
+
+
+def _remember_search(doi: str, outcome: Any, ttl_s: float) -> None:
+    """Keep `outcome` for `doi` during `ttl_s`, within the size bound."""
+    if len(_search_memo) >= EUROPEPMC_MEMO_MAX_ENTRIES:
+        _search_memo.clear()
+    _search_memo[doi.lower()] = (time.monotonic() + ttl_s, outcome)
+
+
+def europepmc_search_failed(doi: str) -> bool:
+    """Whether the remembered search for `doi` failed rather than answered."""
+    known, outcome = _remembered_search(doi)
+    return known and isinstance(outcome, EuropePMCSearchError)
+
+
+async def _search_europepmc(doi: str, client: httpx.AsyncClient) -> dict[str, Any] | None:
+    """Ask Europe PMC for `doi`; returns its first record or None."""
+    params = {"query": f"DOI:{doi}", "format": "json", "resultType": "core", "pageSize": "1"}
+    response = await polite_get(
+        client, EUROPEPMC_SEARCH_URL, params=params, timeout=EUROPEPMC_SEARCH_TIMEOUT_S
+    )
+    response.raise_for_status()
+    results = (response.json().get("resultList") or {}).get("result") or []
+    first = results[0] if results else None
+    return first if isinstance(first, dict) else None
+
+
+async def find_europepmc_record(
+    doi: str, client: httpx.AsyncClient
+) -> dict[str, Any] | None:
+    """Europe PMC's record for a DOI, searched once for every step that asks.
+
+    Inputs: the bare DOI and an HTTP client. Returns the first "core"
+    record (ids, ``inEPMC``, ``abstractText``), or None when Europe PMC has
+    none. The answer is remembered in-process, so PMC resolution, Europe
+    PMC resolution and the abstract lookup share one request. Raises
+    EuropePMCSearchError when the search fails, and again without a new
+    request while that failure is remembered.
+    """
+    known, outcome = _remembered_search(doi)
+    if known and isinstance(outcome, EuropePMCSearchError):
+        raise EuropePMCSearchError(str(outcome))
+    if known:
+        return outcome
+    logger.info("europepmc_search", doi=doi)
+    try:
+        record = await _search_europepmc(doi, client)
+    except (httpx.HTTPError, RateLimited, ValueError) as exc:
+        failure = EuropePMCSearchError(str(exc) or type(exc).__name__)
+        logger.warning("europepmc_search_failed", doi=doi, error=str(failure))
+        _remember_search(doi, failure, EUROPEPMC_FAILURE_MEMO_TTL_S)
+        raise failure from exc
+    _remember_search(doi, record, EUROPEPMC_MEMO_TTL_S)
+    return record
+
+
 async def _resolve_pmcid(
     doi: str,
     client: httpx.AsyncClient,
 ) -> str | None:
     """Resolve a DOI to a PMCID via Europe PMC search API."""
-    search_url = "https://www.ebi.ac.uk/europepmc/webservices/rest/search"
-    params = {
-        "query": f"DOI:{doi}",
-        "format": "json",
-        "resultType": "core",
-        "pageSize": "1",
-    }
-    logger.info("europepmc_search", doi=doi)
-    r = await client.get(search_url, params=params)
-    r.raise_for_status()
-    data = r.json()
-    results = data.get("resultList", {}).get("result") or []
-    if not results:
+    hit = await find_europepmc_record(doi, client)
+    if hit is None:
         logger.info("europepmc_no_hit", doi=doi)
-        return None
-
-    hit = results[0] if isinstance(results[0], dict) else None
-    if not hit:
         return None
 
     pmcid = hit.get("pmcid")

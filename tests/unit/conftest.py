@@ -9,6 +9,18 @@ import pytest
 
 
 @pytest.fixture(autouse=True)
+def _forget_europepmc_searches():
+    """Start each test with no remembered Europe PMC search.
+
+    The download package remembers a search per DOI in-process; a test
+    must never be answered by the previous test's fake client.
+    """
+    from perspicacite.pipeline.download import pmc
+
+    pmc._search_memo.clear()
+
+
+@pytest.fixture(autouse=True)
 def _mock_app_state_initialized(monkeypatch):
     """Prevent app_state.initialize() from running in unit tests.
 
