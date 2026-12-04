@@ -17,6 +17,9 @@ ELSEVIER_DOI = "10.1016/j.jchromb.2025.124794"
 RSC_DOI = "10.1039/d5an00545k"
 # A prefix registered to neither publisher.
 SOCIETY_DOI = "10.9999/society.42"
+# Never sent anywhere. Not on a reserved test domain: main's credential
+# registry reads those as "no address" and would skip Unpaywall.
+CONTACT_EMAIL = "reader@perspicacite-unit-tests.org"
 
 
 class TestPublisherOfADoi:
@@ -133,7 +136,7 @@ class TestDiscoveredPublisher:
         }
         client = _DiscoveryClient(openalex, {"publisher": "Wiley"})
 
-        disc = await discovery.discover_paper_sources(SOCIETY_DOI, client, "a@b.test")
+        disc = await discovery.discover_paper_sources(SOCIETY_DOI, client, CONTACT_EMAIL)
 
         assert disc.publisher == "Wiley"
         assert discovery._read_discovery_cache(SOCIETY_DOI).publisher == "Wiley"
