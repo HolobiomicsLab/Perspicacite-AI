@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from perspicacite.pipeline.download import discovery, unified
+from perspicacite.pipeline.download import crossref, discovery, unified
 from perspicacite.pipeline.download.base import ContentResult, PaperDiscovery
 
 ABSTRACT = "An abstract that is long enough to count as real content."
@@ -61,6 +61,34 @@ def full_discovery(doi: str, **overrides: Any) -> PaperDiscovery:
     return PaperDiscovery(**fields)
 
 
+def install_metadata_lookups(
+    monkeypatch,
+    calls: list[str],
+    *,
+    crossref_patch: dict[str, Any] | None = None,
+    europepmc_record: dict[str, Any] | Exception | None = None,
+) -> None:
+    """Replace the Crossref and Europe PMC metadata lookups by recorded answers.
+
+    Inputs: the `calls` list to append "crossref" / "europepmc_search" to,
+    the patch Crossref returns, and the Europe PMC record (or the error
+    its search raises).
+    """
+
+    async def _crossref(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+        calls.append("crossref")
+        return dict(crossref_patch or {})
+
+    async def _europepmc(*_args: Any, **_kwargs: Any) -> dict[str, Any] | None:
+        calls.append("europepmc_search")
+        if isinstance(europepmc_record, Exception):
+            raise europepmc_record
+        return europepmc_record
+
+    monkeypatch.setattr(crossref, "enrich_from_crossref", _crossref)
+    monkeypatch.setattr(unified, "find_europepmc_record", _europepmc)
+
+
 def install_offline_routes(monkeypatch, tmp_path, disc: PaperDiscovery) -> list[str]:
     """Replace every route by a recorded miss; returns the list of routes hit.
 
@@ -68,6 +96,7 @@ def install_offline_routes(monkeypatch, tmp_path, disc: PaperDiscovery) -> list[
     The returned list fills, in order, with the name of each route called.
     """
     calls: list[str] = []
+    install_metadata_lookups(monkeypatch, calls)
 
     async def _discover(*_args: Any, **_kwargs: Any) -> PaperDiscovery:
         return disc

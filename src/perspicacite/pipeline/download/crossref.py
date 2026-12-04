@@ -9,15 +9,20 @@ an empty dict without raising.
 from __future__ import annotations
 
 import re
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
 
 from perspicacite.logging import get_logger
 
+if TYPE_CHECKING:
+    from .base import PaperDiscovery
+
 logger = get_logger("perspicacite.pipeline.download.crossref")
 
 _CROSSREF_BASE = "https://api.crossref.org/works"
+# Discovery fields Crossref may fill when discovery left them empty.
+GAP_FILL_FIELDS = ("title", "authors", "year", "abstract", "journal")
 
 
 def _normalize_doi(doi: str) -> str:
@@ -150,3 +155,30 @@ async def enrich_from_crossref(
         logger.info("crossref_enriched", doi=doi, fields=sorted(patch.keys()))
 
     return patch
+
+
+async def fill_discovery_gaps(
+    disc: PaperDiscovery,
+    http_client: httpx.AsyncClient,
+    mailto: str | None = None,
+) -> bool:
+    """Fill the empty GAP_FILL_FIELDS of `disc` from Crossref, in place.
+
+    Inputs: the discovery to complete, an HTTP client and the polite-pool
+    e-mail. A field discovery already holds is never overwritten. Returns
+    whether any field was filled; never raises.
+    """
+    known = {field: getattr(disc, field) for field in GAP_FILL_FIELDS}
+    try:
+        patch = await enrich_from_crossref(
+            disc.doi, http_client=http_client, base_metadata=known, mailto=mailto
+        )
+    except Exception as exc:
+        logger.warning("crossref_enrich_skipped", doi=disc.doi, error=str(exc))
+        return False
+    filled = False
+    for field in GAP_FILL_FIELDS:
+        if patch.get(field) and not known[field]:
+            setattr(disc, field, patch[field])
+            filled = True
+    return filled

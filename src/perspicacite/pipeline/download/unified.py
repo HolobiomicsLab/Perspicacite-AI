@@ -42,12 +42,18 @@ from .base import (
 )
 from .biorxiv import get_content_from_biorxiv, is_biorxiv_doi
 from .cookies import looks_like_paywall_html
-from .discovery import discover_paper_sources
+from .crossref import _strip_jats, fill_discovery_gaps
+from .discovery import discover_paper_sources, update_cached_discovery
 from .elsevier import get_content_from_elsevier, is_elsevier_refusal
 from .europepmc import get_content_from_europepmc
 from .html_capture import FULL_TEXT_HTML_TIER, capture_landing_html
 from .interstitial import PDF_MAGIC, interstitial_marker
-from .pmc import europepmc_search_failed, get_fulltext_from_pmc
+from .pmc import (
+    EuropePMCSearchError,
+    europepmc_search_failed,
+    find_europepmc_record,
+    get_fulltext_from_pmc,
+)
 from .publisher_routing import is_elsevier_paper, is_wiley_paper
 from .rate_limit import RateLimited, host_key_for_url, polite_get
 from .route_failures import (
@@ -98,6 +104,11 @@ ROUTE_EUROPEPMC = "europepmc"
 ROUTE_ELSEVIER = "elsevier"
 ROUTE_ALTERNATIVE = "alternative"
 ROUTE_LANDING = "landing_html"
+# Metadata lookups that found nothing are remembered under these labels.
+ROUTE_CROSSREF_METADATA = "crossref_metadata"
+ROUTE_EUROPEPMC_ABSTRACT = "europepmc_abstract"
+# Fields whose absence sends the pipeline to Crossref.
+REQUIRED_METADATA_FIELDS = ("title", "authors", "year", "abstract")
 # From this HTTP status up, the server failed rather than refused.
 HTTP_SERVER_ERROR_FLOOR = 500
 
@@ -341,6 +352,110 @@ async def _parse_pdf_bytes(pdf_bytes: bytes, pdf_parser: Any) -> str | None:
     return text if text and len(text.strip()) > MIN_EXTRACTED_TEXT_CHARS else None
 
 
+def _has_metadata_gaps(disc: PaperDiscovery) -> bool:
+    """Whether discovery left a required metadata field empty."""
+    return any(getattr(disc, field) in (None, "", []) for field in REQUIRED_METADATA_FIELDS)
+
+
+async def _fill_gaps_from_crossref(
+    disc: PaperDiscovery,
+    client: httpx.AsyncClient,
+    mailto: str | None,
+    *,
+    remember_empty: bool,
+) -> None:
+    """Complete `disc` from Crossref and cache what was learned.
+
+    Inputs: the discovery, the HTTP client, the polite-pool e-mail. With
+    `remember_empty`, a Crossref answer that left gaps is remembered, so
+    the next call does not ask again until the record expires. Crossref
+    does not say whether it failed or had nothing, hence the short expiry.
+    """
+    if not _has_metadata_gaps(disc):
+        return
+    if remember_empty and ROUTE_CROSSREF_METADATA in active_failures(disc.doi):
+        return
+    if await fill_discovery_gaps(disc, client, mailto):
+        update_cached_discovery(disc)
+    if remember_empty and _has_metadata_gaps(disc):
+        record_failure(
+            disc.doi, ROUTE_CROSSREF_METADATA, "gaps_remain", TRANSIENT_FAILURE_TTL
+        )
+
+
+async def _fill_abstract_from_europepmc(
+    disc: PaperDiscovery, client: httpx.AsyncClient
+) -> None:
+    """Take Europe PMC's abstract for a paper that still has none.
+
+    Inputs: the discovery and the HTTP client. The abstract is stored on
+    `disc`, without markup, and cached. An empty answer is remembered for
+    a day and a failed search for minutes, so neither is repeated at once.
+    """
+    if disc.abstract or ROUTE_EUROPEPMC_ABSTRACT in active_failures(disc.doi):
+        return
+    try:
+        record = await find_europepmc_record(disc.doi, client)
+    except EuropePMCSearchError as exc:
+        record_failure(disc.doi, ROUTE_EUROPEPMC_ABSTRACT, str(exc), TRANSIENT_FAILURE_TTL)
+        return
+    abstract = _strip_jats((record or {}).get("abstractText") or "")
+    if not abstract:
+        record_failure(disc.doi, ROUTE_EUROPEPMC_ABSTRACT, "no_abstract")
+        return
+    disc.abstract = abstract
+    update_cached_discovery(disc)
+
+
+async def retrieve_paper_metadata(
+    doi: str,
+    *,
+    http_client: httpx.AsyncClient | None = None,
+    unpaywall_email: str | None = None,
+) -> PaperContent:
+    """Metadata and abstract of a DOI, without any full-text route.
+
+    Steps: discovery (OpenAlex, Unpaywall; cached on disk), Crossref for
+    the fields discovery left empty, Europe PMC for a still-missing
+    abstract. What they learn is written back to the discovery cache and a
+    lookup that found nothing is remembered (route_failures.py), so a
+    repeated call sends no request. No publisher API, PDF source,
+    alternative endpoint or landing page is ever contacted.
+
+    Inputs: the DOI, an optional shared client, the Unpaywall e-mail.
+    Returns a PaperContent whose ``content_type`` is "abstract" or "none"
+    and whose ``full_text`` is always None. Never raises.
+    """
+    clean = doi.replace("https://doi.org/", "").replace("http://doi.org/", "").strip()
+    if not clean:
+        return _none_result(doi)
+    client = http_client or _build_owned_client(None)
+    try:
+        disc = await discover_paper_sources(clean, client, unpaywall_email)
+        await _fill_gaps_from_crossref(disc, client, unpaywall_email, remember_empty=True)
+        await _fill_abstract_from_europepmc(disc, client)
+        return _metadata_only_result(disc)
+    except Exception as e:
+        logger.error("unified_metadata_error", doi=clean, error=str(e))
+        return _none_result(clean)
+    finally:
+        if http_client is None:
+            await client.aclose()
+
+
+def _metadata_only_result(disc: PaperDiscovery) -> PaperContent:
+    """PaperContent carrying only what discovery knows about the paper."""
+    abstract = (disc.abstract or "").strip() or None
+    return PaperContent(
+        success=bool(abstract or disc.title),
+        doi=disc.doi,
+        content_type=CONTENT_TYPE_ABSTRACT if abstract else CONTENT_TYPE_NONE,
+        abstract=abstract,
+        content_source="discovery" if (abstract or disc.title) else "none",
+        metadata=_metadata_from_discovery(disc, disc.doi),
+    )
+
+
 async def _elsevier_full_text(
     doi: str,
     api_key: str | None,
@@ -515,35 +630,9 @@ async def retrieve_paper_content(
         )
 
         # ── Crossref gap-fill (cheap; never overwrites discovery values) ──
-        if any(
-            getattr(disc, f, None) in (None, "", [])
-            for f in ("title", "authors", "year", "abstract")
-        ):
-            try:
-                from .crossref import enrich_from_crossref
-
-                base_meta = {
-                    "title": disc.title,
-                    "authors": disc.authors,
-                    "year": disc.year,
-                    "abstract": disc.abstract,
-                    "journal": getattr(disc, "journal", None),
-                }
-                patch = await enrich_from_crossref(
-                    clean, http_client=client, base_metadata=base_meta, mailto=unpaywall_email
-                )
-                if patch.get("title") and not disc.title:
-                    disc.title = patch["title"]
-                if patch.get("authors") and not disc.authors:
-                    disc.authors = patch["authors"]
-                if patch.get("year") and not disc.year:
-                    disc.year = patch["year"]
-                if patch.get("abstract") and not disc.abstract:
-                    disc.abstract = patch["abstract"]
-                if patch.get("journal") and not getattr(disc, "journal", None):
-                    disc.journal = patch["journal"]
-            except Exception as e:
-                logger.warning("crossref_enrich_skipped", doi=clean, error=str(e))
+        await _fill_gaps_from_crossref(
+            disc, client, unpaywall_email, remember_empty=use_failure_cache
+        )
 
         # ── ABSTRACT-ONLY FAST PATH ────────────────────────────────────────
         if abstract_only:

@@ -1561,21 +1561,31 @@ async def add_dois_to_kb_async(name: str, request: KBAddDOIsRequest):
 
 
 @router.get("/api/paper")
-async def get_paper_detail(doi: str):
-    """Discovery metadata + abstract + available content type for a DOI.
+async def get_paper_detail(doi: str, refresh: bool = False):
+    """Metadata and abstract for a DOI, from discovery sources only.
 
-    Fast path: discovery + structured XML + abstract only via the unified pipeline.
-    pdf_parser is intentionally not passed so the pipeline skips full PDF download
-    and publisher API stages (no rate-limit pressure, response in ~1-2 s).
+    Runs discovery (OpenAlex, Unpaywall; cached on disk), Crossref for the
+    fields discovery left empty and Europe PMC for a missing abstract. It
+    never contacts a publisher, a PDF source, the alternative endpoint or a
+    landing page: about a second on a first call, no request at all once
+    cached. ``content_type`` is therefore "abstract" or "none"; whether
+    full text can be had is answered by /api/paper/markdown.
+
+    ``?refresh=true`` retries the lookups that recently found nothing.
     """
     if not doi or not doi.strip():
         raise HTTPException(status_code=400, detail="doi query param required")
     doi = doi.strip().replace("https://doi.org/", "")
-    from perspicacite.pipeline.download import retrieve_paper_content
+    from perspicacite.pipeline.download import retrieve_paper_metadata
+    from perspicacite.pipeline.download.route_failures import clear_failures
 
-    pdf_kw = _get_pdf_fallback_kwargs(app_state.config.pdf_download if app_state.config else None)
+    pdf_config = app_state.config.pdf_download if app_state.config else None
+    if refresh:
+        clear_failures(doi)
     try:
-        result = await retrieve_paper_content(doi, pdf_parser=None, **pdf_kw)
+        result = await retrieve_paper_metadata(
+            doi, unpaywall_email=getattr(pdf_config, "unpaywall_email", None)
+        )
     except Exception as e:
         return {"doi": doi, "error": str(e), "content_type": "none"}
     md = result.metadata or {}
