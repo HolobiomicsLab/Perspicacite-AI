@@ -47,6 +47,7 @@ from .europepmc import get_content_from_europepmc
 from .html_capture import FULL_TEXT_HTML_TIER, capture_landing_html
 from .interstitial import PDF_MAGIC, interstitial_marker
 from .pmc import get_fulltext_from_pmc
+from .publisher_routing import is_elsevier_paper, is_wiley_paper
 from .rate_limit import RateLimited, host_key_for_url, polite_get
 from .rsc import download_from_rsc, is_rsc_doi
 from .springer import download_from_springer, is_springer_doi
@@ -225,6 +226,34 @@ async def _parse_pdf_bytes(pdf_bytes: bytes, pdf_parser: Any) -> str | None:
     parsed = await pdf_parser.parse(pdf_bytes)
     text = parsed.text if parsed else None
     return text if text and len(text.strip()) > MIN_EXTRACTED_TEXT_CHARS else None
+
+
+async def _elsevier_full_text(
+    doi: str,
+    api_key: str | None,
+    client: httpx.AsyncClient,
+    attempts: list[dict[str, Any]],
+) -> str | None:
+    """Full text of an Elsevier paper from Elsevier's API.
+
+    Inputs: the bare DOI, the API key (None when not configured), the HTTP
+    client and the audit trail. Returns the text, or None after recording
+    in `attempts` why there is none.
+    """
+    if not api_key:
+        attempts.append(
+            {"source": "elsevier", "status": STATUS_SKIP, "reason": "no_api_key"}
+        )
+        return None
+    result = await get_content_from_elsevier(doi, api_key, client)
+    if result.success and result.content:
+        return result.content
+    attempts.append({
+        "source": "elsevier",
+        "status": STATUS_ERROR if result.error else STATUS_MISS,
+        **({"error": result.error} if result.error else {}),
+    })
+    return None
 
 
 async def retrieve_paper_content(
@@ -494,29 +523,22 @@ async def retrieve_paper_content(
                         throttled_hosts,
                     )
 
-        # Elsevier API (structured text, not PDF)
-        if elsevier_api_key:
-            result = await get_content_from_elsevier(clean, elsevier_api_key, client)
-            if result.success and result.content:
+        # Elsevier API (structured text, not PDF), for Elsevier papers only.
+        if is_elsevier_paper(clean, disc.publisher):
+            elsevier_text = await _elsevier_full_text(
+                clean, elsevier_api_key, client, attempts
+            )
+            if elsevier_text:
                 pc = PaperContent(
                     success=True,
                     doi=clean,
                     content_type=CONTENT_TYPE_FULL_TEXT,
-                    full_text=result.content,
+                    full_text=elsevier_text,
                     abstract=disc.abstract,
                     content_source="elsevier",
                     metadata=_metadata_from_discovery(disc, clean),
                 )
                 return _finalize(pc, attempts, throttled_hosts)
-            attempts.append({
-                "source": "elsevier",
-                "status": STATUS_ERROR if result.error else STATUS_MISS,
-                **({"error": result.error} if result.error else {}),
-            })
-        elif clean.lower().startswith(("10.1016/", "10.1006/", "10.1053/")):
-            attempts.append(
-                {"source": "elsevier", "status": STATUS_SKIP, "reason": "no_api_key"}
-            )
 
         # ── STEP 3b: ALTERNATIVE ENDPOINT (last-resort PDF fallback) ────
         # User-configured private/institutional repository. Demoted to
@@ -781,13 +803,14 @@ async def _try_pdf_sources(
             _record("springer_pdf", STATUS_MISS,
                     hint="API key present but no PDF returned — check entitlement or DOI type")
 
-    if doi.lower().startswith("10.1002/"):
+    is_wiley = is_wiley_paper(doi, disc.publisher)
+    if is_wiley:
         pdf = await download_from_wiley_direct(doi, client)
         if pdf:
             return pdf, "wiley_pdf"
         _record("wiley_pdf", STATUS_MISS)
 
-    if wiley_tdm_token:
+    if is_wiley and wiley_tdm_token:
         pdf = await download_from_wiley_tdm(doi, wiley_tdm_token, client)
         if pdf:
             return pdf, "wiley_tdm_pdf"

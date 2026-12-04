@@ -87,6 +87,8 @@ class PaperDiscovery:
     journal: str | None = None
     license: str | None = None  # OA license id, e.g. "cc-by"
     publisher_url: str | None = None
+    # Registered publisher name ("Wiley", "Elsevier BV"), for API routing.
+    publisher: str | None = None
 
 
 @dataclass

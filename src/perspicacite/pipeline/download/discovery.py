@@ -278,6 +278,7 @@ def _write_discovery_cache(
                 "is_oa": disc.is_oa,
                 "work_type": disc.work_type,
                 "unpaywall_pdf_url": disc.unpaywall_pdf_url,
+                "publisher": disc.publisher,
             },
             ensure_ascii=False,
         ),
@@ -343,6 +344,13 @@ def _extract_publisher_url_from_openalex(work: dict[str, Any]) -> str | None:
     if not is_journal:
         return None
     return _preferred_publisher_url(_location_urls(primary, OPENALEX_URL_KEYS))
+
+
+def _extract_publisher_from_openalex(work: dict[str, Any]) -> str | None:
+    """Name of the organisation hosting the work's primary location, if any."""
+    source = (work.get("primary_location") or {}).get("source") or {}
+    name = source.get("host_organization_name")
+    return name if isinstance(name, str) and name else None
 
 
 def _extract_publisher_url_from_unpaywall(data: dict[str, Any]) -> str | None:
@@ -571,6 +579,7 @@ async def discover_paper_sources(
             oa_info = work.get("open_access") or {}
             disc.oa_url = oa_info.get("oa_url")
             disc.publisher_url = _extract_publisher_url_from_openalex(work)
+            disc.publisher = _extract_publisher_from_openalex(work)
             disc.oa_candidates = _collect_openalex_oa_candidates(work)
             disc.license = oa_info.get("license")
 
@@ -647,6 +656,8 @@ async def discover_paper_sources(
                 )
                 if not disc.license:
                     disc.license = best.get("license")
+                # Unpaywall repeats the name Crossref registered.
+                disc.publisher = data.get("publisher") or disc.publisher
                 unpaywall_ok = True
         except Exception as e:
             logger.info("discovery_unpaywall_failed", doi=clean, error=str(e))
