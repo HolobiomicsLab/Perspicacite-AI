@@ -70,6 +70,7 @@ import os
 import time
 from typing import Any
 
+from perspicacite.config import credentials
 from perspicacite.logging import get_logger
 
 logger = get_logger("perspicacite.llm.agent_cli")
@@ -106,6 +107,66 @@ def _flatten_messages(messages: list[dict[str, Any]]) -> tuple[str, str]:
         else:  # user (or anything else)
             body_parts.append(text)
     return "\n\n".join(system_parts), "\n\n".join(body_parts)
+
+
+# Agent CLI executable (basename, lower case) -> the registry entries for
+# the LLM keys it can authenticate with. A CLI listed here gets only those
+# export_env keys; a CLI not listed (OpenClaw, Hermes, opencode, OpenHands
+# and other multi-provider agents) keeps every export_env key.
+AGENT_CLI_CREDENTIALS: dict[str, tuple[str, ...]] = {
+    "claude": ("anthropic",),
+    "codex": ("openai", "openrouter"),  # OpenRouter as a Codex model provider
+    "gemini": ("gemini",),
+}
+
+
+def _cli_name(executable: str | None) -> str:
+    """``/usr/local/bin/claude`` or ``C:\\Tools\\Claude.exe`` -> ``claude``."""
+    if not executable:
+        return ""
+    name = executable.replace("\\", "/").rsplit("/", 1)[-1].lower()
+    for suffix in (".exe", ".cmd", ".bat"):
+        if name.endswith(suffix):
+            return name[: -len(suffix)]
+    return name
+
+
+def _child_env(executable: str | None = None) -> dict[str, str]:
+    """The environment for an agent CLI subprocess, without Perspicacité's secrets.
+
+    Every registry variable that is not an LLM provider key (NCBI,
+    OpenAlex, Valency, Zotero, publisher keys, GitHub, the contact e-mail,
+    all aliases) and ``PERSPICACITE_AUTH_TOKEN`` are removed; a third-party
+    CLI has no use for them. Of the LLM provider keys (registry entries
+    with ``export_env``), a CLI named in :data:`AGENT_CLI_CREDENTIALS`
+    keeps only its own; an unknown CLI, or no ``executable``, keeps them
+    all. ``env_extra`` is applied afterwards and can pass any of them back
+    explicitly.
+    """
+    env = os.environ.copy()
+    # Older CLIs exported str(Config), every config-held secret included,
+    # as PERSPICACITE_CONFIG. Nothing reads it; never hand it to a
+    # third-party agent CLI if a parent process still sets it.
+    env.pop("PERSPICACITE_CONFIG", None)
+    env.pop(credentials.AUTH_TOKEN_ENV, None)
+    cli = _cli_name(executable)
+    needed = AGENT_CLI_CREDENTIALS.get(cli)
+    kept: list[str] = []
+    for spec in credentials.CREDENTIALS:
+        names = (*spec.env, *credentials.env_names(spec.name))
+        if spec.export_env and (needed is None or spec.name in needed):
+            kept.extend(n for n in dict.fromkeys(names) if n in env)
+            continue
+        for name in names:
+            env.pop(name, None)
+    # Names only, never values.
+    logger.debug(
+        "agent_cli_child_env",
+        cli=cli or None,
+        known_cli=needed is not None,
+        llm_key_vars=kept,
+    )
+    return env
 
 
 def _walk_json_path(payload: Any, path: str) -> Any:
@@ -259,7 +320,7 @@ class AgentCLIClient:
             body.encode("utf-8") if self.prompt_via == "stdin" else None
         )
 
-        env = os.environ.copy()
+        env = _child_env(self.executable)
         env.update(self.env_extra)
         # Be polite: identify ourselves so the agent's telemetry knows.
         env.setdefault("PERSPICACITE_AGENT_CLI", "1")

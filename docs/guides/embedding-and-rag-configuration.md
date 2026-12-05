@@ -130,7 +130,7 @@ OPENAI_API_KEY=$OPENAI_API_KEY uv run perspicacite -c configs/embedders/openai_l
 
 Each server uses its own KB (`scifact_abstracts` for MiniLM, `scifact_openai_large`
 for OpenAI) and embeds queries with the matching model. See
-[Critical Gotcha #1](#critical-gotcha-1-sqlite-vs-chromadb-metadata-must-agree) below.
+[Critical Gotcha #1](#critical-gotcha-sqlite-vs-chromadb-metadata-must-agree) below.
 
 ---
 
@@ -449,5 +449,5 @@ config fields. Expected release: after SciFact fine-tuning experiments complete.
 
 - `docs/guides/ingest-bibtex.md` — Ingesting BibTeX / PDF collections
 - `docs/guides/zotero-integration.md` — Sync from Zotero library
-- `docs/MCP.md` — MCP tool reference for programmatic access
+- `docs/guides/agents.md` and `docs/reference/mcp-tools.md` — using the MCP tools from an agent
 - `perspicacite-eval/docs/baseline_2026_05_24.md` — Full benchmark results table

@@ -1,4 +1,4 @@
-# PDF extraction: fast text + optional docling tables/figures
+# PDF extraction: fast text and optional docling tables
 
 Perspicacité extracts PDF content in **two independent layers**:
 

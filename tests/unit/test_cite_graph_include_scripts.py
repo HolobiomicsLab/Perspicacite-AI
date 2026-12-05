@@ -6,6 +6,18 @@ from perspicacite.config.schema import CiteGraphConfig, KnowledgeBaseConfig
 from perspicacite.pipeline import cite_graph as cg
 
 
+@pytest.fixture(autouse=True)
+def _no_opencitations(monkeypatch):
+    """Keep the COCI leg offline: enrich_kb_from_cite_graph also queries
+    OpenCitations for the seed DOI."""
+    from perspicacite.pipeline.download import opencitations
+
+    async def _none(*_a, **_k):
+        return []
+
+    monkeypatch.setattr(opencitations, "fetch_opencitations_citations", _none)
+
+
 @pytest.mark.asyncio
 async def test_include_scripts_attaches_scripts_to_hits(monkeypatch):
     fake_hit_oa_work = {

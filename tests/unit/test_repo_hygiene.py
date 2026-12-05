@@ -26,7 +26,7 @@ _ALLOWED_EMAILS = {
     "me@x.org",
     "user@example.com",
     "you@example.com",
-    "louisfelix.nothias@gmail.com",  # maintainer, published deliberately
+    "louis-felix.nothias@cnrs.fr",  # maintainer, published deliberately
 }
 
 # Config presets are copied verbatim by users, so they must not carry anyone's

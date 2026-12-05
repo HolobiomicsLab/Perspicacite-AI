@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import httpx
 
+from perspicacite.config.credentials import contact_email, openalex_params
 from perspicacite.logging import get_logger
 from perspicacite.pipeline.arxiv_ids import resolve_arxiv_title
 from perspicacite.pipeline.github.bundle import _normalize_doi
@@ -125,7 +126,10 @@ async def _resolve_arxiv_to_doi_inner(
     short_circuit_url = f"{_OPENALEX_BASE}/works/doi:{native_doi}"
     try:
         resp = await client.get(
-            short_circuit_url, headers=headers, timeout=_TIMEOUT_SECS,
+            short_circuit_url,
+            params=openalex_params() or None,
+            headers=headers,
+            timeout=_TIMEOUT_SECS,
         )
     except httpx.HTTPError as exc:
         logger.warning(
@@ -152,7 +156,7 @@ async def _resolve_arxiv_to_doi_inner(
     try:
         resp = await client.get(
             f"{_OPENALEX_BASE}/works",
-            params={"filter": title_filter, "per_page": 1},
+            params={**openalex_params(), "filter": title_filter, "per_page": 1},
             headers=headers,
             timeout=_TIMEOUT_SECS,
         )
@@ -211,10 +215,15 @@ async def _resolve_pmc_to_doi_inner(
     pmc_id: str, client: httpx.AsyncClient,
 ) -> str | None:
     headers = {"User-Agent": _USER_AGENT}
+    params = {"ids": pmc_id, "format": "json"}
+    email = contact_email()
+    if email:
+        # NCBI etiquette: identify the tool and a contact when one is set.
+        params.update({"tool": "perspicacite", "email": email})
     try:
         resp = await client.get(
             _NCBI_IDCONV_URL,
-            params={"ids": pmc_id, "format": "json"},
+            params=params,
             headers=headers,
             timeout=_TIMEOUT_SECS,
         )

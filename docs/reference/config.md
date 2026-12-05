@@ -21,6 +21,65 @@ config_name: "default"  # arbitrary label for your config
 
 ---
 
+## `keys`
+
+Every credential — API keys, tokens and the contact e-mail — has one field under `keys:` and
+one or more environment variables. **The environment wins**: a variable set in the shell or
+in `.env` (loaded from the working directory at start-up) overrides `keys.<name>`. Empty
+values count as unset. The older per-section fields (`pdf_download.*_api_key`,
+`search.ads_api_key`, `zotero.api_key`, …) still work as deprecated fallbacks and log
+`credential_legacy_path_used` once.
+
+```yaml
+keys:
+  contact_email: "you@example.org"   # replace: placeholder addresses count as unset
+  ncbi: ""
+  semantic_scholar: ""
+  # ... one field per row of the table below; unknown names are a validation error
+```
+
+```bash
+uv run perspicacite -c config.yml keys          # name and source of each key, never the value
+uv run perspicacite -c config.yml keys --json
+```
+
+<!-- keys-table:start -->
+| Config field | Environment (canonical first; the environment wins) | Deprecated config path (still read) | What it unlocks |
+|---|---|---|---|
+| `keys.contact_email` | `PERSPICACITE_CONTACT_EMAIL`, `UNPAYWALL_EMAIL`, `OPENALEX_MAILTO`, `CROSSREF_MAILTO`, `PERSPICACITE_NCBI_EMAIL` | `pdf_download.unpaywall_email`, `scilex.pubmed_email` | Contact address for the polite pools: Unpaywall, Crossref, OpenAlex (`mailto=`), NCBI Entrez, PubChem. The standalone PubMed adapter and Unpaywall OA discovery need it. Placeholder addresses (`example.com`, `*.example`, `*.invalid`, `*.test`) count as unset. |
+| `keys.ncbi` | `NCBI_API_KEY`, `PUBMED_API_KEY`, `SCILEX_PUBMED_API_KEY` | — | NCBI E-utilities at 10 requests/s instead of 3: Entrez search, PMC efetch, SciLEx PubMed. |
+| `keys.semantic_scholar` | `SEMANTIC_SCHOLAR_API_KEY`, `SCILEX_SEMANTIC_SCHOLAR_API_KEY` | `pdf_download.semantic_scholar_api_key` | Semantic Scholar search and citation fallback above the public throttle. |
+| `keys.openalex` | `OPENALEX_API_KEY`, `SCILEX_OPENALEX_API_KEY` | — | OpenAlex key, sent as `api_key=` on SciLEx and direct OpenAlex calls; prepaid credits beyond the free daily budget. |
+| `keys.valency` | `VALENCY_API_KEY` | — | Bearer token for the Valency MCP server (`https://mcp.valency.io/`). |
+| `keys.serpapi` | `SERPAPI_API_KEY`, `SERPAPI_KEY` | `google_scholar.serpapi_api_key` | Google Scholar through SerpApi instead of headless Chromium. SerpApi has a small free tier and paid plans. |
+| `keys.openrouter` | `OPENROUTER_API_KEY`, `OR_API_KEY` | `google_scholar.openrouter_api_key` | OpenRouter LLM provider, free-tier rotation and the Google Scholar CAPTCHA fallback. Exported to the environment when set only in config. |
+| `keys.ads` | `ADS_API_KEY` | `search.ads_api_key` | NASA ADS provider (free token; skipped without it). |
+| `keys.core` | `CORE_API_KEY` | `search.core_api_key` | CORE provider at a higher rate limit (optional). |
+| `keys.springer` | `SPRINGER_API_KEY`, `SCILEX_SPRINGER_API_KEY` | `pdf_download.springer_api_key` | Springer Nature full text and the SciLEx Springer collector. |
+| `keys.elsevier` | `ELSEVIER_API_KEY` | `pdf_download.elsevier_api_key` | Elsevier ScienceDirect full text. |
+| `keys.wiley_tdm` | `WILEY_TDM_TOKEN` | `pdf_download.wiley_tdm_token` | Wiley TDM (text and data mining) PDFs. |
+| `keys.aaas` | `AAAS_API_KEY` | `pdf_download.aaas_api_key` | AAAS (Science journals) PDFs. |
+| `keys.rsc` | `RSC_API_KEY` | `pdf_download.rsc_api_key` | Royal Society of Chemistry PDFs. |
+| `keys.ieee` | `IEEE_API_KEY`, `SCILEX_IEEE_API_KEY` | — | SciLEx IEEE Xplore collector. |
+| `keys.zotero` | `ZOTERO_API_KEY`, `PERSPICACITE_ZOTERO_API_KEY` | `zotero.api_key` | Zotero web API (cloud library). Not needed for the desktop local API. |
+| `keys.github` | `GITHUB_TOKEN`, or the variable named by `github.token_env_var` | — | GitHub repository and skill-bundle ingest (higher rate limit, private repositories). |
+| `keys.openai` | `OPENAI_API_KEY` | — | OpenAI LLM and `text-embedding-3-*` embeddings. Exported. |
+| `keys.anthropic` | `ANTHROPIC_API_KEY` | — | Anthropic LLM. Exported. |
+| `keys.deepseek` | `DEEPSEEK_API_KEY` | — | DeepSeek LLM. Exported. |
+| `keys.minimax` | `MINIMAX_API_KEY` | — | MiniMax LLM. Exported. |
+| `keys.gemini` | `GEMINI_API_KEY`, `GOOGLE_API_KEY` | — | Google Gemini LLM. Exported. |
+| `keys.mistral` | `MISTRAL_API_KEY` | — | Mistral LLM and `codestral-embed`. Exported. |
+| `keys.huggingface` | `HF_TOKEN`, `HUGGING_FACE_HUB_TOKEN` | — | Hugging Face Hub: gated models, higher rate limits. Exported. |
+<!-- keys-table:end -->
+
+Resolution order: the environment variables in the order listed, then `keys.<name>`, then
+the deprecated path. "Exported" keys are copied into the environment at start-up when they
+are set only in `config.yml`, because LiteLLM and Hugging Face read them from there; a
+variable already in the shell is never overwritten. `config.example.yml` and `.env.example`
+list the same names; `tests/unit/test_credentials_docs_drift.py` keeps them in step.
+
+---
+
 ## `server`
 
 ```yaml
@@ -68,7 +127,7 @@ Both paths support `~` expansion.
 
 ```yaml
 knowledge_base:
-  embedding_model: "text-embedding-3-small"
+  embedding_model: "all-MiniLM-L6-v2"   # local, no key; text-embedding-3-* needs keys.openai
   chunk_size: 1000
   chunk_overlap: 200
   chunking_method: "token"          # token | semantic | agentic
@@ -90,7 +149,9 @@ knowledge_base:
 
 ```yaml
 llm:
-  default_provider: "deepseek"       # deepseek | openai | anthropic | ollama | agent_cli
+  # Schema default: deepseek. config.example.yml ships anthropic. The startup
+  # preflight needs the key of this provider (see `keys`).
+  default_provider: "deepseek"       # deepseek | openai | anthropic | openrouter | minimax | ollama | agent_cli
   default_model: "deepseek-chat"
 
   # Per-stage model overrides (optional; all default to default_model)
@@ -111,7 +172,7 @@ llm:
   providers:
     agent_cli:
       executable: "claude"
-      # ... see config.claude_code.example.yml
+      # ... see configs/llm/claude_code.yml
 ```
 
 ---
@@ -143,15 +204,16 @@ rag_modes:
 ```yaml
 scilex:
   enabled: true
-  databases:
-    - semantic_scholar
-    - openalex
-    - pubmed
-    - arxiv
-    - hal
-    - dblp
-  semantic_scholar_api_key: ""   # optional; higher rate limits with a key
+  apis:                          # per-backend switches and rate limits
+    semantic_scholar: {enabled: true, rate_limit: 100}
+    openalex:         {enabled: true, rate_limit: 100}
+    pubmed:           {enabled: true, rate_limit: 10}
+    arxiv:            {enabled: true, rate_limit: 100}
+  # Deprecated: pubmed_email -> keys.contact_email
 ```
+
+SciLEx takes its keys from the registry: `keys.semantic_scholar`, `keys.openalex`,
+`keys.ncbi`, `keys.ieee` and `keys.springer`. There is no `scilex.semantic_scholar_api_key`.
 
 ---
 
@@ -159,7 +221,6 @@ scilex:
 
 ```yaml
 pdf_download:
-  unpaywall_email: "your@email.com"   # required for OA PDF discovery
   timeout: 30.0
   max_retries: 3
   cache_pdfs: true
@@ -169,13 +230,15 @@ pdf_download:
   cookies_path: null           # path to Netscape cookies.txt
   cookie_domains: []           # domains to attach cookies to (empty = all)
 
-  # Publisher API keys (all optional)
-  elsevier_api_key: null
-  springer_api_key: null
-  wiley_tdm_token: null
-  semantic_scholar_api_key: null
-  # rsc_api_key, aaas_api_key also available
+  # Credentials live under keys: (see above). Deprecated fallbacks, still read:
+  #   unpaywall_email -> keys.contact_email    elsevier_api_key -> keys.elsevier
+  #   springer_api_key -> keys.springer         wiley_tdm_token -> keys.wiley_tdm
+  #   semantic_scholar_api_key -> keys.semantic_scholar
+  #   rsc_api_key -> keys.rsc                   aaas_api_key -> keys.aaas
 ```
+
+Unpaywall OA discovery needs a real `keys.contact_email`. Publisher keys are optional; a
+missing key skips that publisher.
 
 ---
 
@@ -184,11 +247,14 @@ pdf_download:
 ```yaml
 zotero:
   enabled: false
-  api_key: ""              # or ZOTERO_API_KEY env var
   library_id: ""           # or PERSPICACITE_ZOTERO_LIBRARY_ID env var
   library_type: "user"     # user | group
-  base_url: "https://api.zotero.org"   # or http://localhost:23119/api for desktop
+  base_url: "http://localhost:23119/api"   # default: desktop local API; "" = cloud api.zotero.org
+  # Deprecated: api_key -> keys.zotero (env ZOTERO_API_KEY)
 ```
+
+The default talks to the Zotero desktop app's local API and needs no key. For the cloud
+API set `base_url: ""`, `library_id` and `keys.zotero`.
 
 ---
 
@@ -256,7 +322,7 @@ logging:
 ```yaml
 auth:
   enabled: true
-  token: null   # set via PERSPICACITE_AUTH_TOKEN env var
+  token: null   # set via PERSPICACITE_AUTH_TOKEN env var; protects /api/* and /mcp
   allow_insecure_network_bind: false
 ```
 
@@ -280,24 +346,28 @@ ui:
 
 ## Environment variable overrides
 
-All sensitive values can be set via environment variables, which take precedence over
-`config.yml`:
+Credentials are read from the environment at call time; their variables are listed in the
+[`keys`](#keys) table. The variables below override non-credential settings:
 
 | Variable | Config field |
 |----------|-------------|
 | `PERSPICACITE_AUTH_TOKEN` | `auth.token` |
-| `ZOTERO_API_KEY` or `PERSPICACITE_ZOTERO_API_KEY` | `zotero.api_key` |
+| `PERSPICACITE_AUTH_ENABLED` | `auth.enabled` |
+| `PERSPICACITE_SERVER_HOST` / `PERSPICACITE_SERVER_PORT` | `server.host` / `server.port` |
+| `PERSPICACITE_MCP_ENABLED` / `PERSPICACITE_MCP_PORT` | `mcp.enabled` / `mcp.port` |
+| `PERSPICACITE_DB_PATH` / `PERSPICACITE_DB_CHROMA_PATH` | `database.path` / `database.chroma_path` |
+| `PERSPICACITE_LLM_DEFAULT_PROVIDER` / `PERSPICACITE_LLM_DEFAULT_MODEL` | `llm.default_provider` / `llm.default_model` |
+| `PERSPICACITE_LOG_LEVEL` | `logging.level` |
 | `PERSPICACITE_ZOTERO_LIBRARY_ID` | `zotero.library_id` |
+| `PERSPICACITE_ZOTERO_LIBRARY_TYPE` | `zotero.library_type` |
 | `PERSPICACITE_ZOTERO_BASE_URL` | `zotero.base_url` |
-| `DEEPSEEK_API_KEY` | used by LiteLLM for DeepSeek provider |
-| `ANTHROPIC_API_KEY` | used by LiteLLM for Anthropic provider |
-| `OPENAI_API_KEY` | used by LiteLLM for OpenAI provider |
+| `PERSPICACITE_CONFIG_PATH` | path of the config file to load when `-c` is not given |
 
 ---
 
 ## Related topics
 
-- [getting-started.md](../getting-started.md) — minimal config to get started
+- [Installation](../start/installation.md) — minimal config to get started
 - [guides/institutional-pdf-access.md](../guides/institutional-pdf-access.md) —
   `pdf_download.cookies_path` setup
 - [guides/zotero-integration.md](../guides/zotero-integration.md) — `zotero.*` config

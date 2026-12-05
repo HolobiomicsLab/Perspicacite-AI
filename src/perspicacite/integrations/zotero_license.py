@@ -12,6 +12,8 @@ from dataclasses import dataclass
 
 import httpx
 
+from perspicacite.config.credentials import contact_email, openalex_params
+
 _PERMISSIVE_SPDX_PREFIXES = (
     "CC0",
     "CC-BY-4", "CC-BY-3", "CC-BY-2", "CC-BY-1",
@@ -138,9 +140,14 @@ class LicenseClassifier:
         *,
         zotero_item: dict | None = None,
         http_client: httpx.AsyncClient | None = None,
-        unpaywall_email: str = "perspicacite@example.com",
+        unpaywall_email: str | None = None,
     ) -> LicenseInfo:
-        """Full resolution chain. Returns cached result when available."""
+        """Full resolution chain. Returns cached result when available.
+
+        ``unpaywall_email`` is the contact named in the Crossref polite-pool
+        User-Agent; it defaults to the registry's :func:`contact_email` and is
+        omitted when neither is set.
+        """
         cached = self.get_cached(doi)
         if cached is not None:
             return cached
@@ -150,7 +157,9 @@ class LicenseClassifier:
 
         try:
             # 1. Crossref
-            info = await self._from_crossref(doi, client)
+            info = await self._from_crossref(
+                doi, client, mailto=unpaywall_email or contact_email(),
+            )
             if info is not None:
                 return self._store(doi, info)
 
@@ -176,13 +185,14 @@ class LicenseClassifier:
                 await client.aclose()
 
     async def _from_crossref(
-        self, doi: str, client: httpx.AsyncClient
+        self, doi: str, client: httpx.AsyncClient, *, mailto: str | None = None,
     ) -> LicenseInfo | None:
+        ua = f"Perspicacite/1.0 (mailto:{mailto})" if mailto else "Perspicacite/1.0"
         try:
             r = await client.get(
                 f"https://api.crossref.org/works/{doi}",
                 timeout=8.0,
-                headers={"User-Agent": "Perspicacite/1.0 (mailto:perspicacite@example.com)"},
+                headers={"User-Agent": ua},
             )
             if r.status_code != 200:
                 return None
@@ -205,6 +215,7 @@ class LicenseClassifier:
         try:
             r = await client.get(
                 f"https://api.openalex.org/works/https://doi.org/{doi}",
+                params=openalex_params() or None,
                 timeout=8.0,
             )
             if r.status_code != 200:

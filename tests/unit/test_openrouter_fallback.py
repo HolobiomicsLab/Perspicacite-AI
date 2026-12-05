@@ -4,11 +4,45 @@ from __future__ import annotations
 import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _no_credential_env(monkeypatch):
+    """Hide the developer's real keys: the environment wins over test values."""
+    from perspicacite.config import credentials as cred
+
+    for spec in cred.CREDENTIALS:
+        for var in spec.env:
+            monkeypatch.delenv(var, raising=False)
+    cred.set_active_config(None)
+
+
 # ── _resolve_api_key ──────────────────────────────────────────────────────────
 
 def test_resolve_api_key_uses_config_value():
     from perspicacite.search.openrouter_fallback import _resolve_api_key
     assert _resolve_api_key("sk-config") == "sk-config"
+
+
+def test_resolve_api_key_env_wins_over_config_value(monkeypatch):
+    """Registry rule: the environment wins over the configured key."""
+    from perspicacite.search.openrouter_fallback import _resolve_api_key
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-env")
+    assert _resolve_api_key("sk-config") == "sk-env"
+
+
+def test_resolve_api_key_reads_alias_env(monkeypatch):
+    from perspicacite.search.openrouter_fallback import _resolve_api_key
+    monkeypatch.setenv("OR_API_KEY", "sk-alias")
+    assert _resolve_api_key("") == "sk-alias"
+
+
+def test_resolve_api_key_reads_active_config_keys():
+    from perspicacite.config.credentials import set_active_config
+    from perspicacite.search.openrouter_fallback import _resolve_api_key
+    set_active_config({"keys": {"openrouter": "sk-keys"}})
+    assert _resolve_api_key("") == "sk-keys"
 
 
 def test_resolve_api_key_falls_back_to_env(monkeypatch):

@@ -214,6 +214,7 @@ from perspicacite.pipeline.library_doi import resolve_library_paper
 from perspicacite.pipeline.snowball import (
     OPENALEX_BASE,
     _fetch_seed_work,
+    _oa_get,
     fetch_cited_by_works,
     openalex_id_for_doi,
 )
@@ -240,7 +241,7 @@ async def _resolve_and_fetch(
     if openalex_id:
         seed_url = f"{OPENALEX_BASE}/works/{openalex_id}"
         try:
-            resp = await client.get(seed_url, headers=headers, timeout=20.0)
+            resp = await _oa_get(client, seed_url, headers=headers, timeout=20.0)
             if resp.status_code == 200:
                 seed_work = resp.json() or {"id": f"https://openalex.org/{openalex_id}"}
             else:

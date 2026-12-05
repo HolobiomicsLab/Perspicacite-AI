@@ -1,314 +1,172 @@
 <div align="center">
 
-# Perspicacité — AI-Powered Scientific Literature Research Assistant
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/brand/lockup-dark.svg">
+  <img alt="Perspicacité" src="docs/assets/brand/lockup-light.svg" width="440">
+</picture>
 
-*Local-first RAG system for searching, understanding, and organizing academic literature*
+**Keep the papers. Follow the evidence.**
 
-**6 RAG modes** &nbsp;·&nbsp; **Unified content pipeline** &nbsp;·&nbsp; **Hybrid vector+BM25 retrieval** &nbsp;·&nbsp; **MCP server** &nbsp;·&nbsp; **REST API**
+Literature search, knowledge bases and grounded answers, for you and your AI agents.
 
-[![Paper](https://img.shields.io/badge/Paper-ISWC--C%202025-blue?style=flat-square)](https://iswc2025.semanticweb.org/)
-[![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg?style=flat-square)](https://opensource.org/licenses/Apache-2.0)
+[![CI](https://github.com/HolobiomicsLab/Perspicacite-AI/actions/workflows/ci.yml/badge.svg)](https://github.com/HolobiomicsLab/Perspicacite-AI/actions/workflows/ci.yml)
+[![Docs](https://img.shields.io/badge/docs-holobiomicslab.github.io-0a2238?style=flat-square)](https://holobiomicslab.github.io/Perspicacite-AI/)
 [![Python](https://img.shields.io/badge/Python-3.12%2B-3776ab?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
+[![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg?style=flat-square)](LICENSE)
+[![Paper](https://img.shields.io/badge/Paper-ISWC--C%202025-blue?style=flat-square)](#citation)
+[![DOI](https://img.shields.io/badge/DOI-10.5281%2Fzenodo.24627158-1682d4?style=flat-square)](https://doi.org/10.5281/zenodo.24627158)
 
 </div>
 
----
+**Perspicacité** (French for "insight") searches the scholarly literature across a dozen
+databases, builds knowledge bases from what you find (BibTeX, DOIs, Zotero, PDFs), and answers
+research questions with every claim traced to a real paper. It runs on your machine: your
+knowledge bases, conversations and PDFs stay local, and only the calls to the LLM provider you
+choose leave it. You use it from a web app, a REST API, or as an **MCP server** that Claude Code,
+Codex, Cursor, VS Code and other agent harnesses call directly.
 
-**Perspicacité** (French for "insight") helps scientists, researchers, and students search, understand, and organize academic literature using AI grounded in real research papers. It works entirely on your machine — only LLM inference calls leave your environment.
-
-## Documentation
-
-- [docs/index.md](docs/index.md) — documentation home with links to all sections
-- [docs/VISION.md](docs/VISION.md) — framework vision, design philosophy, architecture overview
-- [docs/getting-started.md](docs/getting-started.md) — install, configure, first KB, first question
-
----
-
-## Features
-
-- **Multi-database search** — Semantic Scholar, OpenAlex, PubMed, arXiv, HAL, DBLP via SciLEx
-- **Unified content pipeline** — PMC JATS XML, arXiv HTML, OA PDFs, publisher APIs, and institutional-access via browser-cookie replay; quality-priority routing
-- **PDF extraction** — fast PyMuPDF text on every ingest, plus optional [docling](docs/pdf-extraction-docling.md) layout extraction for structured tables/figures (advanced, off by default)
-- **6 RAG modes** — Basic, Advanced, Profound, Agentic, Literature Survey, Contradiction; per-stage LLM tiering (Haiku routing/screening, Sonnet synthesis)
-- **Knowledge base management** — BibTeX import, DOI bulk-add, local document ingest, Zotero-collection import; async ingestion with SSE progress streaming
-- **Citation-graph expansion** — forward + backward snowball over OpenAlex; automatic Semantic Scholar fallback for arXiv-seeded papers (see [docs/concepts/citation-graph.md](docs/concepts/citation-graph.md))
-- **Honest sourcing** — `PaperSource` enum records the true origin of every paper (`OPENALEX`, `PUBMED`, `ARXIV`, `CROSSREF`, `SEMANTIC_SCHOLAR`, `BIBTEX`, `LOCAL`) — no generic `WEB_SEARCH` catch-all (see [docs/reference/paper-source-enum.md](docs/reference/paper-source-enum.md))
-- **MCP server** — 32 tools at `/mcp` for integration with Mimosa-AI, Claude Code, SmolAgents, Codex
-- **REST API** — full JSON API with SSE streaming for async jobs
-- **Provenance tracking** — per-answer retrieval trace stored in SQLite; exportable as RO-Crate 1.1 zip
-- **Auto KB routing** — `kb_name: "auto"` scores all KBs against your query (BM25 or LLM) and fans across the top-N in parallel
-- **Capsule enrichment** — per-paper figures, references, code snippets, and supplementary files indexed alongside main text
-- **Long-term preservation** — PDF byte cache, Zotero attachment push (4-step file-upload protocol), BibTeX + PDF folder export, Obsidian vault export
-- **Flexible LLM routing** — direct API (Anthropic with prompt caching, OpenAI, DeepSeek, Gemini), Ollama (local), agent-CLI subprocess (Claude Code, Codex, OpenClaw, Hermes), MCP sampling
-- **Local-first** — data stays on your machine; no telemetry
+**Documentation: [holobiomicslab.github.io/Perspicacite-AI](https://holobiomicslab.github.io/Perspicacite-AI/)**
+(sources in [`docs/`](docs/index.md)).
 
 ---
 
-## Quick Start
+## Install
 
-### Requirements
-
-- Python 3.12+
-- [uv](https://github.com/astral-sh/uv) (recommended) or pip
-
-### Install
+Requirements: Python 3.12+, [uv](https://docs.astral.sh/uv/), one LLM provider key.
 
 ```bash
 git clone https://github.com/HolobiomicsLab/Perspicacite-AI.git
 cd Perspicacite-AI
 uv sync
-```
-
-### Configure
-
-```bash
 cp config.example.yml config.yml
-cp .env.example .env
-# Edit .env — add at least one LLM API key
-```
-
-| Provider | Key variable | Get a key at |
-|----------|-------------|--------------|
-| **DeepSeek** (default) | `DEEPSEEK_API_KEY` | [platform.deepseek.com](https://platform.deepseek.com/) |
-| **OpenAI** | `OPENAI_API_KEY` | [platform.openai.com](https://platform.openai.com/) |
-| **Anthropic** | `ANTHROPIC_API_KEY` | [console.anthropic.com](https://console.anthropic.com/) |
-
-Also set `pdf_download.unpaywall_email` in `config.yml` for open-access PDF discovery.
-
-### Run
-
-```bash
-./dev.sh
-```
-
-`dev.sh` starts both processes with a single command and stops both on Ctrl+C:
-
-- **`:8000`** — Python/FastAPI backend (REST API + MCP server)
-- **`:3000`** — Next.js frontend ← **open this in your browser**
-
-Frontend dependencies (`node_modules`) are installed automatically on the first
-run; subsequent starts skip that step.
-
-> **Heads-up — the backend is slow to start.** It loads ML models (PyTorch,
-> sentence-transformers) on boot, so expect roughly a minute before it is ready
-> (longer on the very first run). On Windows-mounted / WSL filesystems it is
-> slower still — keeping the repo on a **native Linux filesystem** speeds
-> startup up substantially. The UI shows connection errors until the backend
-> finishes booting; just wait for it.
-
-#### Web UI — Next.js on `:3000` (primary)
-
-**http://localhost:3000** is the main UI: streaming chat, CNRS visual identity,
-configurable database picker, KB management, and the similarity-expansion
-workflow. It proxies `/api/*` to the backend at `:8000` (overridable via
-`PERSPICACITE_BACKEND_URL`). **Use this for all everyday research.**
-
-#### Running the two processes separately
-
-If you need to start them in separate terminals (e.g. to attach a debugger):
-
-```bash
-# Terminal 1 — backend: REST API on :8000, MCP at /mcp
+cp .env.example .env      # fill the key of your LLM provider (ANTHROPIC_API_KEY by default)
 uv run perspicacite -c config.yml serve
-
-# Terminal 2 — frontend: http://localhost:3000
-cd frontend
-npm install          # first time only; dev.sh handles this automatically
-npm run dev
-
-# To point the frontend at a different backend (e.g. the OpenAI-embedding port):
-PERSPICACITE_BACKEND_URL=http://localhost:8002 npm run dev
 ```
 
-#### Legacy server-rendered UI on `:8000` (deprecated)
+The server listens on `http://127.0.0.1:8000`, with the MCP endpoint at `/mcp`. The first start
+takes about a minute (it loads the local embedding model). `uv run perspicacite -c config.yml keys`
+shows which credentials are configured and where each one comes from, never its value.
 
-`http://localhost:8000` still serves a Jinja-rendered fallback UI that requires
-no Node.js. It is **deprecated** — new features are only added to the Next.js
-frontend — and will be removed in a future release. Use it only as a last resort
-when Node.js is unavailable. The historical pre-fork snapshot is preserved on the
-`backup/gui-vanilla-jinja` branch.
+Every key, free quota and polite-pool address is listed in
+[`docs/reference/search-backends.md`](docs/reference/search-backends.md); set at least your contact
+e-mail (`PERSPICACITE_CONTACT_EMAIL`), which Unpaywall, NCBI, OpenAlex and Crossref use.
 
-#### Optional: Google Scholar via Playwright
+## Connect your AI harness
 
-Google Scholar is opt-in because it relies on either the [SerpApi](https://serpapi.com/)
-managed scraper (recommended, requires `SERPAPI_API_KEY`; free tier ~100/mo)
-or headless Chromium via Playwright.
+With the server running, point your harness at `http://127.0.0.1:8000/mcp` (streamable HTTP):
 
-To enable headless Chromium scraping:
+| Harness | Command or config |
+|---|---|
+| **Claude Code** | `claude mcp add --transport http --scope user perspicacite http://127.0.0.1:8000/mcp` |
+| **Codex CLI** | `codex mcp add perspicacite --url http://127.0.0.1:8000/mcp` |
+| **VS Code / Copilot** | `code --add-mcp '{"name":"perspicacite","type":"http","url":"http://127.0.0.1:8000/mcp"}'` |
+| **Cursor** | `.cursor/mcp.json`: `{"mcpServers": {"perspicacite": {"url": "http://127.0.0.1:8000/mcp"}}}` |
+| **Gemini CLI** | `~/.gemini/settings.json`: `{"mcpServers": {"perspicacite": {"httpUrl": "http://127.0.0.1:8000/mcp"}}}` |
+| **Claude Desktop** and other stdio-only clients | a stdio-to-HTTP bridge for now; a built-in `perspicacite mcp` bridge is planned for 2.2 |
+
+One page per harness, with checks: [docs/start/](docs/start/installation.md). Agents get the most out of
+the tools with the [`perspicacite-mcp` skill](.claude/skills/perspicacite-mcp/SKILL.md) or the
+live `get_usage_guide` tool.
+
+### If you are an AI assistant helping someone install Perspicacité
+
+Follow [`INSTALL_AGENT.md`](INSTALL_AGENT.md): every step has a check to run and an expected
+output, and you stop at the first mismatch. Three rules:
+
+- Never print, paste or commit a key. Keys go in `.env` or under `keys:` in `config.yml`, which
+  the person fills; `perspicacite keys` reports sources only.
+- Non-interactive shells do not read `~/.zshrc`; put keys in `.env` at the repository root.
+- An empty search result comes with a `warnings` list (quota, missing key, backend down). Read
+  it before concluding that no paper exists.
+
+## First run
 
 ```bash
-uv sync --extra browser              # installs the playwright Python package
-uv run playwright install chromium   # downloads the browser binary (~150 MB)
-```
+# 1. a knowledge base from a live search (multi-database search needs the SciLEx extra)
+uv sync --extra scilex
+uv run perspicacite -c config.yml search-to-kb --query "ion identity molecular networking" --kb iin --max-results 20
 
-Then in `config.yml`:
-
-```yaml
-search:
-  enabled_providers:
-    # ...
-    - google_scholar
-
-google_scholar:
-  enabled: true
-  headless: true
-```
-
-Without both steps the server logs `google_scholar_playwright_missing` and
-Scholar silently returns zero results. SerpApi-only setups can skip the
-`uv sync --extra browser` and `playwright install` commands — set
-`SERPAPI_API_KEY` instead and Scholar will route through SerpApi.
-
-> Keys can live in either the shell environment (`export ANTHROPIC_API_KEY=...`)
-> or in `.env` at the project root — the CLI loads `.env` on startup. Shell
-> vars take precedence over `.env`. For offline / mocked-LLM development,
-> bypass the preflight with `PERSPICACITE_ALLOW_MISSING_LLM_KEYS=1`.
-
-The MCP server is also accessible at `http://localhost:8000/mcp` (streamable HTTP). MCP clients connect there to call tools like `search_knowledge_base`, `generate_report`, and `ingest_asb_run`. See [docs/MCP.md](docs/MCP.md) for the envelope contract and per-tool latency expectations.
-
-### First knowledge base
-
-```bash
-# From a BibTeX file
+# 2. or from your own references
 uv run perspicacite -c config.yml create-kb my-kb --from-bibtex refs.bib
 
-# Or from a live literature search (requires SciLEx extra)
-uv pip install -e ".[scilex]"
-uv run perspicacite -c config.yml search-to-kb --query "diamond magnetometry" --kb sensors --max-results 20
+# 3. ask a question
+uv run perspicacite -c config.yml query "What does ion identity networking add to GNPS?" --kb iin
 ```
 
-Full walkthrough: [docs/getting-started.md](docs/getting-started.md).
+For the web interface, run `./dev.sh` instead of `serve`: it starts the backend and the Next.js
+app at `http://localhost:3000` (streaming chat, KB management, database picker). Walkthrough:
+[first knowledge base](docs/start/first-knowledge-base.md) and [first question](docs/start/first-question.md).
 
 ---
 
-## Documentation
+## What makes it different
 
-| Section | What it covers |
-|---------|---------------|
-| [docs/concepts/](docs/concepts/) | Knowledge bases, RAG modes, capsules, provenance, citation graph |
-| [docs/guides/](docs/guides/) | BibTeX import, search-to-KB, citation expansion, Zotero, Obsidian, institutional PDFs |
-| [docs/reference/](docs/reference/) | CLI flags, REST endpoints, MCP tools, config schema, PaperSource enum |
-| [docs/development/](docs/development/) | Contributing, architecture tour, testing, design workflow |
+- **Answers grounded in papers.** Each answer carries its retrieval trail: the passages used, the
+  paper they come from, and the content level reached (structured full text, PDF, abstract).
+  Traces are stored and export as RO-Crate.
+- **Warnings instead of silent zeros.** A backend that is rate-limited, out of quota or missing a
+  key says so in the result, so an agent can tell "no paper" from "no answer from the database".
+- **Many sources, one pipeline.** Semantic Scholar, OpenAlex, PubMed, Europe PMC, arXiv, HAL, DBLP,
+  Crossref, PubChem, INSPIRE, ADS, Google Scholar and Valency for search; PMC JATS, arXiv HTML,
+  bioRxiv, open-access PDFs, publisher APIs and your institutional access for full text.
+- **RAG modes for different depths.** `basic`, `advanced` (query expansion, hybrid BM25 + vector),
+  `deep_research` (planning and reflection over several cycles), `agentic` (tool use, live search),
+  `literature_survey` (field mapping) and `contradiction` (agreement, disagreement, open questions).
+- **Knowledge bases you keep.** BibTeX, DOIs, Zotero collections, local PDFs, GitHub repositories;
+  citation-graph expansion; per-paper capsules (figures, references, code, supplementary files);
+  export to BibTeX, Obsidian or back to Zotero.
+- **Any LLM.** Anthropic, OpenAI, DeepSeek, Gemini, OpenRouter, Ollama (local), or an agent CLI
+  (Claude Code, Codex) as the model; ready-made presets in [`configs/`](configs/README.md).
+- **Local-first.** ChromaDB and SQLite on your disk, no telemetry.
 
----
+## Interfaces
 
-## RAG Modes
+| Interface | Where | Reference |
+|---|---|---|
+| MCP server | `http://127.0.0.1:8000/mcp` | [MCP tools](docs/reference/mcp-tools.md) (generated from the code) |
+| REST API | `http://127.0.0.1:8000/api` | [REST API](docs/reference/rest-api.md) |
+| CLI | `perspicacite --help` | [CLI](docs/reference/cli.md) |
+| Configuration | `config.yml` | [Configuration](docs/reference/configuration.md), [presets](configs/README.md) |
 
-Six modes covering different cost/depth trade-offs. See [docs/concepts/rag-modes.md](docs/concepts/rag-modes.md) for when to use each.
+## Status and limits
 
-| Mode | Best for | Speed |
-|------|----------|-------|
-| **Basic** | Quick answers from a well-curated KB | Fast |
-| **Advanced** | Broader KB search with query expansion and WRRF fusion | Medium |
-| **Profound** | Complex multi-faceted questions (3 retrieval cycles) | Slower |
-| **Agentic** | Questions requiring live discovery beyond the KB | Variable |
-| **Literature Survey** | Mapping a research field (checkpoint/resume supported) | Slowest |
-| **Contradiction** | Comparing conflicting findings across papers | Medium |
+Perspicacité is research software in active use in the lab, at version 2.1.0 (see
+[`CHANGELOG.md`](CHANGELOG.md)). Known limits:
 
----
+- Install is from source for now; PyPI, an MCP Registry entry, a Claude Code / Codex plugin and a
+  container image are planned with the 2.2 release pipeline.
+- Without `auth.token` the MCP endpoint is unauthenticated, so the server binds `127.0.0.1` only; with a token, `/mcp` requires it.
+- The local embedding model pulls PyTorch, so the first install is large.
+- Free API tiers (Semantic Scholar, OpenAlex, Valency) have quotas; Perspicacité paces itself and
+  reports exhaustion, but heavy use needs your own keys.
+- The claim-extraction tools need [`indicium`](https://github.com/HolobiomicsLab/indicium), which is not
+  declared as an extra yet: install it into the environment with `uv pip install indicium-standard indicium-adapters`.
 
-## MCP Server
+## Family
 
-32 tools at `http://localhost:8000/mcp`. Key tools:
-
-`search_literature` · `get_paper_content` · `search_knowledge_base` · `generate_report` · `add_dois_to_kb` · `build_kb_from_search` · `expand_kb_via_citations` · `push_to_zotero` · `build_capsules_for_kb` · `export_kb`
-
-Full tool catalog: [docs/reference/mcp-tools.md](docs/reference/mcp-tools.md).
-
-For use with Mimosa-AI, Claude Code, SmolAgents, or any MCP-compatible agent, point at `http://localhost:8000/mcp` (streamable-HTTP transport).
-
----
-
-## REST API
-
-Full JSON API with SSE streaming. Key endpoints:
-
-`POST /api/chat` · `GET /api/kb` · `POST /api/kb/{name}/bibtex/async` · `POST /api/kb/{name}/dois/async` · `GET /api/jobs/{id}/events` · `GET /api/conversations/{id}/export`
-
-Full endpoint list: [docs/reference/rest-api.md](docs/reference/rest-api.md).
-
----
-
-## CLI Commands
-
-```bash
-perspicacite serve                  # Start server (web UI + MCP)
-perspicacite create-kb NAME         # Create KB (from BibTeX with --from-bibtex)
-perspicacite add-to-kb NAME         # Add papers to existing KB
-perspicacite list-kb                # List all KBs
-perspicacite query QUESTION         # Ask a question against a KB
-perspicacite search-to-kb           # Build KB from a literature search
-perspicacite expand-kb              # Grow KB via citation graph
-perspicacite export-kb              # Export KB (BibTeX / Obsidian vault)
-perspicacite screen-papers          # Score candidates by relevance (no server needed)
-perspicacite pubmed-search          # Search PubMed to BibTeX (no server needed)
-perspicacite import-browser-cookies --domain nature.com   # Session cookies for institutional PDF access
-perspicacite check-cookies          # Check cookie freshness
-perspicacite build-capsule          # Build per-paper capsule (figures, SI, code)
-perspicacite build-capsules         # Build capsules for all papers in a KB
-perspicacite version                # Show installed version
-```
-
-Full flags and usage: [docs/reference/cli.md](docs/reference/cli.md).
-
----
-
-## Configuration
-
-Copy `config.example.yml` and edit. Key sections:
-
-```yaml
-llm:
-  default_provider: "deepseek"
-  default_model: "deepseek-chat"
-
-knowledge_base:
-  embedding_model: "text-embedding-3-small"
-  chunk_size: 1000
-
-pdf_download:
-  unpaywall_email: "your@email.com"
-
-mcp:
-  enabled: true
-```
-
-Full schema: [docs/reference/config.md](docs/reference/config.md).
-
-Ready-made presets live in [`configs/`](configs/README.md): LLM-provider presets under
-`configs/llm/` (Ollama, Claude Code, Codex, Hermes, OpenClaw, OpenRouter-free) and
-embedding/retrieval presets under `configs/embedders/` (bge-m3, openai-large, specter2, …).
-Point at one with `-c`, e.g. `uv run perspicacite -c configs/embedders/bge_m3.yml serve`.
-
----
-
-## Privacy & Data
-
-- **Your data stays local** — KBs stored in ChromaDB and SQLite on your machine
-- **API calls only** — queries sent to your configured LLM provider; no other data leaves your environment
-- **No tracking** — no usage analytics
-
----
+Perspicacité is part of the [HolobiomicsLab](https://holobiomicslab.cnrs.fr/) agentic science
+ecosystem: **Studium** (learning with AI tutors), **ASB** (Agentic Science Builder, provenance of
+agent runs), **Indicium** (typed scientific claims), **Mimosa-AI** (multi-agent experiments) and
+**Magnolia**. ASB and Mimosa-AI call Perspicacité over MCP for literature grounding.
 
 ## Contributing
 
-See [`CONTRIBUTING.md`](CONTRIBUTING.md) for the CLA workflow and contribution guidelines.
-Dev-loop setup, test structure, and architecture: [docs/development/](docs/development/).
-
----
-
-## License
-
-Apache License 2.0 — see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE).
-
----
+See [`CONTRIBUTING.md`](CONTRIBUTING.md) (CLA workflow), the
+[code of conduct](CODE_OF_CONDUCT.md) and the [security policy](.github/SECURITY.md).
+Development setup, tests and architecture: [`docs/development/`](docs/development/).
 
 ## Citation
 
-<p align="center">
-<b>Citation:</b> <em>An AI Pipeline for Scientific Literacy and Discovery: a Demonstration of Perspicacité-AI Integration with Knowledge Graphs</em><br>
-L. Pradi, T. Jiang, M. Feraud, M. Bekbergenova, Y. Taghzouti, L.-F. Nothias — <em>ISWC-C 2025</em>
-</p>
+Cite the software with [`CITATION.cff`](CITATION.cff) (GitHub's "Cite this repository" button).
+Each release is archived on Zenodo. The concept DOI
+[10.5281/zenodo.24627158](https://doi.org/10.5281/zenodo.24627158) always resolves to the latest
+version; version 2.1.0 is [10.5281/zenodo.24627159](https://doi.org/10.5281/zenodo.24627159).
+
+Cite the paper too:
+
+> L. Pradi, T. Jiang, M. Feraud, M. Bekbergenova, Y. Taghzouti, L.-F. Nothias. *An AI Pipeline for
+> Scientific Literacy and Discovery: a Demonstration of Perspicacité-AI Integration with Knowledge
+> Graphs.* ISWC-C 2025.
 
 ```bibtex
 @inproceedings{pradi2025perspicacite,
@@ -319,6 +177,8 @@ L. Pradi, T. Jiang, M. Feraud, M. Bekbergenova, Y. Taghzouti, L.-F. Nothias — 
 }
 ```
 
+Multi-database search runs on SciLEx:
+
 ```bibtex
 @softwareversion{scilex2026,
   title  = {SciLEx, Science Literature Exploration Toolkit},
@@ -328,11 +188,13 @@ L. Pradi, T. Jiang, M. Feraud, M. Bekbergenova, Y. Taghzouti, L.-F. Nothias — 
 }
 ```
 
----
+## License
+
+Apache License 2.0; see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE).
 
 ## Acknowledgments
 
-- **[SciLEx](https://github.com/Wimmics/SciLEx)** — literature exploration toolkit powering multi-database search
-- **[ChromaDB](https://www.trychroma.com/)** — local vector storage
-- **[OpenAlex](https://openalex.org/)** and **[Semantic Scholar](https://www.semanticscholar.org/)** — academic search and citation graphs
-- **[Unpaywall](https://unpaywall.org/)** — open access discovery
+[SciLEx](https://github.com/Wimmics/SciLEx) (multi-database search), [ChromaDB](https://www.trychroma.com/)
+(local vector storage), [OpenAlex](https://openalex.org/) and
+[Semantic Scholar](https://www.semanticscholar.org/) (search and citation graphs),
+[Unpaywall](https://unpaywall.org/) (open-access discovery), Valency (semantic search).

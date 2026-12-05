@@ -80,3 +80,28 @@ def test_pubmed_search_cli_no_output(tmp_path, monkeypatch):
     res = CliRunner().invoke(cli, ["pubmed-search", "q", "--email", "me@example.org"])
     assert res.exit_code == 0, res.output
     assert "T2" in res.output  # prints a brief listing
+
+
+def test_pubmed_search_cli_uses_credential_registry(tmp_path, monkeypatch):
+    """pubmed-search takes the NCBI key and contact e-mail from the registry."""
+    import perspicacite.search.pubmed as pm
+
+    seen: dict = {}
+
+    class FakeAdapter:
+        def __init__(self, email, api_key=None):
+            seen["email"] = email
+            seen["api_key"] = api_key
+
+        async def search(self, *a, **k):
+            return []
+
+    monkeypatch.setattr(pm, "PubMedSearchAdapter", FakeAdapter)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("NCBI_API_KEY", "test-ncbi-key")
+    monkeypatch.setenv("PERSPICACITE_CONTACT_EMAIL", "tester@lab-test.org")
+
+    res = CliRunner().invoke(cli, ["pubmed-search", "crispr", "--max", "1"])
+
+    assert res.exit_code == 0, res.output
+    assert seen == {"email": "tester@lab-test.org", "api_key": "test-ncbi-key"}

@@ -19,6 +19,12 @@ _TOOL_ENTRIES: list[dict] = [
         "key_knobs": [],
     },
     {
+        "name": "get_server_info",
+        "purpose": "Report version, data home, config file, embedding model, KB count and set credentials (names and sources only).",
+        "when_to_use": "To check an install or diagnose a setup problem before research calls.",
+        "key_knobs": [],
+    },
+    {
         "name": "suggest_databases",
         "purpose": "Recommend which literature databases to search for a query.",
         "when_to_use": "Before search_literature/generate_report when unsure which databases to pass.",

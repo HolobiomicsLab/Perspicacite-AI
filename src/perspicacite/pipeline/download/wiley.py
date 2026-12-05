@@ -12,9 +12,9 @@ throttle bulk downloads. DOIs with reserved characters should be URL-encoded
 in the path per Wiley guidance.
 """
 
-import os
-
 import httpx
+
+from perspicacite.config.credentials import contact_email
 
 from .base import ROUTE_TIMEOUT, logger
 from .rate_limit import polite_get
@@ -129,7 +129,7 @@ async def download_from_wiley_direct(
                 "Accept-Language": "en-US,en;q=0.9",
             }
         else:
-            mailto = os.getenv("UNPAYWALL_EMAIL") or os.getenv("OPENALEX_MAILTO")
+            mailto = contact_email()
             ua = f"Perspicacite/2.0 (mailto:{mailto})" if mailto else "Perspicacite/2.0"
             headers = {"User-Agent": ua}
         response = await polite_get(client, url, headers=headers, timeout=ROUTE_TIMEOUT)

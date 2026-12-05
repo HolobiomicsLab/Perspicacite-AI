@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import httpx
 import pytest
+import respx
 
 from perspicacite.pipeline.download import (
     PDFDownloader,
@@ -786,7 +787,10 @@ class TestBioRxivInUnifiedPipeline:
             _disc,
         )
 
-        result = await retrieve_paper_content("10.1/x")
+        # Every other tier (PMC, Europe PMC, publishers) answers 404 offline.
+        with respx.mock(assert_all_called=False) as router:
+            router.route().respond(404)
+            result = await retrieve_paper_content("10.1/x")
 
         # Must NOT route through bioRxiv; falls through to discovery abstract
         assert result.content_source != "biorxiv"

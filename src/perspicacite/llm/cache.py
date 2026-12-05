@@ -209,7 +209,7 @@ class LLMResponseCache:
         if not response or not response.strip():
             logger.debug(
                 "llm_cache_skip_empty",
-                key=key[:16],
+                cache_key_prefix=key[:16],
                 provider=provider,
                 model=model,
             )

@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Optional
 
+from perspicacite.config.credentials import download_kwargs, openalex_params
 from perspicacite.logging import get_logger
 from perspicacite.models.kb import chroma_collection_name_for_kb
 from perspicacite.provenance.context import get_collector
@@ -1296,7 +1297,7 @@ class AgenticOrchestrator:
                 result = await retrieve_paper_content(
                     doi=doi,
                     pdf_parser=parser,
-                    unpaywall_email="perspicacite@example.com",
+                    **self._paper_download_kwargs(),
                 )
                 if result.success and result.full_text:
                     paper_dict = normalize_paper_dict(
@@ -3212,9 +3213,9 @@ Generate your answer:"""
 
         url = "https://api.openalex.org/works"
         params = {
+            **openalex_params(self._credentials_config()),
             "search": search_terms,
             "per_page": max_results,
-            "mailto": "perspicacite@example.com",
             "select": "id,display_name,authorships,publication_year,cited_by_count,abstract_inverted_index,doi,open_access",
         }
 
@@ -3491,6 +3492,26 @@ Generate your answer:"""
 
         return " ".join(words).strip()
 
+    def _credentials_config(self) -> Any:
+        """The config credentials resolve against: own, else app_state's.
+
+        None falls back to the registry's active config.
+        """
+        return getattr(self, "config", None) or getattr(
+            getattr(self, "app_state", None), "config", None
+        )
+
+    def _paper_download_kwargs(self) -> dict[str, Any]:
+        """Contact e-mail, publisher keys and pdf_download settings for
+        ``retrieve_paper_content``, from the credential registry.
+
+        Landing-page capture keeps ``retrieve_paper_content``'s default on
+        the agentic path.
+        """
+        kwargs = download_kwargs(self._credentials_config())
+        kwargs.pop("enable_landing_capture", None)
+        return kwargs
+
     async def _download_single_paper(self, paper: dict[str, Any]) -> dict[str, Any]:
         """Download and parse a single paper's content.
 
@@ -3537,7 +3558,7 @@ Generate your answer:"""
                 result = await retrieve_paper_content(
                     doi=attempt_doi,
                     pdf_parser=parser,
-                    unpaywall_email="perspicacite@example.com",
+                    **self._paper_download_kwargs(),
                 )
                 if result.success and result.full_text:
                     break

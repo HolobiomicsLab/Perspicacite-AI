@@ -85,5 +85,6 @@ rag_modes:
     use_hybrid: true
     map_reduce_max_papers: 8
 
-pdf_download:
-  unpaywall_email: "louisfelix.nothias@gmail.com"
+# Contact e-mail: set PERSPICACITE_CONTACT_EMAIL in .env (or keys.contact_email).
+keys:
+  contact_email: "you@example.com"   # placeholder: counts as unset

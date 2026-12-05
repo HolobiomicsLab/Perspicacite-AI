@@ -143,7 +143,8 @@ async def run_web_aggregator_search(
                 # built — e.g. picked "google_scholar" on a config that
                 # omits ``search.enabled_providers: [..., google_scholar]``,
                 # or picked "pubmed" when standalone PubMed was skipped
-                # due to a missing ``pdf_download.unpaywall_email``.
+                # due to a missing contact e-mail (``keys.contact_email`` /
+                # ``PERSPICACITE_CONTACT_EMAIL``).
                 # Honour the selection by narrowing to NO providers and
                 # surfacing why, instead of silently running unrelated
                 # databases (which produced misleading "I picked Scholar,
@@ -169,7 +170,8 @@ async def run_web_aggregator_search(
                         f"Either pick from the available list or enable "
                         f"the requested providers in config.yml "
                         f"(search.enabled_providers / google_scholar.enabled / "
-                        f"pdf_download.unpaywall_email)."
+                        f"keys.contact_email, or the PERSPICACITE_CONTACT_EMAIL "
+                        f"environment variable)."
                     ),
                     "requested": _requested,
                     "available": _available_names,

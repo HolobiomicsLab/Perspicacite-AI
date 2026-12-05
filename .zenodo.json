@@ -1,0 +1,57 @@
+{
+  "title": "Perspicacité: AI-powered scientific literature research assistant",
+  "upload_type": "software",
+  "version": "2.1.0",
+  "description": "Perspicacité is a local-first research assistant for scientific literature. It searches academic databases, builds knowledge bases from BibTeX, DOIs, Zotero and local documents, and answers research questions with six retrieval-augmented generation modes. It runs as a web app, a REST API and an MCP server for AI agents.",
+  "license": "Apache-2.0",
+  "keywords": [
+    "scientific literature",
+    "retrieval-augmented generation",
+    "knowledge base",
+    "model context protocol",
+    "research assistant"
+  ],
+  "creators": [
+    {
+      "name": "Pradi, Lucas",
+      "affiliation": "Université Côte d'Azur, CNRS, Institut de Chimie de Nice, Nice, France",
+      "orcid": "0009-0003-8641-6268"
+    },
+    {
+      "name": "Feraud, Matthieu",
+      "affiliation": "Université Côte d'Azur, CNRS, Institut de Chimie de Nice, Nice, France",
+      "orcid": "0009-0001-5496-6690"
+    },
+    {
+      "name": "Taghzouti, Yousouf",
+      "affiliation": "Université Côte d'Azur, Inria, CNRS, I3S, Sophia Antipolis, France",
+      "orcid": "0000-0003-4509-9537"
+    },
+    {
+      "name": "Bekbergenova, Madina",
+      "affiliation": "Université Côte d'Azur, CNRS, Institut de Chimie de Nice, Nice, France"
+    },
+    {
+      "name": "Navet, Benjamin",
+      "affiliation": "Université Côte d'Azur, Inria, CNRS, I3S, Sophia Antipolis, France",
+      "orcid": "0009-0005-8523-0941"
+    },
+    {
+      "name": "Jiang, Tao",
+      "affiliation": "Université Côte d'Azur, CNRS, Institut de Chimie de Nice, Nice, France",
+      "orcid": "0000-0002-5293-3916"
+    },
+    {
+      "name": "Nothias, Louis-Félix",
+      "affiliation": "Université Côte d'Azur, CNRS, Institut de Chimie de Nice, Nice, France",
+      "orcid": "0000-0001-6711-6719"
+    }
+  ],
+  "related_identifiers": [
+    {
+      "identifier": "https://github.com/HolobiomicsLab/Perspicacite-AI",
+      "relation": "isSupplementTo",
+      "scheme": "url"
+    }
+  ]
+}

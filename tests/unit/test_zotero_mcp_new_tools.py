@@ -16,6 +16,11 @@ def _zotero_cfg(enabled=True, api_key="k", library_id="42"):
     )
 
 
+async def _no_attachments(self, item_key):
+    """Offline stand-in for ZoteroClient.get_item_attachments."""
+    return []
+
+
 def _fake_state(zotero_cfg=None):
     return SimpleNamespace(
         config=SimpleNamespace(
@@ -127,6 +132,7 @@ async def test_get_collection_items_returns_items_with_license(monkeypatch):
 
     monkeypatch.setattr(zotero_mod.ZoteroClient, "list_items_in_collection", _fake_items)
     monkeypatch.setattr(lic_mod.LicenseClassifier, "classify", _fake_classify)
+    monkeypatch.setattr(zotero_mod.ZoteroClient, "get_item_attachments", _no_attachments)
     monkeypatch.setattr(mcp_server, "mcp_state", _fake_state())
 
     out = await _unwrap(mcp_server.zotero_get_collection_items)(collection_id="AAA")
@@ -160,6 +166,7 @@ async def test_get_collection_items_cursor_pagination(monkeypatch):
 
     monkeypatch.setattr(zotero_mod.ZoteroClient, "list_items_in_collection", _fake_items)
     monkeypatch.setattr(lic_mod.LicenseClassifier, "classify", _fake_classify)
+    monkeypatch.setattr(zotero_mod.ZoteroClient, "get_item_attachments", _no_attachments)
     monkeypatch.setattr(mcp_server, "mcp_state", _fake_state())
 
     page1 = await _unwrap(mcp_server.zotero_get_collection_items)(

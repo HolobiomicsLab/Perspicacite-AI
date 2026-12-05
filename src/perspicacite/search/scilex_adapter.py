@@ -19,9 +19,11 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import pandas as pd
 
+from perspicacite.config.credentials import credential_source, get_credential, redact
 from perspicacite.logging import get_logger
 from perspicacite.models.papers import Paper, PaperSource
 
@@ -47,8 +49,33 @@ KNOWN_DATABASES: frozenset[str] = frozenset({
     "dblp",
     "dblp_sparql",
     "google_scholar",
+    "valency",
 })
 
+
+# Registry credential whose value each SciLEx API receives as its ``api_key``.
+# SciLEx's OpenAlex collector sends that value as ``mailto=``, so it receives
+# the contact e-mail; the real OpenAlex key is added as ``api_key=`` by
+# ``_bound_collector_requests`` (see ``_COLLECTOR_QUERY_CREDENTIALS``). APIs not
+# listed here (arXiv, DBLP) take no credential.
+# SCILEX_ARXIV_API_KEY / ARXIV_API_KEY / SCILEX_DBLP_API_KEY / DBLP_API_KEY are
+# deliberately not read: SciLEx's arXiv and DBLP collectors send no key, a value
+# only switched SciLEx's rate-limit tier (base.py get_rate_limit(has_api_key=)).
+_SCILEX_API_CREDENTIALS: dict[str, str] = {
+    "semantic_scholar": "semantic_scholar",
+    "openalex": "contact_email",
+    "pubmed": "ncbi",
+    "springer": "springer",
+    "ieee": "ieee",
+}
+
+# Credentials added as a query parameter to a SciLEx collector's requests:
+# SciLEx collector name -> (registry name, query parameter, host suffix). The
+# parameter is added only to URLs on that host and only when the URL does not
+# already carry it.
+_COLLECTOR_QUERY_CREDENTIALS: dict[str, tuple[str, str, str]] = {
+    "OpenAlex": ("openalex", "api_key", "openalex.org"),
+}
 
 # F-33: cache the per-key validation result so we only hit SS once per
 # adapter init (and not once per query).
@@ -58,6 +85,12 @@ _SS_KEY_CACHE: dict[str, bool] = {}
 # removing their scratch directory. Generous: the point is to bound the wait,
 # not to race the backend.
 _SCRATCH_REAP_TIMEOUT_S = 600.0
+
+# SciLEx's collectors are synchronous.  A request-scoped event gives our
+# wrapper a cooperative stop signal without modifying the installed package.
+_LONG_RETRY_AFTER_S = 60
+_BACKEND_COOLDOWNS: dict[str, tuple[float, dict[str, Any]]] = {}
+_BACKEND_COOLDOWNS_LOCK = threading.Lock()
 
 _PARTIAL_RESULTS_ADVICE = (
     "Results are partial: some databases (often Semantic Scholar's rate-limited "
@@ -81,14 +114,249 @@ def _remaining_budget(expires_at: float | None) -> float | None:
     return expires_at - time.monotonic()
 
 
+def _paced_get(
+    pacer: "AdaptivePacer",
+    api_name: str,
+    send: Any,
+    url: str,
+    kwargs: dict[str, Any],
+    *,
+    cancel_event: threading.Event,
+    deadline_at: float | None,
+) -> Any:
+    """Send through ``pacer``, retrying a 429 while the deadline allows.
+
+    Returns the last response; a final 429 is returned as is so the
+    throttle warning still reports it.
+    """
+    attempt = 0
+    while True:
+        wait = pacer.reserve()
+        remaining = _remaining_budget(deadline_at)
+        if remaining is not None and wait >= remaining:
+            cancel_event.set()
+            raise TimeoutError("Perspicacite SciLEx collection deadline reached")
+        if wait > 0 and cancel_event.wait(wait):
+            raise TimeoutError("Perspicacite stopped abandoned SciLEx backend")
+        remaining = _remaining_budget(deadline_at)
+        if remaining is not None:
+            kwargs["timeout"] = max(0.01, min(float(kwargs.get("timeout", 30.0)), remaining))
+        response = send(url, **kwargs)
+        if getattr(response, "status_code", None) != 429:
+            pacer.on_success()
+            return response
+        retry_after = _header_number(getattr(response, "headers", {}) or {}, "retry-after")
+        backoff = pacer.on_throttle(retry_after)
+        attempt += 1
+        remaining = _remaining_budget(deadline_at)
+        logger.info(
+            "scilex_adaptive_backoff",
+            backend=api_name,
+            attempt=attempt,
+            interval_s=round(pacer.interval, 2),
+            wait_s=round(backoff, 2),
+        )
+        if attempt > _ADAPTIVE_MAX_RETRIES or (remaining is not None and backoff >= remaining):
+            return response
+
+
+def _with_query_credential(
+    url: str, kwargs: dict[str, Any], param: str, value: str, host_suffix: str
+) -> str:
+    """Return ``url`` with ``param=value`` added when it targets ``host_suffix``.
+
+    The URL is left unchanged when its host is not ``host_suffix`` (or a
+    subdomain of it), or when the URL query or a ``params`` keyword already
+    carries ``param``.
+    """
+    parts = urlsplit(url)
+    host = (parts.hostname or "").lower()
+    if host != host_suffix and not host.endswith("." + host_suffix):
+        return url
+    if param in dict(parse_qsl(parts.query, keep_blank_values=True)):
+        return url
+    params = kwargs.get("params")
+    if isinstance(params, dict) and param in params:
+        return url
+    added = urlencode({param: value})
+    query = f"{parts.query}&{added}" if parts.query else added
+    return urlunsplit(parts._replace(query=query))
+
+
+# Backends whose SciLEx collector passes ``year`` straight into an API that
+# accepts a ``YYYY-YYYY`` range (Semantic Scholar ``year=``, OpenAlex
+# ``publication_year:``). One ranged query replaces one query per year.
+_RANGE_YEAR_BACKENDS = frozenset({"SemanticScholar", "OpenAlex"})
+# Backends that must stay one query per year (arXiv builds a
+# ``submittedDate:[YYYY...]`` filter, PubMed a ``YYYY/01/01[PDAT]`` filter).
+# Their most recent years are kept so the collection fits the deadline;
+# ~4 s per query covers arXiv's 3 s courtesy gap.
+_PER_YEAR_CAPPED_BACKENDS = frozenset({"Arxiv", "PubMed"})
+_PER_YEAR_QUERY_COST_S = 4.0
+
+
+class AdaptivePacer:
+    """Process-wide request spacing that adapts to HTTP 429 (AIMD).
+
+    Semantic Scholar allows about 1 request/s per key, and a key shared with
+    another consumer answers 429 sooner. Instead of giving up, requests are
+    spaced by ``interval``: a 429 doubles it (up to ``max_interval``, or the
+    server's ``Retry-After`` when larger) and the request is retried while the
+    caller's deadline allows; each success shortens it by ``decay`` down to
+    ``min_interval``. Slower, but the backend still contributes.
+    """
+
+    def __init__(
+        self,
+        min_interval: float = 1.0,
+        max_interval: float = 16.0,
+        decay: float = 0.85,
+    ) -> None:
+        self.min_interval = min_interval
+        self.max_interval = max_interval
+        self.decay = decay
+        self.interval = min_interval
+        self._next_at = 0.0
+        self._lock = threading.Lock()
+
+    def reserve(self) -> float:
+        """Claim the next send slot; return how long the caller must wait."""
+        with self._lock:
+            now = time.monotonic()
+            start = max(now, self._next_at)
+            self._next_at = start + self.interval
+            return start - now
+
+    def on_success(self) -> None:
+        with self._lock:
+            self.interval = max(self.min_interval, self.interval * self.decay)
+
+    def on_throttle(self, retry_after_s: float | None = None) -> float:
+        """Back off after a 429; return the wait before the retry."""
+        with self._lock:
+            self.interval = min(self.max_interval, self.interval * 2)
+            wait = self.interval
+            if isinstance(retry_after_s, (int, float)) and retry_after_s > wait:
+                wait = min(float(retry_after_s), self.max_interval * 4)
+            self._next_at = max(self._next_at, time.monotonic() + wait)
+            return wait
+
+    def reset(self) -> None:
+        with self._lock:
+            self.interval = self.min_interval
+            self._next_at = 0.0
+
+
+# One pacer per backend that throttles per key, shared by every search in
+# the process (concurrent searches share the key's rate limit).
+_ADAPTIVE_PACERS: dict[str, AdaptivePacer] = {
+    "SemanticScholar": AdaptivePacer(min_interval=1.0, max_interval=16.0),
+}
+# Retries of one request after 429, each spaced by the pacer.
+_ADAPTIVE_MAX_RETRIES = 4
+
+
+def _collapse_year_queries(
+    queries_by_api: dict[str, list[dict]],
+    years: list[int],
+    collect_deadline_s: float | None,
+) -> dict[str, list[dict]]:
+    """Bound SciLEx's per-year fan-out without narrowing the year span.
+
+    Range-capable backends get a single query covering ``years``; per-year
+    backends keep their most recent years when a deadline would otherwise
+    abandon them mid-span.
+    """
+    out: dict[str, list[dict]] = {}
+    for api, queries in queries_by_api.items():
+        if api in _RANGE_YEAR_BACKENDS and len(queries) > 1 and years:
+            span = (
+                str(years[0])
+                if years[0] == years[-1]
+                else f"{years[0]}-{years[-1]}"
+            )
+            seen: set[str] = set()
+            collapsed = []
+            for q in queries:
+                key = repr(q.get("keyword"))
+                if key in seen:
+                    continue
+                seen.add(key)
+                collapsed.append({**q, "year": span})
+            out[api] = collapsed
+        elif api in _PER_YEAR_CAPPED_BACKENDS and collect_deadline_s is not None:
+            cap = max(1, int(collect_deadline_s // _PER_YEAR_QUERY_COST_S))
+            out[api] = queries[-cap:]
+        else:
+            out[api] = queries
+    return out
+
+
+def _header_number(headers: Any, name: str) -> int | float | None:
+    """Return a numeric response header without assuming its exact type."""
+    value = headers.get(name)
+    if value is None:
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return int(number) if number.is_integer() else number
+
+
+def _openalex_quota_from_headers(headers: Any) -> dict[str, Any]:
+    """Translate OpenAlex credit headers into stable caller-facing fields."""
+    return {
+        "retry_after_s": _header_number(headers, "retry-after"),
+        "remaining_credits": _header_number(headers, "x-ratelimit-remaining"),
+        "credit_limit": _header_number(headers, "x-ratelimit-limit"),
+        "credits_required": _header_number(
+            headers, "x-ratelimit-credits-required"
+        ),
+        "remaining_usd": _header_number(
+            headers, "x-ratelimit-remaining-usd"
+        ),
+        "prepaid_remaining_usd": _header_number(
+            headers, "x-ratelimit-prepaid-remaining-usd"
+        ),
+    }
+
+
+def _set_backend_cooldown(provider: str, quota: dict[str, Any]) -> None:
+    """Skip a quota-blocked backend until its advertised retry time."""
+    retry_after = quota.get("retry_after_s")
+    if not isinstance(retry_after, (int, float)) or retry_after < _LONG_RETRY_AFTER_S:
+        return
+    warning = SciLExAdapter._build_throttle_warning(
+        {provider: int(retry_after)}, openalex_quota=quota
+    )
+    with _BACKEND_COOLDOWNS_LOCK:
+        _BACKEND_COOLDOWNS[provider] = (
+            time.monotonic() + float(retry_after),
+            warning,
+        )
+
+
+def _get_backend_cooldown(provider: str) -> dict[str, Any] | None:
+    """Return an active backend warning, expiring stale cooldowns eagerly."""
+    with _BACKEND_COOLDOWNS_LOCK:
+        cooldown = _BACKEND_COOLDOWNS.get(provider)
+        if cooldown is None:
+            return None
+        expires_at, warning = cooldown
+        if time.monotonic() >= expires_at:
+            _BACKEND_COOLDOWNS.pop(provider, None)
+            return None
+        return dict(warning)
+
+
 @contextlib.contextmanager
 def _scratch_dir(report: dict) -> Iterator[str]:
     """Scratch directory that is reclaimed even when backends are abandoned.
 
-    Removing it inline would race the abandoned threads still writing into it,
-    which either raises (discarding results already collected) or leaves a tree
-    that grows back. When ``report`` says backends are still running, hand the
-    directory to a reaper instead of removing it here.
+    Removing it inline would race backend threads while they cooperatively wind
+    down, which either raises (discarding results already collected) or leaves a
+    tree that grows back. Hand pending work to a reaper instead.
     """
     path = tempfile.mkdtemp(prefix="perspicacite-scilex-")
     try:
@@ -105,9 +373,8 @@ def _scratch_dir(report: dict) -> Iterator[str]:
 def _reap_scratch_dir(path: str, futures: list, executor: Any) -> None:
     """Remove a scratch directory once its abandoned backends stop writing.
 
-    Abandoned threads cannot be cancelled, so removing the directory while they
-    still hold it either races them or leaves a tree that grows back. Waiting
-    for them off the request path is the only way to reclaim the space.
+    Removing the directory before an in-flight request observes cancellation
+    either races it or leaves a tree that grows back. Wait off the request path.
     """
 
     def wait_then_remove() -> None:
@@ -189,6 +456,7 @@ class _QuotaLogCapture(_stdlib_logging.Handler):
         self.last_remaining: int | None = None
         self.provider = "pubmed"
         self.throttled_providers: dict[str, int | None] = {}
+        self.openalex_quota: dict[str, Any] | None = None
 
     def emit(self, record: _stdlib_logging.LogRecord) -> None:
         try:
@@ -209,6 +477,18 @@ class _QuotaLogCapture(_stdlib_logging.Handler):
         previous = self.throttled_providers.get(provider)
         if previous is None or (seconds is not None and seconds > previous):
             self.throttled_providers[provider] = seconds
+
+    def capture_response(self, provider: str, response: Any) -> None:
+        """Capture structured OpenAlex credit headers before raise_for_status."""
+        if provider != "OpenAlex" or getattr(response, "status_code", None) != 429:
+            return
+        self.openalex_quota = _openalex_quota_from_headers(response.headers)
+        retry_after = self.openalex_quota.get("retry_after_s")
+        previous = self.throttled_providers.get(provider)
+        if previous is None or (
+            retry_after is not None and retry_after > previous
+        ):
+            self.throttled_providers[provider] = retry_after
 
 
 @dataclass
@@ -243,9 +523,15 @@ class SciLExAdapter:
     tier: str = "flaky"
     retry: int = 0
 
-    def __init__(self, api_config: dict[str, Any] | None = None):
+    def __init__(
+        self, api_config: dict[str, Any] | None = None, config: Any = None
+    ):
         self._scilex_available = self._check_scilex()
+        # Explicit per-API keys ({"springer": {"api_key": ...}}): the lowest
+        # fallback, below every registry source.
         self.api_config = api_config or {}
+        # Config the credential registry resolves against; None = active config.
+        self._config = config
         # F-19 (audit 2026-05-16): per-database error visibility. Populated
         # by the most-recent search() call. ``{}`` means "no errors";
         # callers can check this to distinguish "the upstream API was
@@ -264,24 +550,12 @@ class SciLExAdapter:
 
     @classmethod
     def from_config(cls, config: Any) -> "SciLExAdapter":
-        """Build adapter wired up to API keys declared in ``config.yml``.
+        """Build an adapter whose SciLEx keys resolve against ``config``.
 
-        Reads ``pdf_download.semantic_scholar_api_key`` (and the publisher
-        keys) and shapes them into the per-API ``api_config`` dict that
-        SciLEx expects. Env-var fallbacks still apply inside
-        :meth:`_build_api_config`.
+        Every key goes through the credential registry (env > ``keys.<name>``
+        > legacy config path) in :meth:`_build_api_config`.
         """
-        api_config: dict[str, dict[str, Any]] = {}
-        pdf = getattr(config, "pdf_download", None) if config else None
-        if pdf is not None:
-            mapping = {
-                "semantic_scholar": getattr(pdf, "semantic_scholar_api_key", None),
-                "springer": getattr(pdf, "springer_api_key", None),
-            }
-            for api, key in mapping.items():
-                if key:
-                    api_config[api] = {"api_key": key}
-        return cls(api_config=api_config)
+        return cls(config=config)
 
     def _check_scilex(self) -> bool:
         """Check if SciLEx is installed."""
@@ -339,6 +613,8 @@ class SciLExAdapter:
         # cancelled call, and adapter state would then leak into the next one.
         report: dict = {}
         self._last_partial_collection = None
+        self._last_quota_warning = None
+        self._last_rate_limit_block = None
 
         out = await self._search_once(
             query=query,
@@ -500,6 +776,18 @@ class SciLExAdapter:
         # in its structured result. Cleared at the start of each call.
         self._last_dropped_apis = list(_unknown)
         apis = [a for a in apis if a in api_name_map]
+        active_cooldowns = {
+            api: warning
+            for api in apis
+            if (warning := _get_backend_cooldown(api_name_map[api])) is not None
+        }
+        if active_cooldowns:
+            apis = [api for api in apis if api not in active_cooldowns]
+            self._last_rate_limit_block = next(iter(active_cooldowns.values()))
+            logger.warning(
+                "scilex_backends_in_cooldown",
+                backends=sorted(active_cooldowns),
+            )
         if not apis:
             # User explicitly selected only non-SciLEx databases — SciLEx has
             # nothing to do; return empty cleanly so callers can handle it.
@@ -512,11 +800,11 @@ class SciLExAdapter:
         # Otherwise [2023, 2026] queries only 2023 and 2026, silently skipping
         # 2024-2025 (and collapsing to 2023 since the current year is sparse).
         #
-        # Default span is a 25-year window ending at the current year. The
-        # previous default (last ~3 years) silently excluded foundational
-        # biomedical literature — e.g. asking for "GLP-1 RA mechanisms" never
-        # surfaced Drucker 2018, LEADER 2016, or STEP 2021 because all three
-        # fell outside the 3-year window. (Bug B-3 in the 2026-05-25 audit.)
+        # Default span is a 25-year window ending at the current year (bug B-3
+        # in the 2026-05-25 audit: a ~3-year default silently excluded
+        # foundational literature). The per-year fan-out this implies is
+        # collapsed after queryCompositor for backends that accept a native
+        # year range (see _collapse_year_queries), and capped for the others.
         current_year = datetime.now().year
         if year_min and year_max:
             _lo, _hi = year_min, year_max
@@ -531,9 +819,6 @@ class SciLExAdapter:
             # actually searches 2010 through today.
             _lo, _hi = year_min, current_year
         else:
-            # Bug B-3: default is now a 25-year window. Covers most published
-            # biomedical literature; callers wanting a narrower scan should
-            # pass year_min/year_max explicitly.
             _lo, _hi = current_year - 25, current_year
         if _lo > _hi:
             _lo, _hi = _hi, _lo
@@ -571,7 +856,9 @@ class SciLExAdapter:
                 logger.info("scilex_collection_start", query=query, apis=apis)
                 collector = CollectCollection(main_config, api_config)
 
-                queries_by_api = collector.queryCompositor()
+                queries_by_api = _collapse_year_queries(
+                    collector.queryCompositor(), years, collect_deadline_s
+                )
 
                 successful_backends, failed_backends = self._collect_all_backends(
                     collector=collector,
@@ -579,6 +866,7 @@ class SciLExAdapter:
                     max_results=max_results,
                     collect_deadline_s=collect_deadline_s,
                     report=report,
+                    response_observer=_quota.capture_response,
                 )
 
                 if failed_backends:
@@ -762,7 +1050,9 @@ class SciLExAdapter:
                 return papers[:max_results]
 
             except Exception as e:
-                logger.error("scilex_collection_error", error=str(e))
+                logger.error(
+                    "scilex_collection_error", error=redact(str(e), self._config)
+                )
                 raise
 
             finally:
@@ -774,13 +1064,15 @@ class SciLExAdapter:
                         "provider": "pubmed",
                         "remaining": _quota.last_remaining,
                         "advice": (
-                            "Add NCBI_API_KEY to lift quota from 3 r/s to 10 r/s. "
+                            "Set NCBI_API_KEY (or keys.ncbi) to lift quota from "
+                            "3 r/s to 10 r/s. "
                             "Without a key, SciLEx is throttled aggressively."
                         ),
                     }
                 if _quota.throttled_providers:
                     self._last_rate_limit_block = self._build_throttle_warning(
-                        _quota.throttled_providers
+                        _quota.throttled_providers,
+                        openalex_quota=_quota.openalex_quota,
                     )
                     logger.warning(
                         "scilex_backends_throttled",
@@ -793,7 +1085,11 @@ class SciLExAdapter:
                     )
 
     @staticmethod
-    def _build_throttle_warning(throttled: dict[str, int | None]) -> dict:
+    def _build_throttle_warning(
+        throttled: dict[str, int | None],
+        *,
+        openalex_quota: dict[str, Any] | None = None,
+    ) -> dict:
         """Shape throttled-backend data into a caller-facing warning.
 
         Args:
@@ -808,6 +1104,14 @@ class SciLExAdapter:
             (seconds for seconds in throttled.values() if seconds is not None),
             default=None,
         )
+        if openalex_quota is not None:
+            return {
+                "kind": "openalex_quota_exhausted",
+                "provider": "OpenAlex",
+                "providers": sorted(throttled),
+                **openalex_quota,
+                "advice": _THROTTLE_ADVICE,
+            }
         return {
             "kind": "rate_limit_blocked",
             "providers": sorted(throttled),
@@ -822,6 +1126,7 @@ class SciLExAdapter:
         max_results: int,
         collect_deadline_s: float | None = None,
         report: dict | None = None,
+        response_observer: Any | None = None,
     ) -> tuple[list[str], list[str]]:
         """Fan out per-backend collection concurrently via ThreadPoolExecutor.
 
@@ -838,10 +1143,10 @@ class SciLExAdapter:
                 max_articles_per_query (= max_results * 2) per existing pattern.
             collect_deadline_s: Soft wall-clock budget. When set, stop waiting
                 for stragglers after this many seconds and return whatever the
-                completed backends produced — the abandoned backends keep
-                running in their threads (a thread can't be cancelled), but
-                their partial output already on disk is still aggregated by the
-                caller. ``None`` waits for every backend (legacy behaviour).
+                completed backends produced. Stragglers receive a cooperative
+                cancellation signal checked between queries and requests; an
+                in-flight HTTP request may finish before the thread exits.
+                ``None`` waits for every backend (legacy behaviour).
             report: Call-local dict for out-of-band results. Populated with
                 ``partial_collection`` when the deadline abandoned a backend and
                 with ``pending`` (unfinished futures + their executor) so the
@@ -859,6 +1164,12 @@ class SciLExAdapter:
 
         successful: list[str] = []
         failed: list[str] = []
+        cancel_event = threading.Event()
+        deadline_at = (
+            time.monotonic() + collect_deadline_s
+            if collect_deadline_s is not None
+            else None
+        )
 
         def build_collect_list(api_name: str, queries: list[dict]) -> list[dict]:
             api_collect_list = []
@@ -888,8 +1199,8 @@ class SciLExAdapter:
         #
         # We deliberately do NOT use ``with ThreadPoolExecutor(...)`` here: its
         # __exit__ calls shutdown(wait=True), which would block on a slow
-        # straggler and defeat the deadline. Abandoned backends keep running;
-        # the caller reaps their scratch directory once they stop.
+        # straggler and defeat the deadline. The caller reaps the scratch
+        # directory once cooperatively cancelled backends stop.
         executor = ThreadPoolExecutor(max_workers=len(api_lists))
         futures = {
             executor.submit(
@@ -899,6 +1210,9 @@ class SciLExAdapter:
                 api_collect_list=api_collect_list,
                 successful_backends=successful,
                 failed_backends=failed,
+                cancel_event=cancel_event,
+                deadline_at=deadline_at,
+                response_observer=response_observer,
             ): api_name
             for api_name, api_collect_list in api_lists.items()
         }
@@ -908,6 +1222,7 @@ class SciLExAdapter:
                 # unexpected helper-level exceptions here.
                 f.result()
         except TimeoutError:  # concurrent.futures.TimeoutError is this alias
+            cancel_event.set()
             pending = [fut for fut in futures if not fut.done()]
             abandoned = sorted(futures[fut] for fut in pending)
             logger.warning(
@@ -940,6 +1255,134 @@ class SciLExAdapter:
         # Snapshot: abandoned threads keep appending to the live lists.
         return list(successful), list(failed)
 
+    def _run_collect_queries(
+        self,
+        collector: Any,
+        api_name: str,
+        api_collect_list: list[dict],
+        cancel_event: threading.Event,
+        deadline_at: float | None,
+        response_observer: Any | None,
+    ) -> bool:
+        """Run a backend cooperatively, stopping between queries and requests."""
+        if not isinstance(getattr(collector, "main_config", None), dict):
+            collector.run_job_collects(api_collect_list)
+            return not cancel_event.is_set()
+
+        from scilex.crawlers.collector_collection import api_collectors
+
+        backend_stop = threading.Event()
+        for item in api_collect_list:
+            if cancel_event.is_set() or backend_stop.is_set():
+                return False
+            data_query = item["query"]
+            api_config = collector.api_config.get(api_name, {})
+            api_key = api_config.get("api_key")
+            collector_class = api_collectors[api_name]
+            if api_name == "Elsevier" and api_config.get("inst_token"):
+                current = collector_class(
+                    data_query,
+                    collector.get_current_repo(),
+                    api_key,
+                    api_config["inst_token"],
+                )
+            else:
+                current = collector_class(
+                    data_query, collector.get_current_repo(), api_key
+                )
+
+            if api_name == "SemanticScholar":
+                current.rate_limit = min(float(current.rate_limit), 1.0)
+            self._bound_collector_requests(
+                current=current,
+                api_name=api_name,
+                cancel_event=cancel_event,
+                backend_stop=backend_stop,
+                deadline_at=deadline_at,
+                response_observer=response_observer,
+                query_credentials=self._collector_query_credentials(api_name),
+            )
+            try:
+                current.runCollect()
+            finally:
+                current.close_session()
+            if cancel_event.is_set() or backend_stop.is_set():
+                return False
+        return True
+
+    def _collector_query_credentials(
+        self, api_name: str
+    ) -> tuple[str, str, str] | None:
+        """``(param, value, host_suffix)`` to add to ``api_name``'s requests, or None."""
+        entry = _COLLECTOR_QUERY_CREDENTIALS.get(api_name)
+        if entry is None:
+            return None
+        credential, param, host_suffix = entry
+        value = get_credential(credential, self._config)
+        if not value:
+            return None
+        return param, value, host_suffix
+
+    @staticmethod
+    def _bound_collector_requests(
+        *,
+        current: Any,
+        api_name: str,
+        cancel_event: threading.Event,
+        backend_stop: threading.Event,
+        deadline_at: float | None,
+        response_observer: Any | None,
+        query_credentials: tuple[str, str, str] | None = None,
+    ) -> None:
+        """Add deadline checks around an installed SciLEx collector's requests.
+
+        ``query_credentials`` (``param``, ``value``, ``host_suffix``) adds a
+        credential query parameter to every request to that host, e.g. the
+        OpenAlex ``api_key`` that SciLEx itself never sends.
+        """
+        original_get = current.session.get
+
+        def bounded_get(url: str, **kwargs: Any) -> Any:
+            if query_credentials is not None:
+                url = _with_query_credential(url, kwargs, *query_credentials)
+            remaining = _remaining_budget(deadline_at)
+            if cancel_event.is_set() or (remaining is not None and remaining <= 0):
+                cancel_event.set()
+                raise TimeoutError("Perspicacite SciLEx collection deadline reached")
+            if remaining is not None:
+                configured_timeout = float(kwargs.get("timeout", 30.0))
+                kwargs["timeout"] = max(0.01, min(configured_timeout, remaining))
+            pacer = _ADAPTIVE_PACERS.get(api_name)
+            if pacer is None:
+                response = original_get(url, **kwargs)
+            else:
+                response = _paced_get(
+                    pacer, api_name, original_get, url, kwargs,
+                    cancel_event=cancel_event, deadline_at=deadline_at,
+                )
+            if response_observer is not None:
+                response_observer(api_name, response)
+            if api_name == "OpenAlex" and getattr(response, "status_code", None) == 429:
+                quota = _openalex_quota_from_headers(response.headers)
+                _set_backend_cooldown(api_name, quota)
+                backend_stop.set()
+            return response
+
+        current.session.get = bounded_get
+        original_call = current.api_call_decorator
+
+        def bounded_call(
+            url: str, max_retries: int = 3, headers: Any | None = None
+        ) -> Any:
+            if cancel_event.is_set() or backend_stop.is_set():
+                raise TimeoutError("Perspicacite stopped abandoned SciLEx backend")
+            bounded_retries = 1 if deadline_at is not None else max_retries
+            return original_call(
+                url, max_retries=bounded_retries, headers=headers
+            )
+
+        current.api_call_decorator = bounded_call
+
     def _collect_from_backend(
         self,
         collector: Any,
@@ -947,6 +1390,9 @@ class SciLExAdapter:
         api_collect_list: list[dict],
         successful_backends: list[str],
         failed_backends: list[str],
+        cancel_event: threading.Event | None = None,
+        deadline_at: float | None = None,
+        response_observer: Any | None = None,
     ) -> None:
         """Collect results from a single backend, logging loudly on failure.
 
@@ -964,16 +1410,28 @@ class SciLExAdapter:
             failed_backends: Mutable list; this backend's name is appended on
                 failure so the caller can log a summary and warn the user.
         """
+        if cancel_event is None:
+            cancel_event = threading.Event()
         try:
             logger.info("scilex_backend_collect_start", backend=api_name)
-            collector.run_job_collects(api_collect_list)
+            completed = self._run_collect_queries(
+                collector=collector,
+                api_name=api_name,
+                api_collect_list=api_collect_list,
+                cancel_event=cancel_event,
+                deadline_at=deadline_at,
+                response_observer=response_observer,
+            )
+            if not completed:
+                logger.info("scilex_backend_collect_cancelled", backend=api_name)
+                return
             logger.info("scilex_backend_collect_ok", backend=api_name)
             successful_backends.append(api_name)
         except Exception as api_error:
             logger.warning(
                 "scilex_backend_failed",
                 backend=api_name,
-                error=str(api_error),
+                error=redact(str(api_error), self._config),
                 note=(
                     "This backend's results will be absent from the aggregate. "
                     "Other backends are unaffected."
@@ -1081,18 +1539,12 @@ class SciLExAdapter:
 
         config = {}
         for api in apis:
-            api_upper = api.upper()
             scilex_api_name = api_name_map.get(api, api)
-
-            # Try multiple env var naming conventions
-            env_key_prefixed = f"SCILEX_{api_upper}_API_KEY"
-            env_key_direct = f"{api_upper}_API_KEY"
-
-            api_key = (
-                os.environ.get(env_key_prefixed) or
-                os.environ.get(env_key_direct) or
-                self.api_config.get(api, {}).get("api_key")
+            credential = _SCILEX_API_CREDENTIALS.get(api)
+            registry_key = (
+                get_credential(credential, self._config) if credential else None
             )
+            api_key = registry_key or self.api_config.get(api, {}).get("api_key")
 
             if api_key:
                 # F-33: Validate the key before handing it to SciLEx. If the
@@ -1109,9 +1561,16 @@ class SciLExAdapter:
                     config[scilex_api_name] = {"api_key": ""}
                     continue
                 config[scilex_api_name] = {"api_key": api_key}
-                # Log only first/last 4 chars of key for security
-                masked_key = f"{api_key[:4]}...{api_key[-4:]}" if len(api_key) > 8 else "****"
-                logger.info(f"API key configured for {scilex_api_name}", key_mask=masked_key, key_length=len(api_key))
+                logger.debug(
+                    "scilex_api_key_configured",
+                    api=scilex_api_name,
+                    credential=credential,
+                    source=(
+                        credential_source(credential, self._config)
+                        if registry_key
+                        else "api_config"
+                    ),
+                )
             else:
                 # SciLEx ≥ 0.1 reads config[api]["api_key"] unconditionally
                 # (it's wrapped in dict.get(...) on the inside but the outer
@@ -1120,7 +1579,9 @@ class SciLExAdapter:
                 # APIs that genuinely don't need a key (OpenAlex, Arxiv,
                 # PubMed) still work with this.
                 config[scilex_api_name] = {"api_key": ""}
-                logger.debug(f"No API key found for {scilex_api_name}", checked_vars=[env_key_prefixed, env_key_direct])
+                logger.debug(
+                    "scilex_api_key_absent", api=scilex_api_name, credential=credential
+                )
         return config
 
     def _map_dataframe_to_papers(self, df: pd.DataFrame) -> list[Paper]:

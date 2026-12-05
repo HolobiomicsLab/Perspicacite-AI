@@ -3,9 +3,9 @@
 Register at: https://unpaywall.org/products/api
 """
 
-import os
-
 import httpx
+
+from perspicacite.config.credentials import contact_email, redact
 
 from .base import PDFDownloader, logger
 
@@ -21,14 +21,15 @@ async def get_open_access_url(
     Args:
         doi: DOI to lookup
         http_client: Optional HTTP client
-        email: Email for Unpaywall API (required). Uses UNPAYWALL_EMAIL env var or config.
+        email: Email for Unpaywall API (required). Defaults to the registry's
+            contact e-mail (:func:`contact_email`).
 
     Returns:
         OA PDF URL or None
     """
-    # Get email from parameter, env var, or default
+    # Get email from parameter, else the registry's contact e-mail.
     if not email:
-        email = os.getenv("UNPAYWALL_EMAIL")
+        email = contact_email()
     if not email:
         logger.error("unpaywall_no_email", doi=doi)
         return None
@@ -55,7 +56,7 @@ async def get_open_access_url(
         return None
 
     except Exception as e:
-        logger.error("unpaywall_error", doi=doi, error=str(e))
+        logger.error("unpaywall_error", doi=doi, error=redact(str(e)))
         return None
 
     finally:

@@ -12,6 +12,17 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from fastapi import HTTPException
 
+
+@pytest.fixture(autouse=True)
+def _no_pmc_supplementary(monkeypatch):
+    """The supplementary augmentation calls EBI; these tests are offline."""
+    from perspicacite.web.routers import kb as kb_router
+
+    monkeypatch.setattr(
+        kb_router, "_augment_with_pmc_supplementary", AsyncMock(return_value={}),
+    )
+
+
 # ---------------------------------------------------------------------------
 # Helpers: fake dependencies
 # ---------------------------------------------------------------------------

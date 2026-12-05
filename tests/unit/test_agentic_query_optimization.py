@@ -57,6 +57,8 @@ async def test_scilex_search_substitutes_rewritten_query():
         orch._found_papers = []
         orch._accumulate_lit_evidence = MagicMock()
         orch._format_paper_list = MagicMock(return_value="[]")
+        # An empty SciLEx result falls back to OpenAlex: keep it offline.
+        orch._fallback_openalex_search = AsyncMock(return_value="[]")
         # Inject app_state directly (no longer read from global).
         orch.app_state = stub_state
 
@@ -102,6 +104,8 @@ async def test_scilex_search_optimizer_failure_falls_back_to_original():
         orch._found_papers = []
         orch._accumulate_lit_evidence = MagicMock()
         orch._format_paper_list = MagicMock(return_value="[]")
+        # An empty SciLEx result falls back to OpenAlex: keep it offline.
+        orch._fallback_openalex_search = AsyncMock(return_value="[]")
         orch.app_state = stub_state
 
         await orch._scilex_search("original query")
@@ -160,6 +164,8 @@ async def test_scilex_search_forces_optimization_even_when_config_disabled():
         orch._found_papers = []
         orch._accumulate_lit_evidence = MagicMock()
         orch._format_paper_list = MagicMock(return_value="[]")
+        # An empty SciLEx result falls back to OpenAlex: keep it offline.
+        orch._fallback_openalex_search = AsyncMock(return_value="[]")
         orch.app_state = stub_state
 
         await orch._scilex_search("some raw claim text")

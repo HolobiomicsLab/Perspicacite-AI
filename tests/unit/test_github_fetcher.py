@@ -407,16 +407,19 @@ async def test_fetch_clone_invokes_git(tmp_path: Path) -> None:
     assert str(cache_root / sha) in clone_argv
 
 
-async def test_fetch_clone_token_passed_via_extra_header_not_url(
-    tmp_path: Path,
+async def test_fetch_clone_token_passed_via_env_not_argv_or_url(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Tokens MUST be passed via ``git -c http.extraHeader=Authorization: Bearer ...``
-    rather than baked into the clone URL.
+    """The token reaches git only as ``GIT_CONFIG_VALUE_0`` in the child env.
 
-    Baking the token into the URL leaks it on failure: git echoes the
-    URL in stderr (``fatal: unable to access 'https://TOKEN@github.com/...'``),
-    which the fetcher then captures into a ``FetcherError`` message.
+    Never in the clone URL (git echoes it in stderr on failure), never in
+    argv (visible in ``ps``), and in no other environment variable: the
+    registry's own variables (``GITHUB_TOKEN``, other keys) are removed.
     """
+    monkeypatch.delenv("GIT_CONFIG_COUNT", raising=False)
+    monkeypatch.setenv("GITHUB_TOKEN", "ghp_supersecret")
+    monkeypatch.setenv("NCBI_API_KEY", "ncbi-fake-0123456789")
+    monkeypatch.setenv("PERSPICACITE_TEST_PLAIN_VAR", "kept")
 
     sha = "sha-tok"
     cache_root = tmp_path / "cache"
@@ -431,7 +434,7 @@ async def test_fetch_clone_token_passed_via_extra_header_not_url(
             return b"", b""
 
     async def _fake_exec(*args: str, **kwargs: Any) -> _FakeProc:
-        captured.setdefault("calls", []).append(args)
+        captured.setdefault("calls", []).append((args, kwargs))
         if "clone" in args:
             Path(args[-1]).mkdir(parents=True, exist_ok=True)
             (Path(args[-1]) / "README.md").write_text("hi")
@@ -446,20 +449,37 @@ async def test_fetch_clone_token_passed_via_extra_header_not_url(
             RepoRef(org="org", repo="repo", ref="main", subpath=None), sha=sha
         )
 
-    clone_argv = captured["calls"][0]
-    # Token must be in the extraHeader (-c) pair, not in any URL.
-    assert "-c" in clone_argv
-    extra_header_idx = clone_argv.index("-c")
-    assert clone_argv[extra_header_idx + 1] == (
-        "http.extraHeader=Authorization: Bearer ghp_supersecret"
-    )
-    # No clone-argv element may contain the token-in-URL pattern.
+    clone_argv, clone_kwargs = captured["calls"][0]
+    assert "clone" in clone_argv
     for arg in clone_argv:
-        assert "ghp_supersecret@github.com" not in arg, (
-            f"token leaked into clone argv element: {arg!r}"
-        )
-    # The clone URL itself must be plain (no embedded credentials).
+        assert "ghp_supersecret" not in arg, f"token in clone argv: {arg!r}"
+    assert "-c" not in clone_argv
     assert "https://github.com/org/repo.git" in clone_argv
+
+    env = clone_kwargs["env"]
+    assert env["GIT_CONFIG_COUNT"] == "1"
+    assert env["GIT_CONFIG_KEY_0"] == "http.extraHeader"
+    assert env["GIT_CONFIG_VALUE_0"] == "Authorization: Bearer ghp_supersecret"
+    holders = [k for k, v in env.items() if "ghp_supersecret" in v]
+    assert holders == ["GIT_CONFIG_VALUE_0"]
+    assert "GITHUB_TOKEN" not in env
+    assert "NCBI_API_KEY" not in env
+    assert env["PERSPICACITE_TEST_PLAIN_VAR"] == "kept"
+
+
+async def test_fetch_clone_token_appends_to_existing_git_config_env(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A caller's own ``GIT_CONFIG_*`` entries are kept; the header goes after them."""
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", "core.autocrlf")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", "false")
+    fetcher = GitHubFetcher(token="ghp_supersecret", cache_dir=tmp_path / "cache")
+    env = fetcher._git_env()
+    assert env["GIT_CONFIG_COUNT"] == "2"
+    assert env["GIT_CONFIG_VALUE_0"] == "false"
+    assert env["GIT_CONFIG_KEY_1"] == "http.extraHeader"
+    assert env["GIT_CONFIG_VALUE_1"] == "Authorization: Bearer ghp_supersecret"
 
 
 async def test_fetch_clone_no_token_omits_extra_header(tmp_path: Path) -> None:

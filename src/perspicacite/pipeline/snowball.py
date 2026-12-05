@@ -45,6 +45,7 @@ _MAX_VALID_YEAR: int = datetime.now().year + 1
 
 import httpx
 
+from perspicacite.config.credentials import contact_email, openalex_params
 from perspicacite.logging import get_logger
 from perspicacite.models.papers import Author, Paper, PaperSource
 from perspicacite.pipeline.arxiv_ids import parse_arxiv_doi, resolve_arxiv_title
@@ -54,9 +55,10 @@ logger = get_logger("perspicacite.pipeline.snowball")
 
 OPENALEX_BASE = "https://api.openalex.org"
 # OpenAlex enforces a politeness rate cap — they ask you to send a
-# mailto so they can throttle gracefully instead of 429ing. We grab
-# pdf_download.unpaywall_email when available; falls back to a generic
-# UA.
+# mailto so they can throttle gracefully instead of 429ing. Every call
+# goes through ``_oa_get``, which adds the registry's ``openalex_params``
+# (``mailto`` = contact e-mail, ``api_key`` when an OpenAlex key is set);
+# the User-Agent carries the contact too when one is configured.
 DEFAULT_PER_SEED_CAP = 25
 
 
@@ -99,6 +101,24 @@ def _oa_headers(mailto: str | None) -> dict[str, str]:
     if mailto:
         return {"User-Agent": f"Perspicacite/2.0 (mailto:{mailto})"}
     return {"User-Agent": "Perspicacite/2.0"}
+
+
+async def _oa_get(
+    client: httpx.AsyncClient,
+    url: str,
+    *,
+    params: dict[str, Any] | None = None,
+    **kwargs: Any,
+) -> httpx.Response:
+    """GET an OpenAlex URL with the registry's ``mailto`` / ``api_key`` params.
+
+    ``url`` must not carry its own query string: httpx replaces it when
+    ``params`` is passed. Call-specific ``params`` win over the registry's.
+    """
+    merged: dict[str, Any] = {**openalex_params(), **(params or {})}
+    if merged:
+        kwargs["params"] = merged
+    return await client.get(url, **kwargs)
 
 
 def _reconstruct_abstract(inv_index: dict[str, list[int]] | None) -> str | None:
@@ -169,7 +189,8 @@ async def _arxiv_doi_to_seed_work(
     # titles).
     quoted = f'"{title}"'
     try:
-        r = await client.get(
+        r = await _oa_get(
+            client,
             list_url,
             params={"filter": f"title.search:{quoted}", "per-page": "1"},
             headers=headers,
@@ -199,7 +220,7 @@ async def _fetch_seed_work(
     """
     url = f"{OPENALEX_BASE}/works/doi:{doi}"
     try:
-        r = await client.get(url, headers=headers, timeout=20.0)
+        r = await _oa_get(client, url, headers=headers, timeout=20.0)
         if r.status_code == 200:
             return r.json()
         logger.info("snowball_oa_seed_miss", doi=doi, status=r.status_code)
@@ -226,7 +247,7 @@ async def openalex_id_for_doi(
     # Primary: /works/doi:<doi>
     url = f"{OPENALEX_BASE}/works/doi:{doi}"
     try:
-        resp = await client.get(url, headers=headers, timeout=20.0)
+        resp = await _oa_get(client, url, headers=headers, timeout=20.0)
     except httpx.HTTPError as exc:
         logger.warning("snowball_oa_seed_error", doi=doi, error=str(exc))
         return None
@@ -271,7 +292,7 @@ async def _batch_get_works(
             "per-page": "100",
         }
         try:
-            r = await client.get(url, params=params, headers=headers, timeout=30.0)
+            r = await _oa_get(client, url, params=params, headers=headers, timeout=30.0)
             if r.status_code != 200:
                 logger.warning(
                     "snowball_oa_batch_failed",
@@ -315,7 +336,8 @@ async def _fetch_forward_citations(
     cursor = "*"
     while len(out) < max_results:
         try:
-            r = await client.get(
+            r = await _oa_get(
+                client,
                 url,
                 params={
                     "filter": f"cites:{seed_id}",
@@ -459,8 +481,8 @@ async def snowball_expand(
         http_client: Reuse caller's client when present (preserves
             cookies, connection pool). When None we open + close
             our own.
-        mailto: Email for OpenAlex polite-pool UA. Pass
-            ``pdf_download.unpaywall_email``.
+        mailto: Email for the OpenAlex polite-pool UA. Defaults to the
+            registry's contact e-mail (:func:`contact_email`).
 
     Returns:
         Flat list of :class:`ExpansionHit` — caller dedups + filters
@@ -484,7 +506,7 @@ async def snowball_expand(
                     capped=DEFAULT_PER_SEED_CAP)
         max_per_seed = DEFAULT_PER_SEED_CAP
 
-    headers = _oa_headers(mailto)
+    headers = _oa_headers(mailto or contact_email())
     own_client = http_client is None
     client = http_client or httpx.AsyncClient(timeout=30.0, follow_redirects=True)
     hits: list[ExpansionHit] = []
@@ -660,8 +682,7 @@ async def expand_kb_via_citations(
         raise ValueError(f"KB '{kb_name}' not found")
 
     flt = flt or SearchFilter()
-    pdf_cfg = app_state.config.pdf_download
-    mailto = pdf_cfg.unpaywall_email if pdf_cfg else None
+    mailto = contact_email(app_state.config)
 
     # Default seeds: every DOI in the KB.
     if seed_dois is None:

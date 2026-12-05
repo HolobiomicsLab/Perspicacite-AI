@@ -11,9 +11,10 @@ from tenacity import (
     wait_exponential,
 )
 
+from perspicacite.config.credentials import get_credential
 from perspicacite.config.schema import LLMConfig, LLMProviderConfig
 from perspicacite.llm.cache import LLMResponseCache, build_cache_key
-from perspicacite.logging import get_logger
+from perspicacite.logging import get_logger, install_redaction_filter
 
 logger = get_logger("perspicacite.llm")
 
@@ -83,10 +84,27 @@ except Exception:  # pragma: no cover — litellm is a hard dep
     pass
 _stdlib_logging.getLogger("LiteLLM").setLevel(_stdlib_logging.ERROR)
 _stdlib_logging.getLogger("litellm").setLevel(_stdlib_logging.ERROR)
+# LiteLLM's loggers ("LiteLLM", "LiteLLM Router", "LiteLLM Proxy") own
+# their handlers; the import above just created them.
+install_redaction_filter()
 
 # Global LiteLLM timeout fallback (Issue 1 — three-tier policy).
 # Overridden by llm.default_timeout_s in config, or by timeout= kwarg per call.
 DEFAULT_LLM_TIMEOUT_S: float = 60.0
+
+
+def _minimax_api_key() -> str:
+    """The MiniMax key from the credential registry (env, then keys.minimax).
+
+    Raises:
+        ValueError: when no source holds the key.
+    """
+    key = get_credential("minimax")
+    if not key:
+        raise ValueError(
+            "MINIMAX_API_KEY environment variable not set (nor keys.minimax in config.yml)"
+        )
+    return key
 
 
 def _maybe_wrap_error(exc: Exception, provider: str) -> Exception:
@@ -503,6 +521,8 @@ class AsyncLLMClient:
             litellm.set_verbose = False
             litellm.drop_params = True  # Drop unsupported params
             self._litellm = litellm
+            # In case the first import happened here, after other setup.
+            install_redaction_filter()
         return self._litellm
 
     def _get_provider_config(self, provider: str) -> LLMProviderConfig:
@@ -699,12 +719,9 @@ class AsyncLLMClient:
             # Consider using DeepSeek or other providers as alternative
             # Special handling for Minimax (Anthropic-compatible API via LiteLLM)
             if provider == "minimax":
-                import os
                 # For Minimax, use standard acompletion with api_base
                 # Model format: minimax/MiniMax-M2.7 (or just MiniMax-M2.7 with custom api_base)
-                minimax_api_key = os.environ.get("MINIMAX_API_KEY")
-                if not minimax_api_key:
-                    raise ValueError("MINIMAX_API_KEY environment variable not set")
+                minimax_api_key = _minimax_api_key()
 
                 t0 = time.monotonic()
                 response = await litellm.acompletion(
@@ -894,11 +911,8 @@ class AsyncLLMClient:
             # TODO: Minimax implementation needs fixes
             # Special handling for Minimax
             if provider == "minimax":
-                import os
                 # Use standard acompletion with api_base for streaming
-                minimax_api_key = os.environ.get("MINIMAX_API_KEY")
-                if not minimax_api_key:
-                    raise ValueError("MINIMAX_API_KEY environment variable not set")
+                minimax_api_key = _minimax_api_key()
 
                 t0 = time.monotonic()
                 stream = await litellm.acompletion(

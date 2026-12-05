@@ -1,0 +1,56 @@
+cff-version: 1.2.0
+message: "If you use Perspicacité, please cite it using the metadata below."
+type: software
+title: "Perspicacité: AI-powered scientific literature research assistant"
+abstract: >-
+  Perspicacité is a local-first research assistant for scientific literature.
+  It searches academic databases, builds knowledge bases from BibTeX, DOIs,
+  Zotero and local documents, and answers research questions with six
+  retrieval-augmented generation modes. It runs as a web app, a REST API and
+  an MCP server for AI agents.
+version: 2.1.0
+date-released: 2026-11-27
+license: Apache-2.0
+doi: 10.5281/zenodo.24627158
+identifiers:
+  - type: doi
+    value: 10.5281/zenodo.24627158
+    description: "Concept DOI: all versions, resolves to the latest release"
+  - type: doi
+    value: 10.5281/zenodo.24627159
+    description: "Version 2.1.0"
+repository-code: "https://github.com/HolobiomicsLab/Perspicacite-AI"
+keywords:
+  - scientific literature
+  - retrieval-augmented generation
+  - knowledge base
+  - model context protocol
+  - research assistant
+authors:
+  - given-names: Lucas
+    family-names: Pradi
+    orcid: "https://orcid.org/0009-0003-8641-6268"
+    affiliation: "Université Côte d'Azur, CNRS, Institut de Chimie de Nice, Nice, France"
+  - given-names: Matthieu
+    family-names: Feraud
+    orcid: "https://orcid.org/0009-0001-5496-6690"
+    affiliation: "Université Côte d'Azur, CNRS, Institut de Chimie de Nice, Nice, France"
+  - given-names: Yousouf
+    family-names: Taghzouti
+    orcid: "https://orcid.org/0000-0003-4509-9537"
+    affiliation: "Université Côte d'Azur, Inria, CNRS, I3S, Sophia Antipolis, France"
+  - given-names: Madina
+    family-names: Bekbergenova
+    affiliation: "Université Côte d'Azur, CNRS, Institut de Chimie de Nice, Nice, France"
+  - given-names: Benjamin
+    family-names: Navet
+    orcid: "https://orcid.org/0009-0005-8523-0941"
+    affiliation: "Université Côte d'Azur, Inria, CNRS, I3S, Sophia Antipolis, France"
+  - given-names: Tao
+    family-names: Jiang
+    orcid: "https://orcid.org/0000-0002-5293-3916"
+    affiliation: "Université Côte d'Azur, CNRS, Institut de Chimie de Nice, Nice, France"
+  - given-names: Louis-Félix
+    family-names: Nothias
+    orcid: "https://orcid.org/0000-0001-6711-6719"
+    affiliation: "Université Côte d'Azur, CNRS, Institut de Chimie de Nice, Nice, France"

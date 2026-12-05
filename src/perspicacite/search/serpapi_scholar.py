@@ -12,14 +12,15 @@ existing Playwright provider (which itself falls back to OpenRouter/Exa).
 
 from __future__ import annotations
 
-import os
 import re
 from typing import Any, ClassVar
 
 import httpx
 
+from perspicacite.config.credentials import redact
 from perspicacite.logging import get_logger
 from perspicacite.models.papers import Author, Paper, PaperSource
+from perspicacite.search._credentials import resolve_credential
 
 logger = get_logger("perspicacite.search.serpapi_scholar")
 
@@ -39,12 +40,9 @@ class SerpApiScholarProvider:
     retry: ClassVar[int] = 1
 
     def __init__(self, api_key: str = "") -> None:
-        self._api_key = (
-            api_key
-            or os.getenv("SERPAPI_API_KEY")
-            or os.getenv("SERPAPI_KEY")
-            or ""
-        ).strip()
+        # Registry order: SERPAPI_API_KEY / SERPAPI_KEY env > ``api_key`` (the
+        # caller's config value) > keys.serpapi > google_scholar.serpapi_api_key.
+        self._api_key = resolve_credential("serpapi", api_key)
 
     @property
     def available(self) -> bool:
@@ -80,8 +78,10 @@ class SerpApiScholarProvider:
                 resp.raise_for_status()
                 data = resp.json()
             except Exception as exc:
+                # httpx's HTTPStatusError text carries the request URL,
+                # api_key=<key> included.
                 logger.warning(
-                    "serpapi_scholar_error", error=str(exc), query=query[:80]
+                    "serpapi_scholar_error", error=redact(str(exc)), query=query[:80]
                 )
                 return []
 
@@ -192,7 +192,7 @@ class GoogleScholarChainProvider:
                 logger.warning(
                     "google_scholar_backend_failed",
                     backend=type(backend).__name__,
-                    error=str(exc),
+                    error=redact(str(exc)),
                 )
                 continue
             if papers:

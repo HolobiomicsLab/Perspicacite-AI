@@ -253,11 +253,11 @@ All capabilities are exposed through three co-equal interfaces:
 - **MCP server** (32 tools) — native integration for Mimosa-AI, Claude Code, Codex,
   SmolAgents, and any future MCP-compatible agent. Runs at `http://localhost:8000/mcp`
   by default using the streamable-HTTP transport. See
-  [`docs/reference/mcp-tools.md`](reference/mcp-tools.md) for the full tool catalog.
+  [`docs/reference/mcp-tools.md`](../reference/mcp-tools.md) for the full tool catalog.
 - **REST API** — JSON API with SSE streaming for async jobs. See
-  [`docs/reference/rest-api.md`](reference/rest-api.md).
+  [`docs/reference/rest-api.md`](../reference/rest-api.md).
 - **CLI** — all subcommands available for scripted pipelines. See
-  [`docs/reference/cli.md`](reference/cli.md).
+  [`docs/reference/cli.md`](../reference/cli.md).
 
 ---
 
@@ -289,10 +289,10 @@ Interop is always preferred over duplication.
 
 ## 6. Roadmap Pointers
 
-Active design work lives in [`docs/superpowers/plans/`](superpowers/plans/) —
+Active design work lives in [`docs/superpowers/plans/`](../superpowers/plans/) —
 these are implementation plans, each tied to a specific feature and tracked through
 execution. Accepted-but-not-yet-implemented designs live in
-[`docs/superpowers/specs/`](superpowers/specs/).
+[`docs/superpowers/specs/`](../superpowers/specs/).
 
 **Recent landmarks (2026-05-15):**
 
@@ -301,14 +301,14 @@ execution. Accepted-but-not-yet-implemented designs live in
   `SEMANTIC_SCHOLAR` alongside the legacy values (`BIBTEX`, `LOCAL`,
   `CITATION_FOLLOW`). The generic `WEB_SEARCH` value is kept for backward
   compatibility but is no longer the default for any ingestion path. See
-  [`docs/reference/paper-source-enum.md`](reference/paper-source-enum.md).
+  [`docs/reference/paper-source-enum.md`](../reference/paper-source-enum.md).
 
 - **Semantic Scholar fallback cite-graph** — the snowball walker now auto-detects
   arXiv-seeded papers and fires a parallel SS forward+backward walk. The two streams
   are merged and deduplicated before the filter stage. For the representative RAG
   paper tested (arXiv:2005.11401), OpenAlex returned 18 forward citations;
   the combined path returned 43. See
-  [`docs/concepts/citation-graph.md`](concepts/citation-graph.md) for the full design.
+  [`docs/concepts/citation-graph.md`](../concepts/citation-graph.md) for the full design.
 
 Planned work visible in `docs/superpowers/plans/` as of this writing includes:
 budget caps and checkpoint/resume for long synthesis runs; multimodal capsule

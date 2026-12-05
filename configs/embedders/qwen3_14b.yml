@@ -7,7 +7,8 @@
 #   ollama pull qwen3:14b
 #   /opt/homebrew/opt/ollama/bin/ollama serve   (or brew services start ollama)
 #
-# Launch:
+# Launch (OPENAI_API_KEY is for the text-embedding-3-large embedder; the
+# Ollama LLM needs no key; the key can live in .env instead):
 #   OPENAI_API_KEY=$OPENAI_API_KEY uv run perspicacite -c configs/embedders/qwen3_14b.yml serve
 #
 # Thinking mode: Qwen3 supports /think ... /no_think tokens.

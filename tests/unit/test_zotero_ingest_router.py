@@ -53,7 +53,11 @@ def test_plan_returns_plan_when_enabled(monkeypatch):
             item_count=1, with_doi_count=1, with_pdf_count=0, with_notes_count=0,
         )]
 
+    async def _library_name(self):
+        return "Library"
+
     monkeypatch.setattr(zi, "plan_kbs_from_zotero", _plan)
+    monkeypatch.setattr(zi.ZoteroClient, "get_library_name", _library_name)
     client = TestClient(fastapi_app)
     r = client.get("/api/zotero/plan")
     assert r.status_code == 200

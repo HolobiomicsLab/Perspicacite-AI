@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" role="img" aria-labelledby="title">
+  <title id="title">Perspicacité refined sun mark</title>
+  <rect width="128" height="128" rx="28" fill="#0a2238"/>
+  <circle cx="64" cy="63.5" r="23.25" fill="#f4c542"/>
+  <g fill="none" stroke="#f4c542" stroke-width="6.5" stroke-linecap="round">
+    <path d="M64 18.5v12.25M64 96.25v12.25M19 63.5h12.25M96.75 63.5H109"/>
+    <path d="M32.2 31.7l8.65 8.65M87.15 86.3l8.65 8.65M32.2 95.3l8.65-8.65M87.15 40.7l8.65-8.65"/>
+  </g>
+</svg>

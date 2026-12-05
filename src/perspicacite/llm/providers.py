@@ -1,8 +1,12 @@
 """LLM provider registry and utilities."""
 
-import os
 from typing import Any
 
+from perspicacite.config.credentials import (
+    LLM_PROVIDER_CREDENTIALS,
+    env_names,
+    get_credential,
+)
 from perspicacite.logging import get_logger
 
 logger = get_logger("perspicacite.llm.providers")
@@ -17,7 +21,6 @@ PROVIDER_REGISTRY: dict[str, dict[str, Any]] = {
             "claude-3-sonnet-20240229",
             "claude-3-haiku-20240307",
         ],
-        "env_key": "ANTHROPIC_API_KEY",
         "supports_streaming": True,
         "supports_tools": True,
         "max_tokens": 4096,
@@ -30,7 +33,6 @@ PROVIDER_REGISTRY: dict[str, dict[str, Any]] = {
             "gpt-4",
             "gpt-3.5-turbo",
         ],
-        "env_key": "OPENAI_API_KEY",
         "supports_streaming": True,
         "supports_tools": True,
         "max_tokens": 4096,
@@ -40,7 +42,6 @@ PROVIDER_REGISTRY: dict[str, dict[str, Any]] = {
             "deepseek-chat",
             "deepseek-reasoner",
         ],
-        "env_key": "DEEPSEEK_API_KEY",
         "supports_streaming": True,
         "supports_tools": False,
         "max_tokens": 4096,
@@ -51,7 +52,6 @@ PROVIDER_REGISTRY: dict[str, dict[str, Any]] = {
             "gemini-1.5-flash",
             "gemini-1.0-pro",
         ],
-        "env_key": "GOOGLE_API_KEY",
         "supports_streaming": True,
         "supports_tools": True,
         "max_tokens": 4096,
@@ -108,6 +108,38 @@ PROVIDER_REGISTRY: dict[str, dict[str, Any]] = {
 }
 
 
+def _attach_credentials() -> None:
+    """Fill ``credential`` and ``env_key`` from the credential registry.
+
+    The provider -> key mapping lives in one place,
+    ``credentials.LLM_PROVIDER_CREDENTIALS``; ``env_key`` is the canonical
+    env name of that entry (aliases are accepted too). Providers with no
+    entry (ollama, the agent CLIs) need no key.
+    """
+    for provider, info in PROVIDER_REGISTRY.items():
+        credential = LLM_PROVIDER_CREDENTIALS.get(provider)
+        info["credential"] = credential
+        info["env_key"] = env_names(credential)[0] if credential else None
+
+
+_attach_credentials()
+
+
+def provider_key_set(provider: str, config: Any = None) -> bool:
+    """Whether ``provider``'s API key resolves (env, ``keys.<name>``, legacy).
+
+    Args:
+        provider: LLM provider name (``anthropic``, ``gemini``, ...).
+        config: Config to resolve against; None means the active config.
+
+    Returns:
+        True when the key is set; False when it is unset or the provider
+        has no registry credential.
+    """
+    credential = LLM_PROVIDER_CREDENTIALS.get(provider)
+    return bool(credential and get_credential(credential, config))
+
+
 def get_available_providers() -> list[str]:
     """
     Get list of providers that have API keys configured.
@@ -116,9 +148,8 @@ def get_available_providers() -> list[str]:
         List of provider names
     """
     available = []
-    for provider, config in PROVIDER_REGISTRY.items():
-        env_key = config.get("env_key")
-        if env_key is None or os.environ.get(env_key):
+    for provider, info in PROVIDER_REGISTRY.items():
+        if info.get("credential") is None or provider_key_set(provider):
             available.append(provider)
     return available
 
@@ -155,12 +186,13 @@ def validate_provider_config(provider: str, model: str) -> None:
 
     provider_config = PROVIDER_REGISTRY[provider]
 
-    # Check API key
-    env_key = provider_config.get("env_key")
-    if env_key and not os.environ.get(env_key):
+    # Check API key (env aliases, then keys.<name> in config.yml)
+    credential = provider_config.get("credential")
+    if credential and not provider_key_set(provider):
         raise ValueError(
             f"API key not configured for {provider}. "
-            f"Set {env_key} environment variable."
+            f"Set {provider_config['env_key']} environment variable "
+            f"(or keys.{credential} in config.yml)."
         )
 
     # Check model. For subprocess agent CLIs we can't enumerate every
@@ -274,18 +306,17 @@ def check_all_providers() -> dict[str, dict[str, Any]]:
         Dict mapping provider name to status info
     """
     results = {}
-    for provider, config in PROVIDER_REGISTRY.items():
-        env_key = config.get("env_key")
-        api_key_set = env_key is not None and bool(os.environ.get(env_key))
-        no_key_needed = env_key is None
+    for provider, info in PROVIDER_REGISTRY.items():
+        no_key_needed = info.get("credential") is None
+        api_key_set = not no_key_needed and provider_key_set(provider)
 
         results[provider] = {
             "configured": api_key_set or no_key_needed,
-            "api_key_env": env_key,
+            "api_key_env": info.get("env_key"),
             "api_key_set": api_key_set,
-            "models": config["models"],
-            "supports_streaming": config["supports_streaming"],
-            "supports_tools": config["supports_tools"],
+            "models": info["models"],
+            "supports_streaming": info["supports_streaming"],
+            "supports_tools": info["supports_tools"],
         }
 
     return results

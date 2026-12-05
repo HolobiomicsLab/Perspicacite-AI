@@ -6,6 +6,7 @@ import asyncio
 import time
 from typing import TYPE_CHECKING, Any
 
+from perspicacite.config.credentials import contact_email, get_credential
 from perspicacite.logging import get_logger
 from perspicacite.search.domain_classifier import DomainClassifier
 
@@ -14,21 +15,23 @@ if TYPE_CHECKING:
 
 logger = get_logger("perspicacite.search.domain_aggregator")
 
-_OBVIOUS_PLACEHOLDERS = {
-    "", "user@example.com", "you@example.com",
-    "your.email@domain.com", "email@example.com", "test@test.com",
-}
-
 # SciLEx's own collection deadline must land inside the provider timeout that
 # wraps it, or asyncio.wait_for cancels the call and the partial results it
 # was meant to preserve are discarded anyway.
 _SCILEX_DEADLINE_FRACTION = 0.8
 
-# Sub-provider names SciLEx dispatches to internally, so a filter naming any of
-# them must keep SciLEx in the fan-out and be forwarded down to it.
+# Sub-provider names SciLEx dispatches to internally. Exact standalone provider
+# matches take precedence; SciLEx is the fallback for names without one.
 _SCILEX_SUB_PROVIDERS = frozenset({
-    "arxiv", "crossref", "pubmed", "semantic_scholar", "openalex",
+    "arxiv", "dblp", "pubmed", "semantic_scholar", "openalex",
 })
+
+# Public database names need not equal the implementation slot name.
+_PROVIDER_NAME_ALIASES = {"dblp": "dblp_sparql"}
+
+# SciLEx's default fan-out minus PubMed. Use this when the standalone PubMed
+# provider is selected so one search never sends the same query to PubMed twice.
+_SCILEX_DEFAULT_APIS_WITH_DIRECT_PUBMED = ("openalex", "semantic_scholar")
 
 
 class ProviderHealthTracker:
@@ -92,6 +95,7 @@ class DomainAwareAggregator:
         self._max_per = max_results_per_provider
         self._classifier = DomainClassifier()
         self._health = ProviderHealthTracker()
+        self.last_warnings: list[dict[str, Any]] = []
 
     @property
     def available(self) -> bool:
@@ -108,12 +112,66 @@ class DomainAwareAggregator:
         domain_set = set(domains)
         selected = []
         for p in self._providers:
+            if getattr(p, "opt_in", False):
+                # Opt-in providers (small paid/free quotas) run only when named.
+                continue
             p_domains = set(getattr(p, "domains", ["general"]))
             if "general" in p_domains or p_domains & domain_set:
                 name = getattr(p, "name", repr(p))
                 if self._health.is_available(name):
                     selected.append(p)
         return selected
+
+    def _select_requested_providers(
+        self,
+        requested_names: list[str],
+    ) -> tuple[list[Any], list[str], list[str]]:
+        """Resolve an explicit database filter without domain-based fallback.
+
+        Returns selected providers, SciLEx sub-APIs, and unavailable names.
+        An exact provider (including a declared alias) wins over SciLEx so a
+        database is queried through only one path.
+        """
+        requested = list(dict.fromkeys(requested_names))
+        selected: list[Any] = []
+        selected_ids: set[int] = set()
+        scilex_apis: list[str] = []
+        unavailable: list[str] = []
+
+        def add_provider(provider: Any) -> None:
+            if id(provider) not in selected_ids:
+                selected.append(provider)
+                selected_ids.add(id(provider))
+
+        for database in requested:
+            provider_name = _PROVIDER_NAME_ALIASES.get(database, database)
+            exact = [
+                provider
+                for provider in self._providers
+                if getattr(provider, "name", "") == provider_name
+                and self._health.is_available(provider_name)
+            ]
+            if exact:
+                for provider in exact:
+                    add_provider(provider)
+                continue
+
+            scilex = next(
+                (
+                    provider
+                    for provider in self._providers
+                    if getattr(provider, "name", "") == "scilex"
+                    and self._health.is_available("scilex")
+                ),
+                None,
+            )
+            if database in _SCILEX_SUB_PROVIDERS and scilex is not None:
+                add_provider(scilex)
+                scilex_apis.append(database)
+            else:
+                unavailable.append(database)
+
+        return selected, scilex_apis, unavailable
 
     async def _call_provider(
         self,
@@ -184,29 +242,43 @@ class DomainAwareAggregator:
         else:
             selected_names = None
 
-        domains = self._classifier.classify(query)
-        providers = self._select_providers(domains)
+        self.last_warnings = []
+        scilex_apis: list[str] | None = None
+        if selected_names is not None:
+            providers, scilex_apis, unavailable = self._select_requested_providers(
+                selected_names
+            )
+            if unavailable:
+                self.last_warnings.append(
+                    {
+                        "kind": "requested_databases_unavailable",
+                        "databases": unavailable,
+                        "advice": (
+                            "These explicitly requested databases are unknown, "
+                            "not configured, or currently unavailable. No fallback "
+                            "databases were substituted."
+                        ),
+                    }
+                )
+                logger.warning(
+                    "requested_databases_unavailable",
+                    databases=unavailable,
+                )
+        else:
+            domains = self._classifier.classify(query)
+            providers = self._select_providers(domains)
 
         if not providers:
-            logger.warning("no_providers_selected", query=query[:80], domains=domains)
+            logger.warning(
+                "no_providers_selected",
+                query=query[:80],
+                databases=selected_names,
+            )
             return []
 
-        # When a databases filter is supplied, narrow the provider fan-out
-        # to providers whose ``name`` is in the requested set. SciLEx is
-        # always retained when any name in the filter is a SciLEx
-        # sub-provider, since SciLEx itself dispatches to those.
-        if selected_names:
-            requested = set(selected_names)
-            wants_scilex_sub = bool(requested & _SCILEX_SUB_PROVIDERS)
-            filtered_providers = []
-            for p in providers:
-                name = getattr(p, "name", "")
-                if name in requested:
-                    filtered_providers.append(p)
-                elif name == "scilex" and wants_scilex_sub:
-                    filtered_providers.append(p)
-            if filtered_providers:
-                providers = filtered_providers
+        has_direct_pubmed = any(
+            getattr(provider, "name", "") == "pubmed" for provider in providers
+        )
 
         tasks = []
         for p in providers:
@@ -225,33 +297,34 @@ class DomainAwareAggregator:
                 extra["collect_deadline_s"] = (
                     self._tier_timeout(tier) * _SCILEX_DEADLINE_FRACTION
                 )
-                if selected_names:
-                    # Forward only the names SciLEx itself dispatches to.
-                    sx_apis = [n for n in selected_names if n in _SCILEX_SUB_PROVIDERS]
-                    if sx_apis:
-                        extra["apis"] = sx_apis
+                if scilex_apis:
+                    extra["apis"] = scilex_apis
+                elif has_direct_pubmed:
+                    extra["apis"] = list(_SCILEX_DEFAULT_APIS_WITH_DIRECT_PUBMED)
             tasks.append(
                 self._call_provider(
                     p,
                     query=query,
                     max_results=self._max_per,
-                    # Year bounds are enforced post-merge on each paper's ``year`` rather
-                    # than forwarded here: a year window makes SciLEx fan out into one
-                    # query per year (26y x N APIs), blowing the per-provider timeout
-                    # budget and returning [] — so an in-range request paradoxically
-                    # yielded zero hits. Fetching on the fast (no-year) path and filtering
-                    # the merged results is provider-independent and correct.
-                    year_min=None,
-                    year_max=None,
+                    # SciLEx now bounds no-year fan-out and caps arXiv inside
+                    # its deadline, so explicit bounds can retain their intended
+                    # provider-side semantics. The post-merge filter below remains
+                    # a defense for providers that ignore these arguments.
+                    year_min=year_min,
+                    year_max=year_max,
                     extra_kwargs=extra,
                 )
             )
 
         results_per_provider: list[list[Paper]] = await asyncio.gather(*tasks)
 
-        # Annotate each paper with the name of its source provider.
+        # Annotate each paper with the name of its source provider, and surface
+        # provider-level refusals (quota, auth) that come back as an empty list.
         for p, papers in zip(providers, results_per_provider, strict=True):
             provider_name = getattr(p, "name", "unknown")
+            provider_warning = getattr(p, "last_warning", None)
+            if isinstance(provider_warning, dict) and provider_warning:
+                self.last_warnings.append({"database": provider_name, **provider_warning})
             for paper in papers:
                 if provider_name not in paper.discovery_sources:
                     paper.discovery_sources.append(provider_name)
@@ -296,7 +369,7 @@ def build_aggregator(config: Any) -> DomainAwareAggregator:
     search_cfg = getattr(config, "search", None)
     enabled_raw: list[str] = getattr(search_cfg, "enabled_providers", []) or []
     enabled: set[str] = set(enabled_raw) if enabled_raw else {
-        "scilex", "pubmed", "europepmc", "pubchem", "core", "inspire", "ads"
+        "scilex", "pubmed", "europepmc", "pubchem", "core", "inspire", "ads", "valency"
     }
     timeout = float(getattr(search_cfg, "provider_timeout_s", 20.0))
     max_per = int(getattr(search_cfg, "max_results_per_provider", 25))
@@ -313,14 +386,26 @@ def build_aggregator(config: Any) -> DomainAwareAggregator:
     if "-pubmed" not in enabled_raw:
         try:
             from perspicacite.search.pubmed import PubMedSearchAdapter
-            pdf_cfg = getattr(config, "pdf_download", None)
-            email = getattr(pdf_cfg, "unpaywall_email", "") or ""
-            if email and email.strip().lower() not in _OBVIOUS_PLACEHOLDERS:
-                providers.append(PubMedSearchAdapter(email=email))
+
+            # contact_email() is the one placeholder check: empty and
+            # placeholder addresses come back as None and PubMed is skipped.
+            email = contact_email(config)
+            if email:
+                ncbi_api_key = get_credential("ncbi", config)
+                logger.debug(
+                    "build_aggregator_pubmed_api_key",
+                    configured=bool(ncbi_api_key),
+                )
+                providers.append(
+                    PubMedSearchAdapter(email=email, api_key=ncbi_api_key)
+                )
             else:
                 logger.info(
                     "build_aggregator_pubmed_skipped_no_email",
-                    hint="set pdf_download.unpaywall_email to a real address",
+                    hint=(
+                        "set keys.contact_email (or PERSPICACITE_CONTACT_EMAIL) "
+                        "to a real address"
+                    ),
                 )
         except Exception as exc:
             logger.warning("build_aggregator_pubmed_unavailable", error=str(exc))
@@ -344,8 +429,9 @@ def build_aggregator(config: Any) -> DomainAwareAggregator:
     if "core" in enabled:
         try:
             from perspicacite.search.core_search import CORESearchProvider
-            core_key = getattr(search_cfg, "core_api_key", "") or ""
-            providers.append(CORESearchProvider(api_key=core_key or None))
+            providers.append(
+                CORESearchProvider(api_key=get_credential("core", config))
+            )
         except Exception as exc:
             logger.warning("build_aggregator_core_unavailable", error=str(exc))
 
@@ -359,7 +445,7 @@ def build_aggregator(config: Any) -> DomainAwareAggregator:
     if "ads" in enabled:
         try:
             from perspicacite.search.ads_search import ADSSearchProvider
-            ads_key = getattr(search_cfg, "ads_api_key", "") or ""
+            ads_key = get_credential("ads", config)
             if ads_key:
                 providers.append(ADSSearchProvider(api_key=ads_key))
             else:
@@ -367,12 +453,30 @@ def build_aggregator(config: Any) -> DomainAwareAggregator:
         except Exception as exc:
             logger.warning("build_aggregator_ads_unavailable", error=str(exc))
 
+    if "-valency" not in enabled_raw:
+        # Opt-in: registered whenever a token exists (even with an explicit
+        # ``enabled_providers`` list), but queried only when ``databases`` names
+        # it (the free tier is about 100 calls a day). ``"-valency"`` turns it off.
+        try:
+            from perspicacite.search.valency_search import ValencySearchProvider
+
+            valency = ValencySearchProvider(api_key=get_credential("valency", config) or None)
+            if valency.available:
+                providers.append(valency)
+            else:
+                logger.info("build_aggregator_valency_skipped_no_key")
+        except Exception as exc:
+            logger.warning("build_aggregator_valency_unavailable", error=str(exc))
+
     if "pubchem" in enabled:
         try:
             from perspicacite.search.pubchem_search import PubChemSearchProvider
-            pdf_cfg = getattr(config, "pdf_download", None)
-            email = getattr(pdf_cfg, "unpaywall_email", "") or ""
-            providers.append(PubChemSearchProvider(ncbi_email=email or None))
+            providers.append(
+                PubChemSearchProvider(
+                    ncbi_email=contact_email(config),
+                    ncbi_api_key=get_credential("ncbi", config),
+                )
+            )
         except Exception as exc:
             logger.warning("build_aggregator_pubchem_unavailable", error=str(exc))
 
@@ -394,7 +498,7 @@ def build_aggregator(config: Any) -> DomainAwareAggregator:
                 # SerpApi outage / quota exhaustion still returns Scholar hits.
                 _backends: list[Any] = []
                 _serp = SerpApiScholarProvider(
-                    api_key=str(getattr(scholar_cfg, "serpapi_api_key", "") or "")
+                    api_key=get_credential("serpapi", config) or ""
                 )
                 if _serp.available:
                     _backends.append(_serp)
@@ -412,9 +516,7 @@ def build_aggregator(config: Any) -> DomainAwareAggregator:
                     openrouter_fallback_enabled=bool(
                         getattr(scholar_cfg, "openrouter_fallback_enabled", False)
                     ),
-                    openrouter_api_key=str(
-                        getattr(scholar_cfg, "openrouter_api_key", "")
-                    ),
+                    openrouter_api_key=get_credential("openrouter", config) or "",
                     openrouter_fallback_model=str(
                         getattr(scholar_cfg, "openrouter_fallback_model",
                                 "deepseek/deepseek-chat")

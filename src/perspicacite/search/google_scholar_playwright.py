@@ -314,6 +314,12 @@ class GoogleScholarPlaywrightProvider:
         self._openrouter_model = openrouter_fallback_model
         self._openrouter_domains = openrouter_fallback_domains
 
+    def _resolve_openrouter_key(self) -> str:
+        """OpenRouter key: env > the configured key > keys.openrouter > legacy."""
+        from perspicacite.search.openrouter_fallback import _resolve_api_key
+
+        return _resolve_api_key(self._openrouter_api_key)
+
     async def search(
         self,
         query: str,
@@ -328,14 +334,19 @@ class GoogleScholarPlaywrightProvider:
         # round-trip. We still fall through to Playwright if OpenRouter
         # returns nothing or isn't enabled, so behaviour stays "Scholar
         # answers something" rather than "OpenRouter failed, give up".
-        if self._openrouter_enabled and self._openrouter_api_key:
+        # Resolved at call time through the registry, so a key held only in
+        # OPENROUTER_API_KEY (or OR_API_KEY) reaches the fallback too.
+        openrouter_key = (
+            self._resolve_openrouter_key() if self._openrouter_enabled else ""
+        )
+        if openrouter_key:
             try:
                 from perspicacite.search.openrouter_fallback import (
                     openrouter_academic_search,
                 )
                 papers = await openrouter_academic_search(
                     query,
-                    api_key=self._openrouter_api_key,
+                    api_key=openrouter_key,
                     model=self._openrouter_model,
                     max_results=max_results,
                     allowed_domains=self._openrouter_domains,

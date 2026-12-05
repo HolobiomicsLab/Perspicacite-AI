@@ -27,7 +27,13 @@ async def test_build_kbs_from_zotero_plan_only(monkeypatch):
             )
         ]
 
+    async def _library_name(self):
+        return "Library"
+
+    from perspicacite.integrations.zotero import ZoteroClient
+
     monkeypatch.setattr(zi, "plan_kbs_from_zotero", _plan)
+    monkeypatch.setattr(ZoteroClient, "get_library_name", _library_name)
     fake_state = SimpleNamespace(
         config=SimpleNamespace(
             zotero=SimpleNamespace(

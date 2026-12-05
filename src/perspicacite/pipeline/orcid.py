@@ -20,6 +20,7 @@ from pathlib import Path
 
 import httpx
 
+from perspicacite.config.credentials import openalex_params, redact
 from perspicacite.logging import get_logger
 
 logger = get_logger("perspicacite.pipeline.orcid")
@@ -188,12 +189,17 @@ class AuthorResolver:
             + "?search=" + urllib.parse.quote(name)
             + "&per_page=5"
         )
+        # Registry mailto / api_key; the URL may carry the key, so errors
+        # are logged through redact().
+        auth = openalex_params()
+        if auth:
+            url += "&" + urllib.parse.urlencode(auth)
         try:
             resp = await self._http_get(url)
         except Exception as exc:
             logger.warning(
                 "orcid_resolver_http_failed",
-                name=name, error=str(exc), error_type=type(exc).__name__,
+                name=name, error=redact(str(exc)), error_type=type(exc).__name__,
             )
             return None
         if resp.status_code != 200:

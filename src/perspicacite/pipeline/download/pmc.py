@@ -20,10 +20,12 @@ import json
 import time
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlencode
 from xml.etree import ElementTree
 
 import httpx
 
+from perspicacite.config.credentials import contact_email, get_credential, redact
 from perspicacite.logging import get_logger
 
 from .rate_limit import RateLimited, polite_get
@@ -129,17 +131,22 @@ def _efetch_xml_url(pmcid: str) -> str:
 
     Unlike the OA S3 bucket, efetch serves the full JATS for individual
     retrieval even when the article is outside the OA bulk subset (author
-    manuscripts, "restricted-by pmc"). Includes ``tool`` and an optional
-    ``NCBI_API_KEY`` for polite, higher-quota access.
+    manuscripts, "restricted-by pmc"). Includes ``tool``, plus the contact
+    ``email`` and the NCBI ``api_key`` from the credential registry when set,
+    for polite, higher-quota access. The URL carries the key: log it only
+    through :func:`redact`.
     """
-    import os
-
     numeric = pmcid[3:] if pmcid.upper().startswith("PMC") else pmcid
-    url = f"{_EFETCH_BASE}?db=pmc&id={numeric}&rettype=xml&tool=perspicacite"
-    api_key = os.environ.get("NCBI_API_KEY")
+    params: dict[str, str] = {
+        "db": "pmc", "id": numeric, "rettype": "xml", "tool": "perspicacite",
+    }
+    email = contact_email()
+    if email:
+        params["email"] = email
+    api_key = get_credential("ncbi")
     if api_key:
-        url += f"&api_key={api_key}"
-    return url
+        params["api_key"] = api_key
+    return f"{_EFETCH_BASE}?{urlencode(params)}"
 
 
 # ---------------------------------------------------------------------------
@@ -739,7 +746,7 @@ async def get_fulltext_from_pmc(
         # serves the full JATS for individual retrieval, in the same format
         # the extractors above already understand.
         efetch_url = _efetch_xml_url(pmcid)
-        logger.info("pmc_efetch_try_xml", doi=clean, pmcid=pmcid, url=efetch_url)
+        logger.info("pmc_efetch_try_xml", doi=clean, pmcid=pmcid, url=redact(efetch_url))
         try:
             r_ef = await client.get(efetch_url, headers={"Accept": "application/xml"})
             if r_ef.status_code == 200 and r_ef.content:
@@ -758,7 +765,7 @@ async def get_fulltext_from_pmc(
                     _write_cache(pmcid, text, sections, refs, doi=clean)
                     return text, sections
         except Exception as e:
-            logger.info("pmc_efetch_xml_failed", doi=clean, error=str(e))
+            logger.info("pmc_efetch_xml_failed", doi=clean, error=redact(str(e)))
 
         logger.warning("pmc_s3_failed", doi=clean, pmcid=pmcid)
         return None, None

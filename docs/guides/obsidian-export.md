@@ -10,7 +10,7 @@ as a zip archive you can drop into Obsidian's vault folder.
 
 ```bash
 curl -o my-kb-vault.zip \
-  "http://localhost:5468/api/kb/my-kb/export?format=obsidian-vault"
+  "http://127.0.0.1:8000/api/kb/my-kb/export?format=obsidian-vault"
 ```
 
 Unzip and open the folder in Obsidian (File → Open Vault → select the unzipped folder).

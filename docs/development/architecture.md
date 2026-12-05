@@ -1,7 +1,7 @@
 # Architecture
 
 This document is a code tour of Perspicacité's layered architecture. For the
-higher-level design rationale, see [`docs/VISION.md`](../VISION.md#3-architecture-overview).
+higher-level design rationale, see the archived vision note [`archive/VISION.md`](https://github.com/HolobiomicsLab/Perspicacite-AI/blob/main/docs/archive/VISION.md#3-architecture-overview) (a dated record, not maintained).
 
 ---
 
@@ -149,7 +149,7 @@ retrieval/synthesis logic, and returns a `RAGResponse` with `answer`, `sources`,
 
 ## Related topics
 
-- [`docs/VISION.md`](../VISION.md) — higher-level architecture overview
+- [`archive/VISION.md`](https://github.com/HolobiomicsLab/Perspicacite-AI/blob/main/docs/archive/VISION.md): dated vision note with an architecture overview (not maintained)
 - [development/testing.md](testing.md) — test structure that mirrors this layout
 - [reference/paper-source-enum.md](../reference/paper-source-enum.md) — `PaperSource`
   values assigned across the pipeline
