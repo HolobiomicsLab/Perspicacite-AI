@@ -1,7 +1,8 @@
 """Unit tests for GET /api/paper endpoint.
 
 Tests the get_paper_detail handler directly by monkeypatching app_state
-and retrieve_paper_content.
+and retrieve_paper_metadata. That no publisher route is reached is tested
+in test_paper_metadata_route.py.
 """
 
 from __future__ import annotations
@@ -93,7 +94,7 @@ async def test_get_paper_detail_whitespace_doi_raises_400():
 
 @pytest.mark.asyncio
 async def test_get_paper_detail_happy_path(monkeypatch):
-    """Happy path returns correct metadata from retrieve_paper_content result."""
+    """Happy path returns correct metadata from retrieve_paper_metadata result."""
     from perspicacite.web.routers import kb as kb_router
 
     fake_state = _make_fake_app_state()
@@ -112,7 +113,7 @@ async def test_get_paper_detail_happy_path(monkeypatch):
         return fake_content
 
     with patch.object(kb_router, "app_state", fake_state):
-        with patch("perspicacite.pipeline.download.retrieve_paper_content", fake_retrieve):
+        with patch("perspicacite.pipeline.download.retrieve_paper_metadata", fake_retrieve):
             result = await kb_router.get_paper_detail(doi="10.1/x")
 
     assert result["doi"] == "10.1/x", result
@@ -123,34 +124,6 @@ async def test_get_paper_detail_happy_path(monkeypatch):
     assert result["authors"] == ["X"], result
     assert result["year"] == 2020, result
     assert result["journal"] == "J", result
-
-
-@pytest.mark.asyncio
-async def test_get_paper_detail_has_full_text(monkeypatch):
-    """has_full_text is True when full_text is present."""
-    from perspicacite.web.routers import kb as kb_router
-
-    fake_state = _make_fake_app_state()
-    fake_content = _make_paper_content(
-        success=True,
-        doi="10.1/y",
-        content_type="full_text",
-        content_source="pmc",
-        abstract="Abstract.",
-        full_text="Full paper text here.",
-        references=[{"title": "Ref1"}],
-        metadata={"title": "Y", "authors": ["A", "B"], "year": 2021, "journal": "J2"},
-    )
-
-    async def fake_retrieve(doi, **kw):
-        return fake_content
-
-    with patch.object(kb_router, "app_state", fake_state):
-        with patch("perspicacite.pipeline.download.retrieve_paper_content", fake_retrieve):
-            result = await kb_router.get_paper_detail(doi="10.1/y")
-
-    assert result["has_full_text"] is True, result
-    assert result["references_count"] == 1, result
 
 
 @pytest.mark.asyncio
@@ -168,7 +141,7 @@ async def test_get_paper_detail_doi_prefix_stripped(monkeypatch):
         return fake_content
 
     with patch.object(kb_router, "app_state", fake_state):
-        with patch("perspicacite.pipeline.download.retrieve_paper_content", fake_retrieve):
+        with patch("perspicacite.pipeline.download.retrieve_paper_metadata", fake_retrieve):
             result = await kb_router.get_paper_detail(doi="https://doi.org/10.1/x")
 
     assert captured["doi"] == "10.1/x", captured
@@ -182,7 +155,7 @@ async def test_get_paper_detail_doi_prefix_stripped(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_get_paper_detail_exception_returns_error_dict(monkeypatch):
-    """If retrieve_paper_content raises, returns error dict without raising."""
+    """If retrieve_paper_metadata raises, returns error dict without raising."""
     from perspicacite.web.routers import kb as kb_router
 
     fake_state = _make_fake_app_state()
@@ -191,41 +164,9 @@ async def test_get_paper_detail_exception_returns_error_dict(monkeypatch):
         raise RuntimeError("boom")
 
     with patch.object(kb_router, "app_state", fake_state):
-        with patch("perspicacite.pipeline.download.retrieve_paper_content", fake_retrieve):
+        with patch("perspicacite.pipeline.download.retrieve_paper_metadata", fake_retrieve):
             result = await kb_router.get_paper_detail(doi="10.1/x")
 
     assert result["doi"] == "10.1/x", result
     assert result["error"] == "boom", result
     assert result["content_type"] == "none", result
-
-
-@pytest.mark.asyncio
-async def test_paper_detail_does_not_pass_pdf_parser(monkeypatch):
-    """get_paper_detail must pass pdf_parser=None (fast metadata lookup, no PDF fetch)."""
-    from perspicacite.pipeline.download.base import PaperContent
-    from perspicacite.web.routers import kb as kb_router
-
-    captured: dict = {}
-
-    async def _fake(doi, **kw):
-        captured.update(kw)
-        return PaperContent(
-            success=True,
-            doi=doi,
-            content_type="abstract",
-            content_source="openalex",
-            abstract="a",
-            metadata={"title": "T"},
-        )
-
-    fake_state = _make_fake_app_state()
-
-    with (
-        patch.object(kb_router, "app_state", fake_state),
-        patch("perspicacite.pipeline.download.retrieve_paper_content", _fake),
-    ):
-        await kb_router.get_paper_detail(doi="10.1/x")
-
-    assert captured.get("pdf_parser") is None, (
-        f"get_paper_detail must pass pdf_parser=None, got {captured.get('pdf_parser')!r}"
-    )

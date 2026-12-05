@@ -107,6 +107,8 @@ The `AgenticOrchestrator` ([src/perspicacite/rag/agentic/orchestrator.py](src/pe
 
 Publisher API keys are passed as kwargs; missing keys skip that source gracefully. Check `content_type` in the result: `"structured"` > `"full_text"` > `"abstract"` > `"none"`.
 
+The Elsevier and Wiley APIs are tried only for their own papers (`pipeline/download/publisher_routing.py`: Crossref member DOI prefixes, or the publisher name from discovery). Wiley, Elsevier and alternative-endpoint requests share `ROUTE_TIMEOUT` (5 s connect, 10 s read), and a host that serves a bot-wall page is skipped for the rest of the call. `retrieve_paper_content(use_failure_cache=True)` also skips routes that recently failed for the DOI (`pipeline/download/route_failures.py`: 24 h for a refusal, 30 min for a passing fault); only `GET /api/paper/markdown` opts in, and `refresh=true` clears the record.
+
 ### PDF extraction backends
 
 PDF **text** is always extracted with PyMuPDF (`fitz`) → `pdfplumber` fallback (`pipeline/parsers/pdf.py`) — fast, default, on every ingest. **Structured tables + figures** are an opt-in advanced layer via **docling**, off by default (`knowledge_base.docling_extract_tables_figures`, guarded by `docling_max_pages` / `docling_timeout_s`; needs `uv sync --extra docling`). When enabled on the local-file ingest path, docling adds `content_type="table"` chunks on top of the fitz text; if docling is absent / oversized / times out, the text is unaffected. docling is CPU-bound (~min/page) and the MPS/GPU path is unusable on Apple Silicon. Full details: [docs/guides/pdf-extraction.md](docs/guides/pdf-extraction.md).
@@ -121,7 +123,7 @@ FastAPI app is defined in [src/perspicacite/web/app.py](src/perspicacite/web/app
 
 **Phase 5 additions:**
 - `GET /api/kb/{name}/stats` — KB statistics: paper/chunk counts, by-year histogram, by-source and by-content-type breakdowns, top journals, embedding model.
-- `GET /api/paper?doi=...` — live-fetches discovery metadata + abstract for a DOI via the unified pipeline; reports which `content_type` is available without adding the paper to any KB.
+- `GET /api/paper?doi=...` — metadata + abstract for a DOI via `retrieve_paper_metadata()` (discovery, Crossref gap-fill, Europe PMC for a missing abstract); never contacts a publisher, a landing page or the alternative endpoint, and adds nothing to any KB. `content_type` is `"abstract"` or `"none"`; full-text availability is answered by `GET /api/paper/markdown/{doi}`.
 - `GET /api/conversations/search?q=...` — full-text search across all conversations; uses SQLite FTS5 over message content with a LIKE fallback. `SessionStore.init_db()` creates the FTS5 shadow table idempotently; `add_message()` keeps it in sync.
 - `GET /api/conversations/{id}/export?format=markdown` — downloadable Markdown rendering of a conversation (Q&A turns + cited sources/references footer).
 - New static JS files: `static/js/kb_stats.js` (KB stats tab) and `static/js/paper_detail.js` (paper-detail slide-over panel + pipeline-step badges on chat source cards).

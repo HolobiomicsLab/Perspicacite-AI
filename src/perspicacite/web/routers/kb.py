@@ -1534,21 +1534,30 @@ async def add_dois_to_kb_async(name: str, request: KBAddDOIsRequest):
 
 
 @router.get("/api/paper")
-async def get_paper_detail(doi: str):
-    """Discovery metadata + abstract + available content type for a DOI.
+async def get_paper_detail(doi: str, refresh: bool = False):
+    """Metadata and abstract for a DOI, from discovery sources only.
 
-    Fast path: discovery + structured XML + abstract only via the unified pipeline.
-    pdf_parser is intentionally not passed so the pipeline skips full PDF download
-    and publisher API stages (no rate-limit pressure, response in ~1-2 s).
+    Runs discovery (OpenAlex, Unpaywall; cached on disk), Crossref for the
+    fields discovery left empty and Europe PMC for a missing abstract. It
+    never contacts a publisher, a PDF source, the alternative endpoint or a
+    landing page: about a second on a first call, no request at all once
+    cached. ``content_type`` is therefore "abstract" or "none"; whether
+    full text can be had is answered by /api/paper/markdown.
+
+    ``?refresh=true`` retries the lookups that recently found nothing.
     """
     if not doi or not doi.strip():
         raise HTTPException(status_code=400, detail="doi query param required")
     doi = doi.strip().replace("https://doi.org/", "")
-    from perspicacite.pipeline.download import retrieve_paper_content
+    from perspicacite.pipeline.download import retrieve_paper_metadata
+    from perspicacite.pipeline.download.route_failures import clear_failures
 
-    pdf_kw = _pdf_kwargs()
+    if refresh:
+        clear_failures(doi)
     try:
-        result = await retrieve_paper_content(doi, pdf_parser=None, **pdf_kw)
+        result = await retrieve_paper_metadata(
+            doi, unpaywall_email=_pdf_kwargs().get("unpaywall_email")
+        )
     except Exception as e:
         return {"doi": doi, "error": str(e), "content_type": "none"}
     md = result.metadata or {}
@@ -1576,14 +1585,20 @@ async def get_paper_markdown(doi: str, refresh: bool = False):
     retrieval pipeline (structured XML, or text extracted from the PDF),
     not from knowledge-base chunks.
 
-    Renders once and serves the cached copy afterwards; ``?refresh=true``
-    forces a re-fetch.
+    A render that carries full text is cached and served afterwards;
+    ``?refresh=true`` forces a re-fetch. An abstract-only render is served
+    but not cached: the full-text routes that failed are remembered instead
+    (see route_failures.py), so the next call answers at once and full text
+    is tried again when those records expire. ``?refresh=true`` forgets
+    them too.
     """
     from perspicacite.pipeline.download import retrieve_paper_content
+    from perspicacite.pipeline.download.base import has_full_text
     from perspicacite.pipeline.download.pdf_cache import (
         get_cached_markdown,
         store_markdown,
     )
+    from perspicacite.pipeline.download.route_failures import clear_failures
     from perspicacite.pipeline.paper_markdown import render_paper_markdown
 
     doi = (doi or "").strip().replace("https://doi.org/", "")
@@ -1597,14 +1612,16 @@ async def get_paper_markdown(doi: str, refresh: bool = False):
         if cached:
             return Response(content=cached, media_type=MARKDOWN_MEDIA_TYPE)
 
+    if refresh:
+        clear_failures(doi)
     result = await retrieve_paper_content(
-        doi, pdf_parser=app_state.pdf_parser, **pdf_kw
+        doi, pdf_parser=app_state.pdf_parser, use_failure_cache=True, **pdf_kw
     )
     try:
         markdown = render_paper_markdown(doi, result)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    if cache_dir:
+    if cache_dir and has_full_text(result.content_type):
         store_markdown(doi, markdown, cache_dir)
     return Response(content=markdown, media_type=MARKDOWN_MEDIA_TYPE)
 

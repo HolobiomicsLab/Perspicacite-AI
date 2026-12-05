@@ -279,14 +279,32 @@ def _write_discovery_cache(
                 "oa_candidates": disc.oa_candidates,
                 "abstract": disc.abstract,
                 "title": disc.title,
+                "authors": disc.authors,
+                "year": disc.year,
+                "journal": disc.journal,
+                "license": disc.license,
                 "is_oa": disc.is_oa,
                 "work_type": disc.work_type,
                 "unpaywall_pdf_url": disc.unpaywall_pdf_url,
+                "publisher": disc.publisher,
             },
             ensure_ascii=False,
         ),
         encoding="utf-8",
     )
+
+
+def update_cached_discovery(disc: PaperDiscovery) -> None:
+    """Rewrite the cached record of `disc` with fields learned after discovery.
+
+    Input: a discovery some later step enriched (Crossref, Europe PMC).
+    The record keeps its original fetch time, so enrichment never makes an
+    old discovery look fresh; a DOI with no cached record stays uncached.
+    """
+    record = _read_discovery_cache_record(disc.doi) or {}
+    fetched_at = _parse_utc_timestamp(record.get("fetched_at"))
+    if fetched_at is not None:
+        _write_discovery_cache(disc, fetched_at=fetched_at)
 
 
 def _invert_abstract(inv_idx: dict) -> str | None:
@@ -347,6 +365,18 @@ def _extract_publisher_url_from_openalex(work: dict[str, Any]) -> str | None:
     if not is_journal:
         return None
     return _preferred_publisher_url(_location_urls(primary, OPENALEX_URL_KEYS))
+
+
+def _primary_source_field(work: dict[str, Any], field: str) -> str | None:
+    """A non-empty text field of the work's primary-location source, if any."""
+    source = (work.get("primary_location") or {}).get("source") or {}
+    value = source.get(field)
+    return value if isinstance(value, str) and value else None
+
+
+def _extract_publisher_from_openalex(work: dict[str, Any]) -> str | None:
+    """Name of the organisation hosting the work's primary location, if any."""
+    return _primary_source_field(work, "host_organization_name")
 
 
 def _extract_publisher_url_from_unpaywall(data: dict[str, Any]) -> str | None:
@@ -586,6 +616,8 @@ async def discover_paper_sources(
             oa_info = work.get("open_access") or {}
             disc.oa_url = oa_info.get("oa_url")
             disc.publisher_url = _extract_publisher_url_from_openalex(work)
+            disc.publisher = _extract_publisher_from_openalex(work)
+            disc.journal = _primary_source_field(work, "display_name")
             disc.oa_candidates = _collect_openalex_oa_candidates(work)
             disc.license = oa_info.get("license")
 
@@ -661,6 +693,8 @@ async def discover_paper_sources(
                 )
                 if not disc.license:
                     disc.license = best.get("license")
+                # Unpaywall repeats the name Crossref registered.
+                disc.publisher = data.get("publisher") or disc.publisher
                 unpaywall_ok = True
         except Exception as e:
             logger.info("discovery_unpaywall_failed", doi=clean, error=str(e))

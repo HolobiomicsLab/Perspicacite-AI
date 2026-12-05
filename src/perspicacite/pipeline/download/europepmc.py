@@ -13,14 +13,18 @@ import httpx
 from perspicacite.logging import get_logger
 from perspicacite.pipeline.download.base import PaperContent
 from perspicacite.pipeline.download.pmc import (
+    EuropePMCSearchError,
     _extract_references_from_xml,
     _extract_sections_from_xml,
     _extract_text_from_xml,
+    find_europepmc_record,
 )
 
 logger = get_logger("perspicacite.pipeline.europepmc")
 
 EUROPEPMC_REST = "https://www.ebi.ac.uk/europepmc/webservices/rest"
+# Value of a record's ``inEPMC`` when Europe PMC holds no full text for it.
+NOT_IN_EUROPEPMC = "N"
 
 
 async def get_content_from_europepmc(
@@ -86,28 +90,20 @@ async def _resolve_id(
     if not doi:
         return None, None
     try:
-        r = await http_client.get(
-            f"{EUROPEPMC_REST}/search",
-            params={"query": f"DOI:{doi}", "format": "json", "resultType": "lite", "pageSize": 1},
-            timeout=15,
-        )
-        if r.status_code != 200:
-            return None, None
-        data = r.json()
-        hits = (data.get("resultList") or {}).get("result") or []
-        if not hits:
-            return None, None
-        h = hits[0]
-        src = h.get("source")
-        ident = h.get("id") or h.get("pmcid") or h.get("pmid")
-        if not src or not ident:
-            return None, None
-        ident = str(ident)
-        # EPMC search sometimes returns source="PMC" with a bare numeric id
-        # (no "PMC" prefix); the fullTextXML URL needs the prefixed form.
-        if src == "PMC" and not ident.startswith("PMC"):
-            pmcid_field = h.get("pmcid")
-            ident = str(pmcid_field) if pmcid_field else f"PMC{ident}"
-        return str(src), ident
-    except (httpx.HTTPError, ValueError):
+        hit = await find_europepmc_record(doi, http_client)
+    except EuropePMCSearchError:
         return None, None
+    # A record Europe PMC holds no full text for has nothing to fetch.
+    if not hit or hit.get("inEPMC") == NOT_IN_EUROPEPMC:
+        return None, None
+    src = hit.get("source")
+    ident = hit.get("id") or hit.get("pmcid") or hit.get("pmid")
+    if not src or not ident:
+        return None, None
+    ident = str(ident)
+    # EPMC search sometimes returns source="PMC" with a bare numeric id
+    # (no "PMC" prefix); the fullTextXML URL needs the prefixed form.
+    if src == "PMC" and not ident.startswith("PMC"):
+        pmcid_field = hit.get("pmcid")
+        ident = str(pmcid_field) if pmcid_field else f"PMC{ident}"
+    return str(src), ident

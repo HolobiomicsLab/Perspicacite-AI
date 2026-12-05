@@ -15,7 +15,8 @@ from urllib.parse import urljoin
 import httpx
 from bs4 import BeautifulSoup
 
-from .base import logger
+from .base import ROUTE_TIMEOUT, logger
+from .rate_limit import polite_get
 
 
 async def download_from_alternative_endpoint(
@@ -50,7 +51,7 @@ async def download_from_alternative_endpoint(
         logger.info("alternative_endpoint_attempt", doi=doi, url=url)
 
         # Fetch the HTML page
-        response = await client.get(url)
+        response = await polite_get(client, url, timeout=ROUTE_TIMEOUT)
         response.raise_for_status()
 
         # Parse HTML to find PDF links
@@ -63,7 +64,7 @@ async def download_from_alternative_endpoint(
             if src:
                 pdf_url = src if src.startswith(("http:", "https:")) else urljoin(url, src)
                 logger.info("alternative_endpoint_pdf_found", source="embed", url=pdf_url)
-                pdf_response = await client.get(pdf_url)
+                pdf_response = await polite_get(client, pdf_url, timeout=ROUTE_TIMEOUT)
                 pdf_response.raise_for_status()
                 return pdf_response.content
 
@@ -74,7 +75,7 @@ async def download_from_alternative_endpoint(
             if src and ".pdf" in src.lower():
                 pdf_url = src if src.startswith(("http:", "https:")) else urljoin(url, src)
                 logger.info("alternative_endpoint_pdf_found", source="iframe", url=pdf_url)
-                pdf_response = await client.get(pdf_url)
+                pdf_response = await polite_get(client, pdf_url, timeout=ROUTE_TIMEOUT)
                 pdf_response.raise_for_status()
                 return pdf_response.content
 
@@ -85,7 +86,7 @@ async def download_from_alternative_endpoint(
             if href.endswith(".pdf"):
                 pdf_url = href if href.startswith(("http:", "https:")) else urljoin(url, href)
                 logger.info("alternative_endpoint_pdf_found", source="link", url=pdf_url)
-                pdf_response = await client.get(pdf_url)
+                pdf_response = await polite_get(client, pdf_url, timeout=ROUTE_TIMEOUT)
                 pdf_response.raise_for_status()
                 return pdf_response.content
 

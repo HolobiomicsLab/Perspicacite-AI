@@ -16,7 +16,11 @@ import httpx
 
 from perspicacite.config.credentials import contact_email
 
-from .base import logger
+from .base import ROUTE_TIMEOUT, logger
+from .rate_limit import polite_get
+
+# Raw-PDF endpoint behind the site's "Download PDF" button.
+WILEY_PDF_DIRECT_URL = "https://onlinelibrary.wiley.com/doi/pdfdirect/"
 
 
 async def download_from_wiley_tdm(
@@ -51,7 +55,7 @@ async def download_from_wiley_tdm(
             "User-Agent": "Perspicacite/2.0",
         }
 
-        response = await client.get(url, headers=headers)
+        response = await polite_get(client, url, headers=headers, timeout=ROUTE_TIMEOUT)
         response.raise_for_status()
 
         content_type = response.headers.get("content-type", "").lower()
@@ -99,7 +103,7 @@ async def download_from_wiley_direct(
         # /doi/pdfdirect/<doi> is the raw-PDF endpoint the browser's
         # "Download PDF" button uses. /doi/pdf/<doi> returns the ePDF
         # reader HTML wrapper instead of bytes — useless for ingestion.
-        url = f"https://onlinelibrary.wiley.com/doi/pdfdirect/{clean_doi}"
+        url = f"{WILEY_PDF_DIRECT_URL}{clean_doi}"
         logger.info("wiley_direct_attempt", doi=clean_doi, url=url)
         # Wiley sits behind Cloudflare; cf_clearance cookies (issued to the
         # user's browser) are tied to the User-Agent that obtained them.
@@ -128,7 +132,7 @@ async def download_from_wiley_direct(
             mailto = contact_email()
             ua = f"Perspicacite/2.0 (mailto:{mailto})" if mailto else "Perspicacite/2.0"
             headers = {"User-Agent": ua}
-        response = await client.get(url, headers=headers)
+        response = await polite_get(client, url, headers=headers, timeout=ROUTE_TIMEOUT)
         response.raise_for_status()
         content_type = response.headers.get("content-type", "").lower()
         if "pdf" in content_type or response.content.startswith(b"%PDF"):

@@ -44,12 +44,13 @@ from . import (
 from .alternative import download_from_alternative_endpoint as get_pdf_from_alternative_endpoint
 from .base import ContentResult, DownloadResult, PaperContent, PaperDiscovery, PDFDownloader
 from .fallback import get_content_with_fallback, get_pdf_with_fallback
-from .unified import retrieve_paper_content
+from .unified import retrieve_paper_content, retrieve_paper_metadata
 from .unpaywall import get_open_access_url
 
 __all__ = [
     # Unified pipeline (preferred)
     "retrieve_paper_content",
+    "retrieve_paper_metadata",
     "PaperContent",
     "PaperDiscovery",
     # Legacy (will be removed after full migration)

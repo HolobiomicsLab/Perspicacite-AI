@@ -29,6 +29,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - MCP tool `get_server_info`: version, data home, config file, embedding model, KB count, and
   set credentials by name and source, never their values.
 
+### Changed
+
+- `GET /api/paper` is a metadata lookup: OpenAlex and Unpaywall, Crossref for the fields they
+  leave empty, Europe PMC for a missing abstract. It no longer calls a publisher API, a landing
+  page or the alternative endpoint, and answers in about a second, or at once from the discovery
+  cache. `content_type` is `abstract` or `none`; `GET /api/paper/markdown/{doi}` answers whether
+  full text can be had. `refresh=true` retries a lookup that found nothing.
+- `GET /api/paper/markdown/{doi}` caches a rendering only when it carries full text. An
+  abstract-only page is served but not kept, so full text is tried again later.
+
+### Fixed
+
+- The Elsevier and Wiley APIs are asked only about their own papers, by DOI prefix (Crossref
+  members 78 and 311) or by the publisher name discovery returns. Before, each was called for
+  every DOI as soon as its key was set.
+- A full-text route that failed for a DOI is remembered, a day for a refusal and 30 minutes for
+  a timeout or a server error, and `GET /api/paper/markdown` skips it until the record expires
+  or `refresh=true` is passed. Knowledge-base ingestion does not use this record.
+- Europe PMC is searched once per retrieval instead of twice, within 10 s. Publisher and
+  alternative-endpoint requests have 5 s to connect and 10 s between chunks. A host that serves
+  a bot-wall page is not asked again in the same call.
+- The discovery cache keeps authors, year, journal, licence and publisher, so a cached paper no
+  longer costs a Crossref request on every call.
+
 ### Security
 
 - Once `auth.token` (or `PERSPICACITE_AUTH_TOKEN`) is set, `/mcp` requires it, like `/api/*`.

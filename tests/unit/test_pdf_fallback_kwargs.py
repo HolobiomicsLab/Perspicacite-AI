@@ -115,8 +115,8 @@ def test_kb_router_has_no_private_builder():
 
 
 @pytest.mark.asyncio
-async def test_paper_endpoint_passes_registry_kwargs(monkeypatch):
-    """GET /api/paper (metadata fetch) carries the Elsevier key and cookie jar."""
+async def test_paper_endpoint_passes_only_the_contact_address(monkeypatch):
+    """GET /api/paper is a metadata route: the contact address, no publisher key."""
     from perspicacite.pipeline.download.base import PaperContent
     from perspicacite.web.routers import kb
 
@@ -127,17 +127,13 @@ async def test_paper_endpoint_passes_registry_kwargs(monkeypatch):
         return PaperContent(success=False, doi=doi, content_type="none")
 
     monkeypatch.setattr(
-        "perspicacite.pipeline.download.retrieve_paper_content", fake_retrieve,
+        "perspicacite.pipeline.download.retrieve_paper_metadata", fake_retrieve,
     )
     monkeypatch.setattr(kb, "app_state", SimpleNamespace(config=_config()))
 
     await kb.get_paper_detail("10.1234/x")
 
-    assert seen["elsevier_api_key"] == "e"
-    assert seen["cookies_path"] == "/tmp/cookies.txt"
-    assert seen["unpaywall_email"] == "contact@lab.org"
-    # As at 84805342 (_get_pdf_fallback_kwargs): landing capture on.
-    assert seen["enable_landing_capture"] is True
+    assert seen == {"unpaywall_email": "contact@lab.org"}
 
 
 @pytest.mark.asyncio
