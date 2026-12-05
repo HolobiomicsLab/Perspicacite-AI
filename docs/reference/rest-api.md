@@ -418,11 +418,12 @@ Request body: `application/json` (LLMProxyRequest).
 
 ### `GET /api/paper`
 
-Discovery metadata + abstract + available content type for a DOI.
+Metadata and abstract for a DOI, from discovery sources only.
 
 | Parameter | In | Type | Required | Description |
 |---|---|---|---|---|
 | `doi` | query | string | yes |  |
+| `refresh` | query | boolean | no |  |
 
 ### `GET /api/paper/markdown/{doi}`
 
