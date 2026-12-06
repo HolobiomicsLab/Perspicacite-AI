@@ -299,9 +299,15 @@ async def get_chunks_by_paper_ids_across(
     *,
     collection_names: list[str],
     paper_ids: list[str],
+    raise_on_error: bool = False,
 ) -> list[Any]:
     """Fan get_chunks_by_paper_ids across collections in parallel.
-    Returns concatenated DocumentChunk list (caller dedups if needed)."""
+    Returns concatenated DocumentChunk list (caller dedups if needed).
+
+    ``raise_on_error`` lets response-producing tools fail instead of silently
+    returning incomplete paper context. Existing retrieval callers keep the
+    tolerant default.
+    """
     if not collection_names or not paper_ids:
         return []
 
@@ -310,6 +316,8 @@ async def get_chunks_by_paper_ids_across(
             chunks: list[Any] = await vector_store.get_chunks_by_paper_ids(coll, paper_ids)
             return chunks
         except Exception as e:
+            if raise_on_error:
+                raise
             logger.warning("fanout_get_chunks_failed", collection=coll, error=str(e))
             return []
 

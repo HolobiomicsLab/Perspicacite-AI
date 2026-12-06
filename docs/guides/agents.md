@@ -81,6 +81,10 @@ searchable but rarely win against full-text papers on specific questions.
   `get_relevant_passages(query=..., kb_name=..., k=8, adaptive=True)`. With `adaptive=True` the
   server rephrases and retries once when the first attempt finds nothing; `attempts` and
   `refined_query` show whether it did.
+- **Advanced-selected passages for self-synthesis:** `search_fused_passages` takes the original
+  question plus the agent's own rephrasings and returns their fused Advanced-mode selection
+  without calling the server LLM; set `paper_context_chars=12000` to also read the per-paper text
+  the mode writes its answer from, when the agent writes the synthesis itself.
 - **Passages similar to a sentence you already hold:** `search_by_passage` with the literal
   text, not a rewrite.
 

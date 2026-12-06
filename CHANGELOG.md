@@ -11,6 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- MCP tool `search_fused_passages`: the passage selection of the `advanced` mode for a question
+  and the caller's own rephrasings, and with `paper_context_chars` the per-paper text the mode
+  answers from. No LLM call on the server; for an agent that writes the synthesis itself.
 - `perspicacite mcp`: MCP over stdio for harnesses that start a command. It proxies to the local
   server's `/mcp` and starts `perspicacite serve` in the background when none is running, so
   every harness session shares one server and one set of knowledge bases. A lock in the data

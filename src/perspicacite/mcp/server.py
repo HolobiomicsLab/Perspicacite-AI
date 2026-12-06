@@ -6214,6 +6214,279 @@ async def get_relevant_passages(
 
 
 # =============================================================================
+# Tool: search_fused_passages
+# =============================================================================
+
+
+def _validate_fused_passage_inputs(
+    queries: list[str],
+    max_passages: int,
+    max_per_paper: int,
+    max_chars_per_passage: int | None,
+    paper_context_chars: int,
+) -> None:
+    """Validate bounds that direct Python calls do not get from MCP schemas."""
+    if not queries or len(queries) > 8:
+        raise ValueError("queries must contain between 1 and 8 items")
+    if not isinstance(queries[0], str) or not queries[0].strip():
+        raise ValueError("the first query must not be blank")
+    if any(not isinstance(query, str) or not query.strip() for query in queries[1:]):
+        raise ValueError("queries after the first must not be blank")
+    if not 1 <= max_passages <= 50:
+        raise ValueError("max_passages must be between 1 and 50")
+    if not 1 <= max_per_paper <= 10:
+        raise ValueError("max_per_paper must be between 1 and 10")
+    if max_chars_per_passage is not None and max_chars_per_passage < 200:
+        raise ValueError("max_chars_per_passage must be at least 200")
+    from perspicacite.rag.modes.advanced import ANSWER_PAPER_CONTEXT_CHARS
+
+    if paper_context_chars != 0 and not 500 <= paper_context_chars <= ANSWER_PAPER_CONTEXT_CHARS:
+        raise ValueError(
+            f"paper_context_chars must be 0 or between 500 and {ANSWER_PAPER_CONTEXT_CHARS}"
+        )
+
+
+def _validate_fused_weights(
+    vector_weight: float | None,
+    bm25_weight: float | None,
+) -> None:
+    """Reject hybrid weights outside the generate_report range."""
+    for name, value in (
+        ("vector_weight", vector_weight),
+        ("bm25_weight", bm25_weight),
+    ):
+        if value is not None and not 0.0 <= value <= 1.0:
+            raise ValueError(f"{name} must be between 0.0 and 1.0")
+
+
+async def _resolve_fused_kb_scope(
+    state: Any,
+    kb_name: str,
+    kb_names: list[str] | None,
+) -> tuple[list[str], list[str], dict[str, str]]:
+    """Resolve and validate the KB collections used for fused retrieval."""
+    from perspicacite.models.kb import chroma_collection_name_for_kb
+    from perspicacite.retrieval.multi_kb import check_embedding_compat
+
+    names = list(kb_names) if kb_names else [kb_name]
+    metas = [await state.session_store.get_kb_metadata(name) for name in names]
+    for index, meta in enumerate(metas):
+        if meta is None:
+            if len(names) == 1:
+                raise ValueError(f"Knowledge base '{names[index]}' not found")
+            raise ValueError(f"Knowledge base not found: {names[index]}")
+    if len(names) > 1 and (compatibility_error := check_embedding_compat(metas)):
+        raise ValueError(compatibility_error)
+    collections = [chroma_collection_name_for_kb(name) for name in names]
+    return names, collections, dict(zip(collections, names, strict=True))
+
+
+def _truncate_fused_passage(text: str, max_chars: int | None) -> tuple[str, bool]:
+    """Cut response text at a word boundary without changing retrieval input."""
+    if max_chars is None or len(text) <= max_chars:
+        return text, False
+    prefix = text[:max_chars]
+    boundary = max(
+        (index for index, character in enumerate(prefix) if character.isspace()),
+        default=-1,
+    )
+    return (prefix[:boundary].rstrip() if boundary > 0 else prefix), True
+
+
+def _fused_passage_payload(
+    document: Any,
+    rank: int,
+    max_chars: int | None,
+    kb_display_names: dict[str, str],
+    fallback_kb_name: str,
+) -> dict[str, Any]:
+    """Convert one Advanced WRRF result to the passage-tool response shape."""
+    from perspicacite.rag.wrrf_v1 import doc_page_content
+
+    metadata = getattr(getattr(document, "chunk", None), "metadata", None)
+    if hasattr(metadata, "model_dump"):
+        metadata = metadata.model_dump()
+    elif hasattr(metadata, "__dict__") and not isinstance(metadata, dict):
+        metadata = dict(metadata.__dict__)
+    if not isinstance(metadata, dict):
+        metadata = {}
+    text, truncated = _truncate_fused_passage(doc_page_content(document), max_chars)
+    raw_kb_name = getattr(document, "kb_name", None)
+    resolved_kb_name = kb_display_names.get(raw_kb_name, raw_kb_name)
+    return {
+        "text": text,
+        "source_doi": metadata.get("doi"),
+        "source_url": metadata.get("source_url") or metadata.get("url"),
+        "license_id": metadata.get("license_id") or metadata.get("license"),
+        "score": float(getattr(document, "score", 0.0) or 0.0),
+        "kb_name": resolved_kb_name or fallback_kb_name,
+        "fused_score": float(getattr(document, "wrrf_score", 0.0) or 0.0),
+        "rank": rank,
+        "matched_queries": list(getattr(document, "matched_queries", ())),
+        "truncated": truncated,
+    }
+
+
+def _fused_paper_payload(
+    paper: dict[str, Any],
+    max_chars: int,
+    kb_display_names: dict[str, str],
+    fallback_kb_name: str,
+) -> dict[str, Any]:
+    """Convert one assembled Advanced paper to the public response shape."""
+    full_text = paper.get("full_text") or ""
+    raw_kb_name = paper.get("kb_name")
+    resolved_kb_name = kb_display_names.get(raw_kb_name, raw_kb_name)
+    return {
+        "paper_id": paper.get("paper_id"),
+        "doi": paper.get("doi"),
+        "title": paper.get("title"),
+        "authors": paper.get("authors"),
+        "year": paper.get("year"),
+        "kb_name": resolved_kb_name or fallback_kb_name,
+        "paper_score": float(paper.get("paper_score", 0.0) or 0.0),
+        "text": full_text[:max_chars],
+        "truncated": len(full_text) > max_chars,
+    }
+
+
+@mcp.tool()
+async def search_fused_passages(
+    queries: list[str],
+    kb_name: str = "default",
+    kb_names: list[str] | None = None,
+    max_passages: int = 5,
+    max_per_paper: int = 1,
+    use_hybrid: bool | None = None,
+    bm25_weight: float | None = None,
+    vector_weight: float | None = None,
+    max_chars_per_passage: int | None = None,
+    paper_context_chars: int = 0,
+) -> str:
+    """Return the Advanced mode's fused passages without LLM synthesis.
+
+    Use this when the calling agent will write its own synthesis and already has
+    an original question plus its own rephrasings. The first query is the
+    original; up to seven more queries are fused with the Advanced mode's WRRF
+    candidate depth, per-paper cap, and original-query protection.
+    Set paper_context_chars when the calling agent writes the synthesis itself
+    and needs to read what the Advanced mode would have read for each paper:
+    the start of the paper, 12000 characters in the mode's answer prompt.
+
+    Args:
+        queries: One to eight queries. Index 0 is the original question.
+        kb_name: Single knowledge base used when kb_names is absent.
+        kb_names: Optional compatible knowledge bases to search together.
+        max_passages: WRRF selection cap from 1 to 50. Protection may add one.
+        max_per_paper: Maximum selected passages per paper, from 1 to 10.
+        use_hybrid: None uses the Advanced mode configuration; False uses vectors.
+        bm25_weight: Fixed keyword weight in [0, 1]; None uses 0.5.
+        vector_weight: Fixed semantic weight in [0, 1]; None uses 0.5.
+        max_chars_per_passage: Optional response-only text limit, at least 200.
+        paper_context_chars: Per-paper text limit, 0 to omit or 500 to 12000.
+
+    Returns:
+        A JSON envelope with passage-tool fields plus fused_score, rank and
+        matched query indices. Retrieval never calls the server LLM.
+    """
+    try:
+        _validate_fused_passage_inputs(
+            queries,
+            max_passages,
+            max_per_paper,
+            max_chars_per_passage,
+            paper_context_chars,
+        )
+        _validate_fused_weights(vector_weight, bm25_weight)
+    except ValueError as exc:
+        return _json_error(str(exc))
+
+    state = _require_state()
+    if isinstance(state, str):
+        return state
+
+    try:
+        names, collections, kb_display_names = await _resolve_fused_kb_scope(
+            state,
+            kb_name,
+            kb_names,
+        )
+        from perspicacite.models.rag import RAGRequest
+        from perspicacite.rag.modes.advanced import (
+            AdvancedRAGMode,
+            assemble_advanced_paper_results,
+        )
+        from perspicacite.retrieval.hybrid import resolve_hybrid_weights
+
+        request = RAGRequest(
+            query=queries[0],
+            use_hybrid=use_hybrid,
+            bm25_weight=bm25_weight,
+            vector_weight=vector_weight,
+        )
+        mode = AdvancedRAGMode(state.config)
+        hybrid_used = bool(mode.use_hybrid) if use_hybrid is None else use_hybrid
+        if hybrid_used:
+            applied_vector_weight, applied_bm25_weight = resolve_hybrid_weights(request)
+        else:
+            applied_vector_weight, applied_bm25_weight = 1.0, 0.0
+        documents = await mode._wrrf_retrieval(
+            queries=queries,
+            vector_store=state.vector_store,
+            embedding_provider=state.embedding_provider,
+            kb_name=collections[0],
+            collection_names=collections,
+            llm=None,
+            request=request,
+            max_docs=max_passages,
+            max_docs_per_source=max_per_paper,
+            use_llm_hybrid_weights=False,
+            expose_fusion_metadata=True,
+        )
+        passages = [
+            _fused_passage_payload(
+                document,
+                rank,
+                max_chars_per_passage,
+                kb_display_names,
+                names[0],
+            )
+            for rank, document in enumerate(documents, start=1)
+        ]
+        response: dict[str, Any] = {
+            "queries": queries,
+            "hybrid_used": hybrid_used,
+            "vector_weight": applied_vector_weight,
+            "bm25_weight": applied_bm25_weight,
+            "candidates_per_query": mode.initial_docs,
+            "passage_count": len(passages),
+            "passages": passages,
+        }
+        if paper_context_chars:
+            paper_results = await assemble_advanced_paper_results(
+                documents,
+                state.vector_store,
+                collections,
+                require_all_chunks=True,
+            )
+            response["papers"] = [
+                _fused_paper_payload(
+                    paper,
+                    paper_context_chars,
+                    kb_display_names,
+                    names[0],
+                )
+                for paper in paper_results
+            ]
+        return _json_ok(response)
+    except ValueError as exc:
+        return _json_error(str(exc))
+    except Exception as exc:
+        logger.error("mcp_search_fused_passages_error", error=str(exc))
+        return _json_error(f"search_fused_passages failed: {exc}")
+
+
+# =============================================================================
 # Tool: extract_parameters_from_passages
 # =============================================================================
 
@@ -7178,6 +7451,7 @@ _TOOL_NAMES: list[str] = [
     "search_skill_kb",
     "search_by_passage",
     "get_relevant_passages",
+    "search_fused_passages",
     "extract_parameters_from_passages",
     "extract_failure_modes_from_passages",
     "create_knowledge_base",
