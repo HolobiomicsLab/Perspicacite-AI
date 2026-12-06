@@ -32,6 +32,23 @@ class _NeverAnsweringLiteLLM:
         raise RuntimeError("released by test cleanup")
 
 
+class _CharEncoder:
+    """Stands in for tiktoken's cl100k_base, which CI would otherwise download."""
+
+    def encode(self, text: str) -> list[str]:
+        return list(text)
+
+    def decode(self, tokens: list[str]) -> str:
+        return "".join(tokens)
+
+
+@pytest.fixture(autouse=True)
+def _offline_encoder(monkeypatch: pytest.MonkeyPatch) -> None:
+    from perspicacite.llm import embeddings as embeddings_module
+
+    monkeypatch.setitem(embeddings_module._ENC_CACHE, "cl100k_base", _CharEncoder())
+
+
 class _NeverAnsweringEmbeddingAPI:
     def __init__(self) -> None:
         self.started = asyncio.Event()
