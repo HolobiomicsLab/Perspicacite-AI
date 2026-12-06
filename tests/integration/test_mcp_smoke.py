@@ -258,6 +258,10 @@ _TOOL_ARGS: dict[str, dict[str, Any]] = {
         "text": "Attention is all you need.",
         "kb_name": "nonexistent-smoke-kb",
     },
+    "search_fused_passages": {
+        "queries": ["protein folding mechanisms", "how proteins fold"],
+        "kb_name": "nonexistent-smoke-kb",
+    },
     "get_relevant_passages": {
         "query": "protein folding mechanisms",
         "kb_name": "nonexistent-smoke-kb",
