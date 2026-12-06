@@ -55,18 +55,24 @@ abstracts of the borderline papers yourself.
 
 ## advanced (the default)
 
+Where the server has `search_fused_passages` (`get_usage_guide` lists it), one
+call does steps 2 and 3: pass the question and your rephrasings as `queries`,
+set `paper_context_chars=12000`, and read `passages` and `papers`.
+
 1. Queries: the question plus 3 rephrasings.
 2. Retrieve each one, fuse, keep 5 papers by the best passage of each, plus
    the protected passage of the original question.
-3. Read more of each kept paper. The server loads every chunk of these papers
-   and gives its LLM up to 4000 characters of each. A search usually returns
-   one passage per paper, so ask again, paper by paper, for what the question
-   needs from it: `get_relevant_passages` with the paper's own terms (its
-   method, words of its title) and the point you are missing (a figure, a
-   condition, a limitation), or `get_paper_content(doi)` for the full text.
-4. Answer from what you read. Before you write that the knowledge base lacks
-   a detail, check that step 3 looked for it. Where part of the question stays
-   open, say so; do not fill the gap from memory.
+3. Read more of the kept papers. The server gives its LLM the start of each
+   of these papers, 12000 characters of it; a search returns one passage per
+   paper. For the one or two papers the answer rests on, call
+   `get_paper_content(doi)` and read the full text. For the others, one
+   `get_relevant_passages` with the paper's own terms (its method, words of
+   its title) and the point you are missing.
+4. Answer from what you read. State a gap as what you did not retrieve, with
+   the DOI where it can be read. What the knowledge base or the paper contains
+   beyond the passages you saw is not known to you, so do not describe it.
+   Where part of the question stays open, say so; do not fill the gap from
+   memory.
 
 ## contradiction
 

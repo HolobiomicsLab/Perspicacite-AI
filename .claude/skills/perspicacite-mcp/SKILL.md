@@ -49,6 +49,7 @@ Known databases: `semantic_scholar`, `openalex`, `pubmed`, `europepmc`,
 | A raw list of candidate papers | `search_literature` |
 | Passages similar to a sentence/paragraph you hold | `search_by_passage` |
 | Keyword passages from a KB | `get_relevant_passages(adaptive=True)` |
+| What the `advanced` mode retrieves, without its synthesis | `search_fused_passages` (newer servers; `get_usage_guide` lists it) |
 | Structured numeric parameters from passages | `extract_parameters_from_passages` |
 | Documented failure modes / limitations from passages | `extract_failure_modes_from_passages` |
 | Ambiguous or multi-step research | the `agentic` recipe (§10.3); `generate_report(mode="agentic")` in the cases §10 lists |
@@ -339,7 +340,7 @@ One such result is enough to switch. Then:
 
 | Need | Call | Setting |
 |------|------|---------|
-| KB passages | `search_knowledge_base`, `search_by_passage`, `get_relevant_passages` | none; they need the KB's embedding provider, not the LLM |
+| KB passages | `search_knowledge_base`, `search_by_passage`, `get_relevant_passages`, `search_fused_passages` | none; they need the KB's embedding provider, not the LLM |
 | Candidate papers | `search_literature` | `optimize_query=False`; write the keyword query yourself; `relevance_method="bm25"` or `"rerank"` |
 | Full text, metadata, references | `get_paper_content`, `get_paper_references` | none |
 | Screening | `screen_papers` | `method="bm25"`, then judge the borderline papers yourself |
