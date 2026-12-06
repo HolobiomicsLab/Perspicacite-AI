@@ -121,6 +121,22 @@ _TOOL_ENTRIES: list[dict] = [
         "key_knobs": ["kb_names", "k", "paper_doi", "adaptive"],
     },
     {
+        "name": "search_fused_passages",
+        "purpose": "Fuse caller-supplied queries with Advanced WRRF, without LLM synthesis.",
+        "when_to_use": (
+            "When the agent writes the synthesis; set paper_context_chars (12000 is what "
+            "the Advanced mode reads) to get the per-paper text it answers from."
+        ),
+        "key_knobs": [
+            "queries",
+            "kb_names",
+            "max_passages",
+            "max_per_paper",
+            "use_hybrid",
+            "paper_context_chars",
+        ],
+    },
+    {
         "name": "extract_parameters_from_passages",
         "purpose": "LLM-extract structured numeric parameters (thresholds, ranges) from passages.",
         "when_to_use": "After retrieving passages, pull out quantitative settings.",
@@ -426,7 +442,12 @@ _DECISION_RULES: list[str] = [
     "Call suggest_databases first when unsure which databases to target.",
     "Pick the tool: search_literature/web_search for discovery; "
     "search_knowledge_base/search_by_passage/get_relevant_passages for KB retrieval; "
-    "generate_report to synthesise an answer.",
+    "generate_report for an answer synthesised by the server.",
+    "An agent on a capable model can write the synthesis itself: retrieve with "
+    "search_fused_passages (the advanced mode's selection and per-paper text) or the "
+    "other KB search tools, then answer from what they returned. Use generate_report "
+    "when the server's own report is wanted, for a quick answer, or when the agent "
+    "cannot hold the passages.",
     "Pick the mode (advanced default; deep_research for depth; contradiction for claim conflicts; \"profound\" is a deprecated alias for deep_research) "
     "and screening (screen_method/screen_threshold) for generate_report.",
     "Always read the {success: true/false} envelope on every response before continuing.",

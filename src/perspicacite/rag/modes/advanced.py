@@ -8,8 +8,9 @@ Advanced RAG adds:
 """
 
 import contextlib
+import copy
 import math
-from collections import Counter
+from collections import Counter, OrderedDict
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
@@ -36,9 +37,14 @@ from perspicacite.rag.prompts import (
     REFINE_RESPONSE_SYSTEM_PROMPT,
     get_mandatory_prompt,
 )
-from perspicacite.rag.query_scope import merge_scope_with_candidates, resolve_paper_scope_for_query
+from perspicacite.rag.query_scope import (
+    PaperScopeResult,
+    merge_scope_with_candidates,
+    resolve_paper_scope_for_query,
+)
 from perspicacite.rag.relevancy import assess_query_complexity, reorder_documents_by_relevance
 from perspicacite.rag.utils import (
+    deduplicate_chunk_overlaps,
     flatten_paper_results_to_chunks,
     format_documents_for_prompt,
     format_paper_results_for_prompt,
@@ -56,6 +62,114 @@ from perspicacite.retrieval.multi_kb import get_chunks_by_paper_ids_across
 from perspicacite.retrieval.recency import apply_recency_weighting_to_papers
 
 logger = get_logger("perspicacite.rag.modes.advanced")
+
+# Characters of each selected paper that the answer prompt carries.
+ANSWER_PAPER_CONTEXT_CHARS = 12000
+
+
+def _index_selected_papers(
+    selected_documents: list[Any],
+) -> tuple[list[str], dict[str, float], dict[str, Any], dict[str, str | None]]:
+    """Index the first selected passage for each paper."""
+    paper_ids: list[str] = []
+    paper_scores: dict[str, float] = {}
+    paper_meta: dict[str, Any] = {}
+    paper_kb: dict[str, str | None] = {}
+    for document in selected_documents:
+        chunk = getattr(document, "chunk", None)
+        metadata = getattr(chunk, "metadata", None)
+        paper_id = getattr(metadata, "paper_id", None)
+        if not paper_id or paper_id in paper_scores:
+            continue
+        paper_ids.append(paper_id)
+        paper_scores[paper_id] = getattr(
+            document,
+            "wrrf_score",
+            getattr(document, "score", 0.5),
+        )
+        paper_meta[paper_id] = metadata
+        paper_kb[paper_id] = getattr(document, "kb_name", None)
+    return paper_ids, paper_scores, paper_meta, paper_kb
+
+
+async def _load_paper_chunks(
+    vector_store: Any,
+    collection_names: list[str],
+    paper_ids: list[str],
+    *,
+    fail_on_error: bool,
+) -> list[Any]:
+    """Load every chunk for the selected paper IDs."""
+    if len(collection_names) == 1:
+        return await vector_store.get_chunks_by_paper_ids(collection_names[0], paper_ids)
+    if not fail_on_error:
+        return await get_chunks_by_paper_ids_across(
+            vector_store,
+            collection_names=collection_names,
+            paper_ids=paper_ids,
+        )
+    return await get_chunks_by_paper_ids_across(
+        vector_store,
+        collection_names=collection_names,
+        paper_ids=paper_ids,
+        raise_on_error=fail_on_error,
+    )
+
+
+def _group_paper_chunks(chunks: list[Any]) -> OrderedDict[str, list[dict[str, Any]]]:
+    """Remove chunk overlap and group the result by paper."""
+    grouped: OrderedDict[str, list[dict[str, Any]]] = OrderedDict()
+    for chunk in deduplicate_chunk_overlaps(chunks):
+        grouped.setdefault(chunk["paper_id"], []).append(chunk)
+    return grouped
+
+
+async def assemble_advanced_paper_results(
+    selected_documents: list[Any],
+    vector_store: Any,
+    collection_names: list[str],
+    *,
+    scope: PaperScopeResult | None = None,
+    max_papers: int | None = None,
+    require_all_chunks: bool = False,
+) -> list[dict[str, Any]]:
+    """Load and assemble the Advanced mode's per-paper second pass."""
+    paper_ids, paper_scores, paper_meta, paper_kb = _index_selected_papers(
+        selected_documents
+    )
+    if not paper_ids:
+        return []
+    ordered = merge_scope_with_candidates(
+        paper_ids,
+        paper_scores,
+        scope,
+        max_papers if max_papers is not None else len(paper_ids),
+    )
+    chunks = await _load_paper_chunks(
+        vector_store,
+        collection_names,
+        ordered,
+        fail_on_error=require_all_chunks,
+    )
+    grouped = _group_paper_chunks(chunks)
+    if require_all_chunks and any(not grouped.get(paper_id) for paper_id in ordered):
+        raise RuntimeError("Could not load chunks for every selected paper")
+    return [
+        {
+            "paper_id": paper_id,
+            "paper_score": paper_scores[paper_id],
+            "title": getattr(paper_meta.get(paper_id), "title", None),
+            "authors": getattr(paper_meta.get(paper_id), "authors", None),
+            "year": getattr(paper_meta.get(paper_id), "year", None),
+            "doi": getattr(paper_meta.get(paper_id), "doi", None),
+            "chunks": grouped.get(paper_id, []),
+            "full_text": " ".join(
+                chunk["text"] for chunk in grouped.get(paper_id, [])
+            ),
+            "kb_name": paper_kb.get(paper_id),
+        }
+        for paper_id in ordered
+    ]
 
 
 class AdvancedRAGMode(BaseRAGMode):
@@ -296,59 +410,13 @@ EVIDENCE EPISTEMICS: Only conclude a claim is REFUTED when a retrieved paper EXP
         # Step 2b: Two-pass — fetch full text for selected papers
         paper_results = []
         if self.use_two_pass:
-            from perspicacite.rag.utils import deduplicate_chunk_overlaps
-
-            paper_ids = []
-            paper_scores: dict[str, float] = {}
-            paper_meta: dict[str, Any] = {}
-            paper_kb: dict[str, str | None] = {}
-            for doc in selected_documents:
-                meta = getattr(doc, "chunk", None)
-                if meta and hasattr(meta, "metadata"):
-                    pid = getattr(meta.metadata, "paper_id", None)
-                    if pid and pid not in paper_ids:
-                        paper_ids.append(pid)
-                        score = getattr(doc, "wrrf_score", getattr(doc, "score", 0.5))
-                        paper_scores[pid] = score
-                        paper_meta[pid] = meta.metadata
-                        paper_kb[pid] = getattr(doc, "kb_name", None)
-
-            if paper_ids:
-                ordered = merge_scope_with_candidates(paper_ids, paper_scores, scope, cap)
-                if len(collection_names) == 1:
-                    all_chunks = await vector_store.get_chunks_by_paper_ids(
-                        collection_names[0], ordered
-                    )
-                else:
-                    all_chunks = await get_chunks_by_paper_ids_across(
-                        vector_store,
-                        collection_names=collection_names,
-                        paper_ids=ordered,
-                    )
-                deduped = deduplicate_chunk_overlaps(all_chunks)
-                # Group by paper
-                from collections import OrderedDict
-
-                grouped: OrderedDict[str, list] = OrderedDict()
-                for d in deduped:
-                    grouped.setdefault(d["paper_id"], []).append(d)
-                for pid in ordered:
-                    chunks_list = grouped.get(pid, [])
-                    full_text = " ".join(c["text"] for c in chunks_list)
-                    meta = paper_meta.get(pid)
-                    paper_results.append(
-                        {
-                            "paper_id": pid,
-                            "paper_score": paper_scores[pid],
-                            "title": getattr(meta, "title", None),
-                            "authors": getattr(meta, "authors", None),
-                            "year": getattr(meta, "year", None),
-                            "doi": getattr(meta, "doi", None),
-                            "chunks": chunks_list,
-                            "full_text": full_text,
-                            "kb_name": paper_kb.get(pid),
-                        }
-                    )
+            paper_results = await assemble_advanced_paper_results(
+                selected_documents,
+                vector_store,
+                collection_names,
+                scope=scope,
+                max_papers=cap,
+            )
 
         # Apply optional recency weighting
         if getattr(request, "recency_weight", None):
@@ -481,7 +549,7 @@ EVIDENCE EPISTEMICS: Only conclude a claim is REFUTED when a retrieved paper EXP
         context_with_citations = ""
         sc: Counter[tuple[str, str]] = Counter()
         for p in paper_results:
-            text = (p.get("full_text") or "")[:12000]
+            text = (p.get("full_text") or "")[:ANSWER_PAPER_CONTEXT_CHARS]
             cit = p.get("title") or p.get("doi") or "Unknown"
             doi = p.get("doi") or ""
             url = f"https://doi.org/{doi}" if doi else ""
@@ -726,60 +794,14 @@ Sources:
                 yield StreamEvent.status(
                     "Web search returned no relevant papers."
                 )
-
-
         if self.use_two_pass and selected_documents:
-            from perspicacite.rag.utils import deduplicate_chunk_overlaps
-
-            paper_ids: list[str] = []
-            paper_scores: dict[str, float] = {}
-            paper_meta: dict[str, Any] = {}
-            paper_kb: dict[str, str | None] = {}
-            for doc in selected_documents:
-                meta = getattr(doc, "chunk", None)
-                if meta and hasattr(meta, "metadata"):
-                    pid = getattr(meta.metadata, "paper_id", None)
-                    if pid and pid not in paper_ids:
-                        paper_ids.append(pid)
-                        score = getattr(doc, "wrrf_score", getattr(doc, "score", 0.5))
-                        paper_scores[pid] = score
-                        paper_meta[pid] = meta.metadata
-                        paper_kb[pid] = getattr(doc, "kb_name", None)
-            if paper_ids:
-                ordered = merge_scope_with_candidates(paper_ids, paper_scores, scope, cap)
-                if len(collection_names) == 1:
-                    all_chunks = await vector_store.get_chunks_by_paper_ids(
-                        collection_names[0], ordered
-                    )
-                else:
-                    all_chunks = await get_chunks_by_paper_ids_across(
-                        vector_store,
-                        collection_names=collection_names,
-                        paper_ids=ordered,
-                    )
-                deduped = deduplicate_chunk_overlaps(all_chunks)
-                from collections import OrderedDict
-
-                grouped: OrderedDict[str, list] = OrderedDict()
-                for d in deduped:
-                    grouped.setdefault(d["paper_id"], []).append(d)
-                for pid in ordered:
-                    chunks_list = grouped.get(pid, [])
-                    full_text = " ".join(c["text"] for c in chunks_list)
-                    meta = paper_meta.get(pid)
-                    paper_results.append(
-                        {
-                            "paper_id": pid,
-                            "paper_score": paper_scores[pid],
-                            "title": getattr(meta, "title", None),
-                            "authors": getattr(meta, "authors", None),
-                            "year": getattr(meta, "year", None),
-                            "doi": getattr(meta, "doi", None),
-                            "chunks": chunks_list,
-                            "full_text": full_text,
-                            "kb_name": paper_kb.get(pid),
-                        }
-                    )
+            paper_results = await assemble_advanced_paper_results(
+                selected_documents,
+                vector_store,
+                collection_names,
+                scope=scope,
+                max_papers=cap,
+            )
 
         # Apply optional recency weighting
         if getattr(request, "recency_weight", None):
@@ -1009,6 +1031,10 @@ Don't deviate the topic of the queries and questions. Do not use bullet points o
         request: Any = None,
         collection_names: list[str] | None = None,
         max_docs: int | None = None,
+        *,
+        max_docs_per_source: int | None = None,
+        use_llm_hybrid_weights: bool = True,
+        expose_fusion_metadata: bool = False,
     ) -> list[Any]:
         """
         Retrieve documents using WRRF (Weighted Reciprocal Rank Fusion).
@@ -1083,15 +1109,23 @@ Don't deviate the topic of the queries and questions. Do not use bullet points o
             effective_use_hybrid = (
                 self.use_hybrid if _req_hybrid is None else _req_hybrid
             )
-            if effective_use_hybrid and results and llm is not None:
+            can_apply_hybrid = effective_use_hybrid and results and (
+                llm is not None or not use_llm_hybrid_weights
+            )
+            if can_apply_hybrid:
                 try:
                     logger.info("advanced_applying_hybrid", query=query[:100])
 
                     vector_scores = [getattr(r, "score", 0.5) for r in results]
 
-                    # Determine LLM-based weights first, then let request overrides win
-                    llm_vw, llm_bw = await determine_weights_with_llm(query, llm)
-                    final_vw, final_bw = resolve_hybrid_weights(request, default=(llm_vw, llm_bw))
+                    if use_llm_hybrid_weights:
+                        default_weights = await determine_weights_with_llm(query, llm)
+                    else:
+                        default_weights = (0.5, 0.5)
+                    final_vw, final_bw = resolve_hybrid_weights(
+                        request,
+                        default=default_weights,
+                    )
 
                     hybrid_results = await hybrid_retrieval(
                         query=query,
@@ -1100,7 +1134,7 @@ Don't deviate the topic of the queries and questions. Do not use bullet points o
                         vector_weight=final_vw,
                         bm25_weight=final_bw,
                         use_llm_weights=False,
-                        llm=llm,
+                        llm=llm if use_llm_hybrid_weights else None,
                     )
 
                     results = [doc for doc, _ in hybrid_results]
@@ -1149,11 +1183,22 @@ Don't deviate the topic of the queries and questions. Do not use bullet points o
             return []
 
         _effective_max_docs = max_docs if max_docs is not None else self.final_max_docs
+        _effective_max_per_source = (
+            self.max_docs_per_source
+            if max_docs_per_source is None
+            else max_docs_per_source
+        )
+        matched_queries_by_doc_id = (
+            {doc_id: sorted(query_ranks) for doc_id, query_ranks in rankings.items()}
+            if expose_fusion_metadata
+            else None
+        )
         selected_documents = select_wrrf_merged_documents(
             sorted_docs,
             documents_info,
             _effective_max_docs,
-            self.max_docs_per_source,
+            _effective_max_per_source,
+            matched_queries_by_doc_id=matched_queries_by_doc_id,
         )
 
         # Original-query protection: ensure the best result from the original
@@ -1203,7 +1248,14 @@ Don't deviate the topic of the queries and questions. Do not use bullet points o
                             original_rank=orig_rank,
                             wrrf_rank=wrrf_rank,
                         )
-                        selected_documents.append(original_doc)
+                        protected_document = original_doc
+                        if expose_fusion_metadata:
+                            protected_document = copy.copy(original_doc)
+                            protected_document.wrrf_score = wrrf_scores[original_top_id]
+                            protected_document.matched_queries = sorted(
+                                rankings[original_top_id]
+                            )
+                        selected_documents.append(protected_document)
                         # Only add the single best-ranked missing paper
                         break
 
@@ -1320,7 +1372,7 @@ Provide a comprehensive answer based on the documents above."""
             context_with_citations = ""
             sc = Counter()
             for p in paper_results:
-                text = (p.get("full_text") or "")[:12000]
+                text = (p.get("full_text") or "")[:ANSWER_PAPER_CONTEXT_CHARS]
                 cit = p.get("title") or p.get("doi") or "Unknown"
                 doi = p.get("doi") or ""
                 url = f"https://doi.org/{doi}" if doi else ""

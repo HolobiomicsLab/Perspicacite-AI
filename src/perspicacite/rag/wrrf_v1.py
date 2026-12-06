@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import copy
 from collections import Counter
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from perspicacite.rag.utils import get_doc_citation
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
 
 
 def doc_page_content(doc: Any) -> str:
@@ -92,6 +95,8 @@ def select_wrrf_merged_documents(
     documents_info: dict[Any, Any],
     final_max_docs: int,
     max_docs_per_source: int,
+    *,
+    matched_queries_by_doc_id: Mapping[Any, Sequence[int]] | None = None,
 ) -> list[Any]:
     """
     v1: walk WRRF-sorted unique doc_ids, merge with neighbors in that list,
@@ -124,6 +129,9 @@ def select_wrrf_merged_documents(
             wrrf_score=wrrf_score,
             score=getattr(doc, "score", 0.5),
         )
+        if matched_queries_by_doc_id is not None:
+            merged_obj.matched_queries = list(matched_queries_by_doc_id.get(doc_id, ()))
+            merged_obj.kb_name = getattr(doc, "kb_name", None)
         source = get_doc_citation(merged_obj)
         if source_counter[source] >= max_docs_per_source:
             continue

@@ -2,7 +2,7 @@
 
 # MCP tools
 
-The Perspicacité MCP server registers **56 tools**, 5 resources and 5 prompts. This page is generated from the live FastMCP registry, so the list and the parameter schemas match the code of this release. The server answers on `/mcp` when started with `perspicacite serve`; the `get_usage_guide` tool returns guidance on choosing tools and modes.
+The Perspicacité MCP server registers **57 tools**, 5 resources and 5 prompts. This page is generated from the live FastMCP registry, so the list and the parameter schemas match the code of this release. The server answers on `/mcp` when started with `perspicacite serve`; the `get_usage_guide` tool returns guidance on choosing tools and modes.
 
 | Family | Tools |
 |---|---|
@@ -16,7 +16,7 @@ The Perspicacité MCP server registers **56 tools**, 5 resources and 5 prompts. 
 | [Structured extraction](#structured-extraction) | 4 |
 | [Claim graph](#claim-graph) | 6 |
 | [Operations](#operations) | 2 |
-| [Other tools](#other-tools) | 1 |
+| [Other tools](#other-tools) | 2 |
 
 ## Literature search and discovery
 
@@ -660,6 +660,23 @@ Takes no parameters.
 Report what this Perspicacité server is and where its state lives.
 
 Takes no parameters.
+
+### `search_fused_passages`
+
+Return the Advanced mode's fused passages without LLM synthesis.
+
+| Parameter | Type | Default | Description |
+|---|---|---|---|
+| `queries` | array[string] | required | One to eight queries. Index 0 is the original question. |
+| `kb_name` | string | `"default"` | Single knowledge base used when kb_names is absent. |
+| `kb_names` | array[string] or null | `null` | Optional compatible knowledge bases to search together. |
+| `max_passages` | integer | `5` | WRRF selection cap from 1 to 50. Protection may add one. |
+| `max_per_paper` | integer | `1` | Maximum selected passages per paper, from 1 to 10. |
+| `use_hybrid` | boolean or null | `null` | None uses the Advanced mode configuration; False uses vectors. |
+| `bm25_weight` | number or null | `null` | Fixed keyword weight in [0, 1]; None uses 0.5. |
+| `vector_weight` | number or null | `null` | Fixed semantic weight in [0, 1]; None uses 0.5. |
+| `max_chars_per_passage` | integer or null | `null` | Optional response-only text limit, at least 200. |
+| `paper_context_chars` | integer | `0` | Per-paper text limit, 0 to omit or 500 to 12000. |
 
 ## Resources
 
