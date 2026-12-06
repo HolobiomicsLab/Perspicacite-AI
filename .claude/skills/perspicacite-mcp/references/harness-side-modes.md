@@ -1,8 +1,8 @@
 # Harness-side modes
 
-How to reproduce a `generate_report` mode with the search tools when the
-server's LLM cannot be used (SKILL.md §10), or when you want the passages and
-the reasoning under your own control. Each recipe follows what the server does
+How to follow a report mode yourself with the search tools (SKILL.md §10).
+This is the default way to answer, and the only one when the server's LLM
+cannot be used. Each recipe follows what the server does
 in that mode, with its constants, so that the result stays comparable. With
 the repository at hand, the modes are in `src/perspicacite/rag/modes/` and
 the prompts in `src/perspicacite/rag/prompts.py`.
@@ -14,7 +14,10 @@ the prompts in `src/perspicacite/rag/prompts.py`.
 `search_by_passage(text, kb_name, k)` for a sentence you hold (its results
 carry authors, year and licence). Several KBs: `kb_names=[...]`, one
 embedding model per call (SKILL.md §5). The server works on 150 chunks per
-query internally; over MCP, 15 to 25 per query is enough.
+query internally. Over MCP ask for 15 to 25 per query: with fewer, a passage
+the server would have reached can be missed. A result carries whole chunks,
+so expect tens of thousands of characters per call; where your harness can
+run code on a tool result, select there what you read.
 
 **Rephrase.** The server asks its LLM for variants one at a time, each
 different from the ones before, with this instruction: *rephrase the question
@@ -53,10 +56,17 @@ abstracts of the borderline papers yourself.
 ## advanced (the default)
 
 1. Queries: the question plus 3 rephrasings.
-2. Retrieve each one, fuse, keep 5 passages with at most 1 per paper, plus the
-   protected passage of the original question.
-3. Answer from the fused passages. Where the answer leaves part of the
-   question open, say so; do not fill the gap from memory.
+2. Retrieve each one, fuse, keep 5 papers by the best passage of each, plus
+   the protected passage of the original question.
+3. Read more of each kept paper. The server loads every chunk of these papers
+   and gives its LLM up to 4000 characters of each. A search usually returns
+   one passage per paper, so ask again, paper by paper, for what the question
+   needs from it: `get_relevant_passages` with the paper's own terms (its
+   method, words of its title) and the point you are missing (a figure, a
+   condition, a limitation), or `get_paper_content(doi)` for the full text.
+4. Answer from what you read. Before you write that the knowledge base lacks
+   a detail, check that step 3 looked for it. Where part of the question stays
+   open, say so; do not fill the gap from memory.
 
 ## contradiction
 
