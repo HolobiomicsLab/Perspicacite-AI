@@ -63,6 +63,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `tree-sitter-language-pack` is held below 2.0. That release removed `get_parser`, so a fresh
   install lost the symbol-level chunking of non-Python code without an error and fell back to the
   plain splitter.
+- OpenAlex literature searches use the full query as free text, so multi-word queries return
+  relevance-ranked results instead of requiring an exact phrase match.
 - The Elsevier and Wiley APIs are asked only about their own papers, by DOI prefix (Crossref
   members 78 and 311) or by the publisher name discovery returns. Before, each was called for
   every DOI as soon as its key was set.

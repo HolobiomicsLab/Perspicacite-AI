@@ -18,7 +18,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import pandas as pd
@@ -26,6 +26,7 @@ import pandas as pd
 from perspicacite.config.credentials import credential_source, get_credential, redact
 from perspicacite.logging import get_logger
 from perspicacite.models.papers import Paper, PaperSource
+from perspicacite.search.openalex_search import search_openalex
 
 logger = get_logger("perspicacite.search.scilex")
 
@@ -193,6 +194,27 @@ _RANGE_YEAR_BACKENDS = frozenset({"SemanticScholar", "OpenAlex"})
 # ~4 s per query covers arXiv's 3 s courtesy gap.
 _PER_YEAR_CAPPED_BACKENDS = frozenset({"Arxiv", "PubMed"})
 _PER_YEAR_QUERY_COST_S = 4.0
+_DEFAULT_SEARCH_APIS = ("pubmed", "openalex", "semantic_scholar")
+_DEFAULT_YEAR_WINDOW = 25
+_MAX_YEAR_SPAN = 30
+
+
+def _resolve_year_bounds(
+    year_min: int | None, year_max: int | None
+) -> tuple[int, int]:
+    """Return the bounded year span shared by direct and SciLEx searches."""
+    current_year = datetime.now().year
+    if year_min is not None and year_max is not None:
+        low, high = year_min, year_max
+    elif year_max is not None:
+        low, high = year_max - _DEFAULT_YEAR_WINDOW, year_max
+    elif year_min is not None:
+        low, high = year_min, current_year
+    else:
+        low, high = current_year - _DEFAULT_YEAR_WINDOW, current_year
+    if low > high:
+        low, high = high, low
+    return max(low, high - _MAX_YEAR_SPAN + 1), high
 
 
 class AdaptivePacer:
@@ -383,10 +405,8 @@ def _reap_scratch_dir(path: str, futures: list, executor: Any) -> None:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 break
-            try:
+            with contextlib.suppress(Exception):
                 future.exception(timeout=remaining)
-            except Exception:
-                pass
         executor.shutdown(wait=False)
         shutil.rmtree(path, ignore_errors=True)
         still_there = os.path.exists(path)
@@ -514,12 +534,12 @@ class SciLExAdapter:
         "SciLEx multi-database academic literature search "
         "(Semantic Scholar, OpenAlex, PubMed, arXiv, HAL, DBLP)"
     )
-    domains: list[str] = ["general", "biomedical", "cs"]
-    # SciLEx is itself a multi-API fan-out (4+ databases × every year in the
+    domains: ClassVar[list[str]] = ["general", "biomedical", "cs"]
+    # SciLEx is itself a multi-API fan-out (4+ databases x every year in the
     # span, with per-API rate-limit retries), so it legitimately needs far
     # more than the 20s "reliable" budget — the aggregator was killing it
     # mid-collection (~24s) and returning zero results. "flaky" gives it
-    # 2.25× (≈45s).
+    # 2.25x (about 45s).
     tier: str = "flaky"
     retry: int = 0
 
@@ -547,6 +567,9 @@ class SciLExAdapter:
         # more slow backends and return partial results. ``None`` means the
         # last call collected from every requested backend to completion.
         self._last_partial_collection: dict | None = None
+        # Generic provider warning read by DomainAwareAggregator. OpenAlex
+        # quota warnings keep their existing dedicated field below.
+        self.last_warning: dict[str, Any] | None = None
 
     @classmethod
     def from_config(cls, config: Any) -> "SciLExAdapter":
@@ -560,7 +583,7 @@ class SciLExAdapter:
     def _check_scilex(self) -> bool:
         """Check if SciLEx is installed."""
         try:
-            import scilex
+            __import__("scilex")
             return True
         except ImportError:
             logger.warning("scilex_not_available")
@@ -612,9 +635,12 @@ class SciLExAdapter:
         # thread writes into this dict rather than onto self: it can outlive a
         # cancelled call, and adapter state would then leak into the next one.
         report: dict = {}
+        self.last_errors_by_database = {}
+        self._last_dropped_apis = []
         self._last_partial_collection = None
         self._last_quota_warning = None
         self._last_rate_limit_block = None
+        self.last_warning = None
 
         out = await self._search_once(
             query=query,
@@ -656,6 +682,7 @@ class SciLExAdapter:
             article_type=article_type,
             collect_deadline_s=remaining,
             report=report,
+            include_openalex=False,
         )
         self._last_partial_collection = report.get("partial_collection")
         for p in retried:
@@ -675,6 +702,7 @@ class SciLExAdapter:
         article_type: str | None = None,
         collect_deadline_s: float | None = None,
         report: dict | None = None,
+        include_openalex: bool = True,
     ) -> list[Paper]:
         """Internal: do one actual search pass without normalize-retry.
 
@@ -684,20 +712,127 @@ class SciLExAdapter:
         if not self._scilex_available:
             logger.warning("scilex_not_available_fallback")
             return []
+        requested = list(_DEFAULT_SEARCH_APIS if apis is None else apis)
+        use_openalex = include_openalex and "openalex" in requested
+        scilex_apis = [api for api in requested if api != "openalex"]
+        low_year, high_year = _resolve_year_bounds(year_min, year_max)
 
-        # Reset per-call error trail (F-19).
-        self.last_errors_by_database = {}
-        return await asyncio.to_thread(
-            self._scilex_search_sync,
+        openalex_task = None
+        if use_openalex:
+            openalex_task = self._search_openalex_direct(
+                query, max_results, low_year, high_year
+            )
+
+        scilex_task = None
+        if scilex_apis and self._scilex_available:
+            scilex_task = asyncio.to_thread(
+                self._scilex_search_sync,
+                query,
+                max_results,
+                year_min,
+                year_max,
+                scilex_apis,
+                article_type,
+                collect_deadline_s,
+                report,
+            )
+        direct, collected = await self._await_search_tasks(
+            openalex_task, scilex_task
+        )
+        papers = self._merge_search_results(direct, collected)
+        if article_type:
+            papers = self._filter_by_article_type(papers, article_type)
+        return papers[:max_results]
+
+    @staticmethod
+    async def _await_search_tasks(
+        openalex_task: Any | None, scilex_task: Any | None
+    ) -> tuple[list[Paper], list[Paper]]:
+        """Await the direct and SciLEx branches without serialising them."""
+        if openalex_task is not None and scilex_task is not None:
+            direct, collected = await asyncio.gather(openalex_task, scilex_task)
+            return direct, collected
+        if openalex_task is not None:
+            return await openalex_task, []
+        if scilex_task is not None:
+            return [], await scilex_task
+        return [], []
+
+    async def _search_openalex_direct(
+        self, query: str, max_results: int, year_min: int, year_max: int
+    ) -> list[Paper]:
+        """Run one free-text OpenAlex request and retain structured failures."""
+        cooldown = _get_backend_cooldown("OpenAlex")
+        if cooldown is not None:
+            self._last_rate_limit_block = cooldown
+            self.last_errors_by_database["openalex"] = "OpenAlex quota is exhausted"
+            return []
+        result = await search_openalex(
             query,
             max_results,
             year_min,
             year_max,
-            apis,
-            article_type,
-            collect_deadline_s,
-            report,
+            config=self._config,
         )
+        if result.error:
+            self._record_openalex_error(result)
+            return []
+        return result.papers
+
+    def _record_openalex_error(self, result: Any) -> None:
+        """Expose a direct OpenAlex failure without hiding other backends."""
+        error = str(result.error)
+        self.last_errors_by_database["openalex"] = error
+        if result.status_code == 429:
+            quota = _openalex_quota_from_headers(result.headers)
+            self._last_rate_limit_block = self._build_throttle_warning(
+                {"OpenAlex": quota.get("retry_after_s")},
+                openalex_quota=quota,
+            )
+            _set_backend_cooldown("OpenAlex", quota)
+            return
+        self.last_warning = {
+            "kind": "database_error",
+            "provider": "OpenAlex",
+            "error": error,
+            "advice": "Results are partial because OpenAlex could not be searched.",
+        }
+
+    def _merge_search_results(
+        self, direct: list[Paper], collected: list[Paper]
+    ) -> list[Paper]:
+        """Merge direct-first results and preserve every discovery source."""
+        merged: list[Paper] = []
+        by_doi: dict[str, Paper] = {}
+        by_title: dict[str, Paper] = {}
+        for paper in self._interleave_search_results(direct, collected):
+            doi_key = paper.doi.lower().strip() if paper.doi else ""
+            title_key = self._normalize_title_for_dedupe(paper.title)
+            kept = by_doi.get(doi_key) or by_title.get(title_key)
+            if kept is not None:
+                for source in paper.discovery_sources:
+                    if source not in kept.discovery_sources:
+                        kept.discovery_sources.append(source)
+                continue
+            merged.append(paper)
+            if doi_key:
+                by_doi[doi_key] = paper
+            if title_key:
+                by_title[title_key] = paper
+        return merged
+
+    @staticmethod
+    def _interleave_search_results(
+        direct: list[Paper], collected: list[Paper]
+    ) -> list[Paper]:
+        """Keep each backend's ranking while giving both space under the cap."""
+        ordered: list[Paper] = []
+        for index in range(max(len(direct), len(collected))):
+            if index < len(direct):
+                ordered.append(direct[index])
+            if index < len(collected):
+                ordered.append(collected[index])
+        return ordered
 
     def _scilex_search_sync(
         self,
@@ -758,7 +893,7 @@ class SciLExAdapter:
         # aggressively and frequently errors out; we still query it for
         # CS coverage, but it shouldn't lead the fan-out.
         if apis is None:
-            apis = ["pubmed", "openalex", "semantic_scholar"]
+            apis = list(_DEFAULT_SEARCH_APIS)
 
         # Defense in depth: SciLEx only knows the APIs in ``api_name_map``.
         # Callers sometimes pass the full user-selected provider list (e.g.
@@ -805,28 +940,7 @@ class SciLExAdapter:
         # foundational literature). The per-year fan-out this implies is
         # collapsed after queryCompositor for backends that accept a native
         # year range (see _collapse_year_queries), and capped for the others.
-        current_year = datetime.now().year
-        if year_min and year_max:
-            _lo, _hi = year_min, year_max
-        elif year_max:
-            # Bug B-4: previously collapsed to [year_max, year_max] — a single
-            # year. Use a sensible window ending at year_max so callers don't
-            # have to specify both bounds.
-            _lo, _hi = year_max - 25, year_max
-        elif year_min:
-            # Bug B-4: previously collapsed to [year_min, year_min] — a single
-            # year. Pair year_min with the current year so e.g. year_min=2010
-            # actually searches 2010 through today.
-            _lo, _hi = year_min, current_year
-        else:
-            _lo, _hi = current_year - 25, current_year
-        if _lo > _hi:
-            _lo, _hi = _hi, _lo
-        # Cap the span (keep the most recent years) so a very wide range
-        # doesn't explode into one query per year × per API.
-        _MAX_YEARS = 30
-        if _hi - _lo + 1 > _MAX_YEARS:
-            _lo = _hi - _MAX_YEARS + 1
+        _lo, _hi = _resolve_year_bounds(year_min, year_max)
         years = list(range(_lo, _hi + 1))
         capitalized_apis = [api_name_map.get(a, a) for a in apis]
 
@@ -1070,10 +1184,13 @@ class SciLExAdapter:
                         ),
                     }
                 if _quota.throttled_providers:
-                    self._last_rate_limit_block = self._build_throttle_warning(
+                    throttle_warning = self._build_throttle_warning(
                         _quota.throttled_providers,
                         openalex_quota=_quota.openalex_quota,
                     )
+                    existing_kind = (self._last_rate_limit_block or {}).get("kind")
+                    if existing_kind != "openalex_quota_exhausted":
+                        self._last_rate_limit_block = throttle_warning
                     logger.warning(
                         "scilex_backends_throttled",
                         providers=sorted(_quota.throttled_providers),
@@ -1522,7 +1639,7 @@ class SciLExAdapter:
 
     def _build_api_config(self, apis: list[str]) -> dict[str, Any]:
         """Build API configuration dict for SciLEx.
-        
+
         Note: SciLEx uses capitalized API names (e.g., "SemanticScholar") as keys,
         not uppercase env var names.
         """
@@ -1651,10 +1768,8 @@ class SciLExAdapter:
         year = None
         date_field = safe_str(row.get("date"))
         if date_field:
-            try:
+            with contextlib.suppress(ValueError, IndexError):
                 year = int(date_field.split("-")[0])
-            except (ValueError, IndexError):
-                pass
 
         # Extract other fields
         doi = safe_str(row.get("DOI"))
@@ -1694,7 +1809,11 @@ class SciLExAdapter:
             pdf_url=safe_str(row.get("pdf_url")) or None,
             citation_count=citation_count,
             source=PaperSource.SCILEX,
-            keywords=[t.strip() for t in safe_str(row.get("tags")).split(", ")] if row.get("tags") else [],
+            keywords=(
+                [t.strip() for t in safe_str(row.get("tags")).split(", ")]
+                if row.get("tags")
+                else []
+            ),
             metadata=(lambda _archive: {
                 "archive": _archive,
                 "type": safe_str(row.get("itemType")) or safe_str(row.get("type")),
@@ -1744,6 +1863,7 @@ class SciLExAdapter:
         self._last_quota_warning = None
         self._last_rate_limit_block = None
         self._last_partial_collection = None
+        self.last_warning = None
         papers = await self.search(
             query=query,
             max_results=max_results,
@@ -1760,6 +1880,8 @@ class SciLExAdapter:
             extra_warnings.append(self._last_rate_limit_block)
         if self._last_partial_collection is not None:
             extra_warnings.append(self._last_partial_collection)
+        if self.last_warning is not None:
+            extra_warnings.append(self.last_warning)
         return SciLExSearchResult(
             papers=papers,
             dropped_apis=list(self._last_dropped_apis),

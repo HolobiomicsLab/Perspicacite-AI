@@ -96,6 +96,7 @@ class DomainAwareAggregator:
         self._classifier = DomainClassifier()
         self._health = ProviderHealthTracker()
         self.last_warnings: list[dict[str, Any]] = []
+        self.last_errors_by_database: dict[str, str] = {}
 
     @property
     def available(self) -> bool:
@@ -243,6 +244,7 @@ class DomainAwareAggregator:
             selected_names = None
 
         self.last_warnings = []
+        self.last_errors_by_database = {}
         scilex_apis: list[str] | None = None
         if selected_names is not None:
             providers, scilex_apis, unavailable = self._select_requested_providers(
@@ -322,6 +324,9 @@ class DomainAwareAggregator:
         # provider-level refusals (quota, auth) that come back as an empty list.
         for p, papers in zip(providers, results_per_provider, strict=True):
             provider_name = getattr(p, "name", "unknown")
+            provider_errors = getattr(p, "last_errors_by_database", {})
+            if isinstance(provider_errors, dict):
+                self.last_errors_by_database.update(provider_errors)
             provider_warning = getattr(p, "last_warning", None)
             if isinstance(provider_warning, dict) and provider_warning:
                 self.last_warnings.append({"database": provider_name, **provider_warning})
