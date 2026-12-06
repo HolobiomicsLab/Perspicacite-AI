@@ -1,8 +1,8 @@
 # Harness-side modes
 
-How to reproduce a `generate_report` mode with the search tools when the
-server's LLM cannot be used (SKILL.md §10), or when you want the passages and
-the reasoning under your own control. Each recipe follows what the server does
+How to follow a report mode yourself with the search tools (SKILL.md §10).
+This is the default way to answer, and the only one when the server's LLM
+cannot be used. Each recipe follows what the server does
 in that mode, with its constants, so that the result stays comparable. With
 the repository at hand, the modes are in `src/perspicacite/rag/modes/` and
 the prompts in `src/perspicacite/rag/prompts.py`.
@@ -14,7 +14,10 @@ the prompts in `src/perspicacite/rag/prompts.py`.
 `search_by_passage(text, kb_name, k)` for a sentence you hold (its results
 carry authors, year and licence). Several KBs: `kb_names=[...]`, one
 embedding model per call (SKILL.md §5). The server works on 150 chunks per
-query internally; over MCP, 15 to 25 per query is enough.
+query internally. Over MCP ask for 15 to 25 per query: with fewer, a passage
+the server would have reached can be missed. A result carries whole chunks,
+so expect tens of thousands of characters per call; where your harness can
+run code on a tool result, select there what you read.
 
 **Rephrase.** The server asks its LLM for variants one at a time, each
 different from the ones before, with this instruction: *rephrase the question
@@ -52,11 +55,24 @@ abstracts of the borderline papers yourself.
 
 ## advanced (the default)
 
+Where the server has `search_fused_passages` (`get_usage_guide` lists it), one
+call does steps 2 and 3: pass the question and your rephrasings as `queries`,
+set `paper_context_chars=12000`, and read `passages` and `papers`.
+
 1. Queries: the question plus 3 rephrasings.
-2. Retrieve each one, fuse, keep 5 passages with at most 1 per paper, plus the
-   protected passage of the original question.
-3. Answer from the fused passages. Where the answer leaves part of the
-   question open, say so; do not fill the gap from memory.
+2. Retrieve each one, fuse, keep 5 papers by the best passage of each, plus
+   the protected passage of the original question.
+3. Read more of the kept papers. The server gives its LLM the start of each
+   of these papers, 12000 characters of it; a search returns one passage per
+   paper. For the one or two papers the answer rests on, call
+   `get_paper_content(doi)` and read the full text. For the others, one
+   `get_relevant_passages` with the paper's own terms (its method, words of
+   its title) and the point you are missing.
+4. Answer from what you read. State a gap as what you did not retrieve, with
+   the DOI where it can be read. What the knowledge base or the paper contains
+   beyond the passages you saw is not known to you, so do not describe it.
+   Where part of the question stays open, say so; do not fill the gap from
+   memory.
 
 ## contradiction
 

@@ -7,7 +7,8 @@ description: Use when searching the literature or a knowledge base through the P
 
 Drive the Perspicacité MCP server well: translate and shape queries, pick the
 right database fan-out, choose the correct tool and report mode, and read the
-`{success, ...}` response envelope. This file is a stable snapshot; for the
+`{success, ...}` response envelope. By default the server retrieves and you
+write the answer (§10). This file is a stable snapshot; for the
 authoritative, current tool index call `get_usage_guide` (see Live reference).
 If a `LEARNINGS.md` sits next to this file, read it too: it holds notes
 specific to the installation at hand.
@@ -44,13 +45,14 @@ Known databases: `semantic_scholar`, `openalex`, `pubmed`, `europepmc`,
 
 | You want | Call |
 |----------|------|
-| A synthesized, cited answer | `generate_report` |
+| A synthesized, cited answer | the search tools, then your own synthesis (§10); `generate_report` in the cases §10 lists |
 | A raw list of candidate papers | `search_literature` |
 | Passages similar to a sentence/paragraph you hold | `search_by_passage` |
 | Keyword passages from a KB | `get_relevant_passages(adaptive=True)` |
+| What the `advanced` mode retrieves, without its synthesis | `search_fused_passages` (newer servers; `get_usage_guide` lists it) |
 | Structured numeric parameters from passages | `extract_parameters_from_passages` |
 | Documented failure modes / limitations from passages | `extract_failure_modes_from_passages` |
-| Ambiguous or multi-step research | `generate_report(mode="agentic")` |
+| Ambiguous or multi-step research | the `agentic` recipe (§10.3); `generate_report(mode="agentic")` in the cases §10 lists |
 | Which of my KBs is most relevant to a query | `route_kbs` |
 | Grow a KB by following citation edges | `expand_kb_via_citations` |
 | Search a skill KB with EDAM IRI pre-filter (L2 skill routing) | `search_skill_kb` |
@@ -126,7 +128,12 @@ all KBs.
 4. Set `use_hybrid` / `use_reranker` for the call from the winning KB's
    `retrieval_hint` (see §6.1).
 
-# 6. Mode and screening (`generate_report`)
+# 6. Modes and screening
+
+A mode is a recipe: you follow it yourself with the search tools (§10.3), or
+the server runs it for you (`generate_report(mode=...)`, in the cases §10
+lists). The policy below holds either way; the latencies are those of
+`generate_report`.
 
 **Default policy — prefer `basic` (standard RAG) or `advanced`.** These two cover
 the large majority of queries at low latency. Use `advanced` as the standing
@@ -255,15 +262,41 @@ To localise a retrieval miss: try the same query in `basic` (pure vector) vs
 high BM25 weight is likely demoting it — set `use_hybrid=False` or lower
 `bm25_weight`.
 
-# 10. When the server's LLM fails: search with Perspicacité, reason yourself
+# 10. Search with Perspicacité, write the answer yourself
 
-The server uses its own LLM for synthesis (`generate_report`), extraction,
-LLM screening and query rewriting. Search and retrieval do not use it. When
-that LLM is unavailable, Perspicacité remains the source of passages, papers
-and DOIs, and you do the LLM steps. Make the switch on your own, without
-asking the user first, and say in the answer that the synthesis is yours.
+Search and retrieval need no LLM on the server. Synthesis, extraction, LLM
+screening and query rewriting use the server's own LLM: often a smaller model
+than the one you run on, billed to the server's owner per call, and able to
+fail on its own. So the default division of work is this: Perspicacité
+supplies the passages, papers and DOIs, and you do the reasoning, with the
+recipe of the mode (§10.3) and under the rules of §10.4.
 
-## 10.1 Recognise it
+Ask the server for the synthesis instead (`generate_report`, the `extract_*`
+tools, `method="llm"`) in these cases:
+
+| Case | Why the server's LLM |
+|------|----------------------|
+| The user asks for the server's report, or the output has to be the server's (testing a mode, comparing runs) | the modes are fixed; your synthesis is not |
+| The user asks for a quick or a cheap answer | one call, a report of a few thousand characters |
+| A bulk step: LLM screening of dozens of papers, extraction over dozens of passages, a survey of 50 to 100 abstracts | it would fill your context |
+| You cannot hold the passages: little context left, or a small model | the passages of one question run to tens of thousands of characters |
+
+What the choice costs, from a comparison on twelve questions over two
+knowledge bases, between an agent on a mid-size model following the `advanced`
+recipe and `generate_report(mode="advanced")`. Both cited the paper that holds
+the answer every time, and both declined the question the knowledge base
+cannot answer. The agent's answers were fully right slightly more often, drew
+on two to four times as many papers for the broad questions, and held no
+figure that was not in the retrieved passages. They took about two and a half
+times as long and several times as many tokens. Once, the server had read
+further into a paper than the agent's searches reached (step 3 of the
+`advanced` recipe is there for that).
+
+When the server's LLM is down (§10.1) there is no choice left: everything is
+done as described here. Make that switch on your own, without asking the user
+first.
+
+## 10.1 Recognise a failed server LLM
 
 A server that reports LLM failures (its `get_server_info` has an `llm` block)
 says so in the envelope:
@@ -298,12 +331,16 @@ One such result is enough to switch. Then:
   or a `null` score. Read the passages yourself first.
 - On an older server, `get_server_info` does not report the LLM's health:
   the signatures above are the test.
+- A report that fails without `llm_failed` (`error` starting with
+  `Report generation failed:`, `completion_reason: "error"`) stopped on
+  something else, often the embedding service. Run one KB search before you go
+  on: if it fails too, see the end of §10.2.
 
 ## 10.2 What works without the server's LLM
 
 | Need | Call | Setting |
 |------|------|---------|
-| KB passages | `search_knowledge_base`, `search_by_passage`, `get_relevant_passages` | none; they need the KB's embedding provider, not the LLM |
+| KB passages | `search_knowledge_base`, `search_by_passage`, `get_relevant_passages`, `search_fused_passages` | none; they need the KB's embedding provider, not the LLM |
 | Candidate papers | `search_literature` | `optimize_query=False`; write the keyword query yourself; `relevance_method="bm25"` or `"rerank"` |
 | Full text, metadata, references | `get_paper_content`, `get_paper_references` | none |
 | Screening | `screen_papers` | `method="bm25"`, then judge the borderline papers yourself |
@@ -314,18 +351,18 @@ If KB search itself returns an error, the embedding provider is down too. Only
 `search_literature` and `get_paper_content` remain; tell the user that the
 knowledge bases cannot be searched for now.
 
-## 10.3 Reproduce the mode you would have asked for
+## 10.3 Follow the recipe of the mode
 
-`generate_report` is retrieval followed by reasoning. Do the same retrieval
-with the search tools and the same reasoning yourself. Read
+A report mode is retrieval followed by reasoning. Do the same retrieval with
+the search tools and the same reasoning yourself. Read
 [references/harness-side-modes.md](references/harness-side-modes.md) for the
 steps and constants of the mode before you start; the summary below only tells
 you which recipe to open.
 
-| You would have called | Retrieval you run | Reasoning you do |
+| Mode | Retrieval you run | Reasoning you do |
 |-----------------------|-------------------|------------------|
 | `basic` | one query | answer from the top passages |
-| `advanced` | the question plus three rephrasings, fused | answer from the fused passages |
+| `advanced` | the question plus three rephrasings, fused; then more of each kept paper | answer from what you read |
 | `contradiction` | 25 passages, grouped by paper | claims per paper, then agree / disagree / open |
 | `deep_research` | a plan of sub-questions, each retrieved, with a literature search where the KB falls short | findings per step, then a synthesis |
 | `literature_survey` | a broad `search_literature` over several databases | themes from the abstracts, then papers to read |
@@ -340,9 +377,10 @@ for more.
 - Cite only papers and DOIs that a tool returned in this task, and state only
   what the retrieved passages or full texts say. Nothing from memory.
 - Say whose work is whose, in one line: retrieval by Perspicacité (name the KB
-  or the databases), synthesis by you because the server's LLM was unavailable.
-- Tell the user once what failed, quoting the error text from `report` when
-  there is one, so that the server can be repaired.
+  or the databases), synthesis by you. If the server's LLM failed on the way,
+  say that too.
+- When a server call failed, tell the user once what failed, quoting the
+  error text, so that the server can be repaired.
 - Google Scholar: a CAPTCHA is never solved or bypassed. When
   `google_scholar` returns nothing, use the other databases. Candidates from
   your own web search may be added only after `get_paper_content` or
