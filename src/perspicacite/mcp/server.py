@@ -217,6 +217,17 @@ def _llm_error(message: str, exc: BaseException, **extra: Any) -> str:
     )
 
 
+def _stream_error_payload(data: Any) -> dict[str, Any]:
+    """Return the data of an error event as a dict, whatever shape the mode gave it."""
+    if isinstance(data, dict):
+        return data
+    try:
+        payload = json.loads(data)
+    except (TypeError, ValueError):
+        return {"message": str(data)}
+    return payload if isinstance(payload, dict) else {"message": str(data)}
+
+
 def _extraction_warnings(result: Any) -> list[str]:
     """Describe failed extraction batches without exposing provider metadata."""
     failures = list(getattr(result, "failures", []))
@@ -2210,6 +2221,7 @@ async def generate_report(
         report_completion_reason: str | None = None
         report_diagnostic: dict | None = None
         llm_error_text: str | None = None
+        stream_error_text: str | None = None
         last_llm_call_before = getattr(state.llm_client, "last_call", None)
 
         cancelled_reason: str | None = None
@@ -2248,20 +2260,20 @@ async def generate_report(
 
                         report_diagnostic = _json.loads(event.data) if isinstance(event.data, str) else {}
                     elif event.event == "error":
-                        # Modes signal cancellation by yielding an error event with
-                        # ``reason="cancelled"``. Surface this as a structured response
-                        # field so MCP clients can distinguish a cancelled partial
-                        # result from a normally-completed report. Other error events
-                        # (e.g. embedding-mismatch) flow through unchanged.
-                        import json as _json
-
-                        _err = _json.loads(event.data) if isinstance(event.data, str) else {}
+                        # Modes signal cancellation with ``reason="cancelled"`` and a
+                        # failed LLM call with ``reason="llm_error"``. Any other error
+                        # ends the stream too: keep its text so that an empty report
+                        # is returned as a failure, not as a success.
+                        _err = _stream_error_payload(event.data)
                         if _err.get("reason") == "cancelled":
                             cancelled_reason = "cancelled"
                             break
                         if _err.get("reason") == "llm_error":
                             llm_error_text = _err.get("error")
                             break
+                        stream_error_text = str(
+                            _err.get("message") or _err.get("error") or _err.get("reason") or event.data
+                        )
         except TimeoutError:
             logger.warning(
                 "mcp_generate_report_timeout",
@@ -2340,7 +2352,8 @@ async def generate_report(
 
                 llm_error_text = format_llm_error(last_error)
 
-        if llm_error_text is not None:
+        report_failed_empty = stream_error_text is not None and not report_text
+        if llm_error_text is not None or report_failed_empty:
             failed_payload = {
                 "query": query,
                 "kb_name": effective_kb_name,
@@ -2350,8 +2363,7 @@ async def generate_report(
                 "sources": sources,
                 "papers_used": len(sources),
                 "message_id": message_id,
-                "llm_failed": True,
-                "completion_reason": "llm_error",
+                "completion_reason": "llm_error" if llm_error_text is not None else "error",
                 "diagnostic": report_diagnostic,
                 "iteration_count": report_iterations if report_iterations is not None else 0,
                 "asb_metadata": asb_md,
@@ -2360,10 +2372,13 @@ async def generate_report(
                 ),
             }
             failed_payload.update(_response_collector.as_response_extras())
-            return _json_error(
-                f"LLM synthesis failed: {llm_error_text}",
-                **failed_payload,
-            )
+            if llm_error_text is not None:
+                return _json_error(
+                    f"LLM synthesis failed: {llm_error_text}",
+                    llm_failed=True,
+                    **failed_payload,
+                )
+            return _json_error(f"Report generation failed: {stream_error_text}", **failed_payload)
 
         logger.info("mcp_generate_report", query=query, kb_name=effective_kb_name, mode=mode)
 
@@ -2414,7 +2429,8 @@ async def generate_report(
             "message_id": message_id,
             "asb_metadata": asb_md,
             "iteration_count": report_iterations if report_iterations is not None else 1,
-            "completion_reason": report_completion_reason or "complete",
+            "completion_reason": report_completion_reason
+            or ("error" if stream_error_text is not None else "complete"),
             "diagnostic": report_diagnostic,
             "_provenance": _build_provenance(
                 report_iterations if report_iterations is not None else 1

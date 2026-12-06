@@ -51,6 +51,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Partial extraction and screening results carry warnings, and retrieval sources remain
   available when report synthesis fails. The web chat displays the failure; before, the page
   ignored error events.
+- `generate_report` returns `success: false` with the cause when the pipeline stops on an error
+  before any text is written, for instance when the embedding service cannot be reached.
+  Before, it returned an empty report as a success.
 - LLM relevance filtering keeps papers it could not score, and LLM knowledge-base routing
   identifies its BM25 fallback. A `provider/model` override now selects that configured or
   known provider instead of sending the full identifier to the default provider.

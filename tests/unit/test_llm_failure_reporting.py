@@ -454,3 +454,87 @@ async def test_generate_report_empty_answer_uses_client_failure_marker(
     assert payload["report"] == ""
     assert payload["papers_used"] == 1
     assert payload["error"] == "LLM synthesis failed: BadRequestError: synthesis unavailable"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("data", "message"),
+    [
+        (json.dumps({"message": "embedding service unreachable"}), "embedding service unreachable"),
+        ("stream broke before any text", "stream broke before any text"),
+    ],
+)
+async def test_generate_report_empty_after_pipeline_error_is_error(
+    monkeypatch: pytest.MonkeyPatch, data: str, message: str
+) -> None:
+    import perspicacite.mcp.server as server
+    import perspicacite.rag.engine as engine_module
+    from perspicacite.models.rag import SourceReference, StreamEvent
+
+    state = _report_state()
+
+    class BrokenEngine(engine_module.RAGEngine):
+        async def query_stream(self, *_args: object, **_kwargs: object):
+            yield StreamEvent.source(SourceReference(title="Paper", doi="10.1/example"))
+            yield StreamEvent(event="error", data=data)
+
+    monkeypatch.setattr(server, "mcp_state", state)
+    monkeypatch.setattr(engine_module, "RAGEngine", BrokenEngine)
+
+    payload = json.loads(await server.generate_report(query="q", kb_name="kb", mode="advanced"))
+
+    assert payload["success"] is False
+    assert payload["error"] == f"Report generation failed: {message}"
+    assert payload.get("llm_failed") is not True
+    assert payload["completion_reason"] == "error"
+    assert payload["report"] == ""
+    assert payload["sources"][0]["doi"] == "10.1/example"
+
+
+@pytest.mark.asyncio
+async def test_generate_report_keeps_text_written_before_pipeline_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import perspicacite.mcp.server as server
+    import perspicacite.rag.engine as engine_module
+    from perspicacite.models.rag import StreamEvent
+
+    state = _report_state()
+
+    class HalfwayEngine(engine_module.RAGEngine):
+        async def query_stream(self, *_args: object, **_kwargs: object):
+            yield StreamEvent(event="content", data=json.dumps({"delta": "First part."}))
+            yield StreamEvent(event="error", data=json.dumps({"message": "connection lost"}))
+
+    monkeypatch.setattr(server, "mcp_state", state)
+    monkeypatch.setattr(engine_module, "RAGEngine", HalfwayEngine)
+
+    payload = json.loads(await server.generate_report(query="q", kb_name="kb", mode="advanced"))
+
+    assert payload["success"] is True
+    assert payload["report"] == "First part."
+    assert payload["completion_reason"] == "error"
+
+
+@pytest.mark.asyncio
+async def test_engine_error_event_is_valid_json_whatever_the_message() -> None:
+    from perspicacite.models.rag import RAGMode, RAGRequest
+    from perspicacite.rag.engine import RAGEngine
+
+    class QuotingHandler:
+        async def execute_stream(self, **_kwargs: object):
+            raise RuntimeError('provider said "no"')
+            yield  # pragma: no cover
+
+    engine = RAGEngine.__new__(RAGEngine)
+    engine.llm_client = engine.vector_store = engine.embedding_provider = None
+    engine.tool_registry = None
+    engine._get_mode_handler = lambda _mode: QuotingHandler()
+    engine._build_collector = lambda *_args: None
+    engine._save_provenance = AsyncMock()
+
+    request = RAGRequest(query="q", kb_name="kb", mode=RAGMode.BASIC)
+    events = [event async for event in engine.query_stream(request)]
+
+    assert events[-1].event == "error"
+    assert json.loads(events[-1].data) == {"message": 'provider said "no"'}
