@@ -1,6 +1,6 @@
 ---
 name: perspicacite-mcp
-description: Use the Perspicacité literature-research MCP server intelligently — query shaping, database selection, tool/mode choice, and reading the result envelope.
+description: Use when searching the literature or a knowledge base through the Perspicacité MCP server — shaping the query, choosing databases, tool and report mode, reading the result envelope — and when a report comes back empty or as an error text, or an extraction comes back empty, so that the answer has to be written from the server's search results.
 ---
 
 # Goal
@@ -9,6 +9,8 @@ Drive the Perspicacité MCP server well: translate and shape queries, pick the
 right database fan-out, choose the correct tool and report mode, and read the
 `{success, ...}` response envelope. This file is a stable snapshot; for the
 authoritative, current tool index call `get_usage_guide` (see Live reference).
+If a `LEARNINGS.md` sits next to this file, read it too: it holds notes
+specific to the installation at hand.
 
 # 1. Translate non-English queries
 
@@ -197,6 +199,9 @@ and per query choose only the *KB*, the *mode*, and these *retrieval knobs*.
   or the query was rewritten.
 - `add_dois_to_kb` response carries `added`, `skipped`, and `errored` counts.
   Treat `added == 0` as a signal to investigate access before proceeding.
+- `success: true` means the tool ran. It does not mean the server's LLM
+  answered: a failed LLM call comes back as a successful envelope with an error
+  text, an empty report or an empty list inside (§10.1).
 
 # 8. Perspicacité-deeper-work principle
 
@@ -240,6 +245,7 @@ ranking — the precision multiplier that makes large skill libraries scale. Pas
 | Strong-embedder KB recall feels off after a rerank | Cross-encoder demoting good hits | Set `use_reranker=False` (and `use_hybrid=False`) for that call (§6.1). |
 | `extract_*_from_passages` errors instantly | `passages` was stringified/restructured | Pass `result["passages"]` verbatim (§4). |
 | `agentic` / `deep_research` return ERR for every claim | `llm_cache.db` is a 0-byte file | Recreate the `llm_cache` table (see Perspicacité CLAUDE.md Gotcha 5). |
+| `report` is an error text or empty; an extraction returns `[]`; LLM screening scores everything 0.0 | The server's LLM is unavailable (no credit, bad key, provider outage) | Keep the search tools and do the reasoning yourself (§10). |
 | Very high latency | `deep_research` cold cache, or large `max_papers_to_download` | Prefer `advanced`; cap `max_papers_to_download`; set `max_total_seconds`. |
 | Low recall from some papers | They're abstract-only (one chunk) | Expected; full-text papers dominate ranked results (§5). |
 
@@ -248,7 +254,88 @@ To localise a retrieval miss: try the same query in `basic` (pure vector) vs
 high BM25 weight is likely demoting it — set `use_hybrid=False` or lower
 `bm25_weight`.
 
-# 10. Live reference
+# 10. When the server's LLM fails: search with Perspicacité, reason yourself
+
+The server uses its own LLM for synthesis (`generate_report`), extraction,
+LLM screening and query rewriting. Search and retrieval do not use it. When
+that LLM is unavailable, Perspicacité remains the source of passages, papers
+and DOIs, and you do the LLM steps. Make the switch on your own, without
+asking the user first, and say in the answer that the synthesis is yours.
+
+## 10.1 Recognise it
+
+All of these come back with `success: true`:
+
+| Call | What a failed LLM looks like |
+|------|------------------------------|
+| `generate_report`, `basic` / `advanced` | `report` starts with `Error generating response:`; `sources` is still filled (retrieval worked) |
+| `generate_report`, `contradiction` | `report` is `(Synthesis failed: …)`, after a long wait |
+| `generate_report`, `deep_research` / `agentic` | `report` is `""` and `papers_used` is 0 |
+| `extract_parameters_from_passages`, `extract_failure_modes_from_passages` | an empty list, although the passages plainly contain such content |
+| `screen_papers(method="llm")` | every `score` is 0.0, `kept` false, `reason` empty: it screens out everything |
+| `route_kbs(method="llm")` | the same ranking as `bm25`, with no `reason` |
+| `search_literature` | still returns papers; `query_optimization.fallback_reason` is `timeout` or `llm_error`, and the call is slower |
+
+One such result is enough to switch. Then:
+
+- Make no further call that needs the server's LLM in this task: no retry in
+  another mode, no `method="llm"`. Each one waits for the same failure.
+- Never report "nothing found" from an empty extraction or an all-zero
+  screening. Read the passages yourself first.
+- `get_server_info` and `get_usage_guide` do not report the LLM's health.
+  The signatures above are the test.
+
+## 10.2 What works without the server's LLM
+
+| Need | Call | Setting |
+|------|------|---------|
+| KB passages | `search_knowledge_base`, `search_by_passage`, `get_relevant_passages` | none; they need the KB's embedding provider, not the LLM |
+| Candidate papers | `search_literature` | `optimize_query=False`; write the keyword query yourself; `relevance_method="bm25"` or `"rerank"` |
+| Full text, metadata, references | `get_paper_content`, `get_paper_references` | none |
+| Screening | `screen_papers` | `method="bm25"`, then judge the borderline papers yourself |
+| KB routing | `route_kbs` | `method="bm25"` |
+| Building a KB | `add_dois_to_kb`, `build_kb_from_search`, `expand_kb_via_citations` | no `screen_method="llm"` |
+
+If KB search itself returns an error, the embedding provider is down too. Only
+`search_literature` and `get_paper_content` remain; tell the user that the
+knowledge bases cannot be searched for now.
+
+## 10.3 Reproduce the mode you would have asked for
+
+`generate_report` is retrieval followed by reasoning. Do the same retrieval
+with the search tools and the same reasoning yourself. Read
+[references/harness-side-modes.md](references/harness-side-modes.md) for the
+steps and constants of the mode before you start; the summary below only tells
+you which recipe to open.
+
+| You would have called | Retrieval you run | Reasoning you do |
+|-----------------------|-------------------|------------------|
+| `basic` | one query | answer from the top passages |
+| `advanced` | the question plus three rephrasings, fused | answer from the fused passages |
+| `contradiction` | 25 passages, grouped by paper | claims per paper, then agree / disagree / open |
+| `deep_research` | a plan of sub-questions, each retrieved, with a literature search where the KB falls short | findings per step, then a synthesis |
+| `literature_survey` | a broad `search_literature` over several databases | themes from the abstracts, then papers to read |
+| `agentic` | whatever the plan needs | plan, act, summarise per paper, replan |
+| `extract_*_from_passages` | the passages you already hold | the same structured list, written by you |
+
+The default of §6 holds here too: the `advanced` recipe unless the task asks
+for more.
+
+## 10.4 Rules for the answer
+
+- Cite only papers and DOIs that a tool returned in this task, and state only
+  what the retrieved passages or full texts say. Nothing from memory.
+- Say whose work is whose, in one line: retrieval by Perspicacité (name the KB
+  or the databases), synthesis by you because the server's LLM was unavailable.
+- Tell the user once what failed, quoting the error text from `report` when
+  there is one, so that the server can be repaired.
+- Google Scholar: a CAPTCHA is never solved or bypassed. When
+  `google_scholar` returns nothing, use the other databases. Candidates from
+  your own web search may be added only after `get_paper_content` or
+  `search_literature` confirms each one (the DOI resolves and the title
+  matches).
+
+# 11. Live reference
 
 Treat this file as a snapshot. For the authoritative current capabilities,
 decision rules, full tool index, and knob defaults, call `get_usage_guide` —

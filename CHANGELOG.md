@@ -26,6 +26,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   user agent (macOS) or a systemd user unit (Linux), with the same config and folder as `serve`,
   and a restart after a crash. `install --dry-run` prints the file. `install` refuses while
   another server holds the port, and refuses an interpreter from uv's cache.
+- `perspicacite-mcp` skill: what a failed server LLM looks like in tool results, which tools work
+  without it, and how an agent reproduces each report mode from the search tools
+  (`references/harness-side-modes.md`).
 - MCP tool `get_server_info`: version, data home, config file, embedding model, KB count, and
   set credentials by name and source, never their values.
 
@@ -41,6 +44,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `tree-sitter-language-pack` is held below 2.0. That release removed `get_parser`, so a fresh
+  install lost the symbol-level chunking of non-Python code without an error and fell back to the
+  plain splitter.
 - OpenAlex literature searches use the full query as free text, so multi-word queries return
   relevance-ranked results instead of requiring an exact phrase match.
 - The Elsevier and Wiley APIs are asked only about their own papers, by DOI prefix (Crossref
