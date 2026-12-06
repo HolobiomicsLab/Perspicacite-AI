@@ -39,6 +39,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `list_knowledge_bases` filters and pages in the registry; a call without arguments now returns
+  the first 100 knowledge bases and `has_more` instead of downloading every entry.
 - `GET /api/paper` is a metadata lookup: OpenAlex and Unpaywall, Crossref for the fields they
   leave empty, Europe PMC for a missing abstract. It no longer calls a publisher API, a landing
   page or the alternative endpoint, and answers in about a second, or at once from the discovery
@@ -49,6 +51,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `web_search` keeps explicitly selected standalone providers, reports query-optimizer fallback
+  and provider failures in `warnings`, and returns `success` like `search_literature`. Before,
+  some valid providers were replaced by the default SciLEx selection and returned no papers.
 - LLM-backed MCP tools report a failed model call with `success: false` and `llm_failed: true`
   instead of returning an error as a report, an empty extraction or a zero relevance score.
   Partial extraction and screening results carry warnings, and retrieval sources remain

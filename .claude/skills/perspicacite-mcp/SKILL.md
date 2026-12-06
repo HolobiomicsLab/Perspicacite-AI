@@ -119,7 +119,9 @@ all KBs.
 
 1. `list_knowledge_bases` → each KB carries `embedding_model` and a
    `retrieval_hint` (`embedding_strength`, `recommended_reranker`,
-   `recommended_hybrid`).
+   `recommended_hybrid`). Newer servers return 100 knowledge bases per call:
+   filter with `name_contains`, and page with `next_offset` while
+   `has_more` is true. An installation can hold thousands, so filter first.
 2. `route_kbs(query)` → rank KBs by relevance to the query.
 3. **Group the chosen KBs by identical `embedding_model`** before passing them
    as `kb_names`. Mixed-embedding groups are rejected by the server (you'll get

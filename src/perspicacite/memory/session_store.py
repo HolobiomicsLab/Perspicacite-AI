@@ -13,6 +13,36 @@ from perspicacite.models.messages import Conversation, Message
 
 logger = get_logger("perspicacite.memory.session_store")
 
+
+def _escape_like(value: str) -> str:
+    """Escape caller text for a literal SQLite LIKE substring."""
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _kb_filter_sql(name_contains: str | None, min_papers: int) -> tuple[str, list[Any]]:
+    """Build the fixed KB filter clause and its bound parameters."""
+    clauses = ["paper_count >= ?"]
+    parameters: list[Any] = [min_papers]
+    if name_contains is not None:
+        clauses.append("LOWER(name) LIKE LOWER(?) ESCAPE '\\'")
+        parameters.append(f"%{_escape_like(name_contains)}%")
+    return " AND ".join(clauses), parameters
+
+
+def _knowledge_base_from_row(row: aiosqlite.Row) -> KnowledgeBase:
+    """Convert one SQLite metadata row to the public model."""
+    from perspicacite.models.kb import ChunkConfig
+
+    return KnowledgeBase(
+        name=row["name"],
+        description=row["description"],
+        collection_name=row["collection_name"],
+        embedding_model=row["embedding_model"],
+        chunk_config=ChunkConfig(**json.loads(row["chunk_config"])),
+        paper_count=row["paper_count"],
+        chunk_count=row["chunk_count"],
+    )
+
 # SQL Schema
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS sessions (
@@ -379,27 +409,57 @@ class SessionStore:
                 chunk_count=r["chunk_count"],
             )
 
-    async def list_kbs(self) -> list[KnowledgeBase]:
-        """List all knowledge bases."""
+    async def list_kbs(
+        self,
+        *,
+        name_contains: str | None = None,
+        min_papers: int = 0,
+        limit: int | None = None,
+        offset: int = 0,
+    ) -> list[KnowledgeBase]:
+        """List knowledge bases, optionally filtering and paging in SQL.
+
+        With no arguments this retains the legacy unbounded listing used by
+        internal callers. Filtered or paged listings use a stable name
+        tie-breaker after the existing newest-first order.
+        """
         async with aiosqlite.connect(self.db_path) as db:
             db.row_factory = aiosqlite.Row
-
-            rows = await db.execute_fetchall("SELECT * FROM kb_metadata ORDER BY updated_at DESC")
-
-            from perspicacite.models.kb import ChunkConfig
-
-            return [
-                KnowledgeBase(
-                    name=r["name"],
-                    description=r["description"],
-                    collection_name=r["collection_name"],
-                    embedding_model=r["embedding_model"],
-                    chunk_config=ChunkConfig(**json.loads(r["chunk_config"])),
-                    paper_count=r["paper_count"],
-                    chunk_count=r["chunk_count"],
+            if name_contains is None and min_papers == 0 and limit is None and offset == 0:
+                rows = await db.execute_fetchall(
+                    "SELECT * FROM kb_metadata ORDER BY updated_at DESC"
                 )
-                for r in rows
-            ]
+                return [_knowledge_base_from_row(row) for row in rows]
+
+            where_sql, parameters = _kb_filter_sql(name_contains, min_papers)
+            query = (
+                f"SELECT * FROM kb_metadata WHERE {where_sql} "
+                "ORDER BY updated_at DESC, name ASC"
+            )
+            if limit is not None:
+                query += " LIMIT ? OFFSET ?"
+                parameters.extend((limit, offset))
+            elif offset:
+                query += " LIMIT -1 OFFSET ?"
+                parameters.append(offset)
+            rows = await db.execute_fetchall(query, parameters)
+            return [_knowledge_base_from_row(row) for row in rows]
+
+    async def count_kbs(
+        self,
+        *,
+        name_contains: str | None = None,
+        min_papers: int = 0,
+    ) -> int:
+        """Count knowledge bases matching the SQL listing filters."""
+        where_sql, parameters = _kb_filter_sql(name_contains, min_papers)
+        async with aiosqlite.connect(self.db_path) as db:
+            cursor = await db.execute(
+                f"SELECT COUNT(*) FROM kb_metadata WHERE {where_sql}",
+                parameters,
+            )
+            row = await cursor.fetchone()
+        return int(row[0]) if row else 0
 
     async def store_paper_reference(
         self,

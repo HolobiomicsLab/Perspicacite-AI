@@ -1251,9 +1251,24 @@ def _retrieval_hint(embedding_model: str) -> dict:
 
 
 @mcp.tool()
-async def list_knowledge_bases() -> str:
+async def list_knowledge_bases(
+    name_contains: str | None = None,
+    min_papers: int = 0,
+    limit: int = 100,
+    offset: int = 0,
+) -> str:
     """
-    List all available knowledge bases.
+    List available knowledge bases with server-side filtering and paging.
+
+    Name the knowledge base directly when it is known. Otherwise filter this
+    listing by name, page with ``next_offset``, or use ``route_kbs`` to rank
+    candidates by topic.
+
+    Args:
+        name_contains: Case-insensitive literal substring of the KB name.
+        min_papers: Minimum paper count; use 1 to leave out empty KBs.
+        limit: Maximum rows returned, from 1 to 1000 (default 100).
+        offset: Zero-based result offset.
 
     Returns:
         JSON with list of KBs including name, description, paper/chunk counts,
@@ -1270,8 +1285,26 @@ async def list_knowledge_bases() -> str:
     if isinstance(state, str):
         return state
 
+    if min_papers < 0:
+        return _json_error("min_papers must be at least 0")
+    if not 1 <= limit <= 1000:
+        return _json_error("limit must be between 1 and 1000")
+    if offset < 0:
+        return _json_error("offset must be at least 0")
+
     try:
-        kbs = await state.session_store.list_kbs()
+        total = int(
+            await state.session_store.count_kbs(
+                name_contains=name_contains,
+                min_papers=min_papers,
+            )
+        )
+        kbs = await state.session_store.list_kbs(
+            name_contains=name_contains,
+            min_papers=min_papers,
+            limit=limit,
+            offset=offset,
+        )
         result = []
         for kb in kbs:
             embedding_model = getattr(kb, "embedding_model", None)
@@ -1286,7 +1319,19 @@ async def list_knowledge_bases() -> str:
                     "created_at": str(kb.created_at) if hasattr(kb, "created_at") else None,
                 }
             )
-        return _json_ok({"knowledge_bases": result})
+        returned = len(result)
+        has_more = offset + returned < total
+        payload: dict[str, Any] = {
+            "knowledge_bases": result,
+            "total": total,
+            "returned": returned,
+            "offset": offset,
+            "limit": limit,
+            "has_more": has_more,
+        }
+        if has_more:
+            payload["next_offset"] = offset + returned
+        return _json_ok(payload)
     except Exception as e:
         logger.error("mcp_list_kbs_error", error=str(e))
         return _json_error(f"Failed to list KBs: {e}")
@@ -5784,8 +5829,8 @@ async def web_search(
     Wraps the shared aggregator pipeline (semantic_scholar, openalex,
     pubmed, arxiv via SciLEx + standalone google_scholar, europepmc,
     core, etc.) with Crossref enrichment + MiniLM rerank. Returns a
-    JSON-encoded payload with ``papers``, ``warnings``, and
-    ``telemetry_summary`` (per-provider hit counts).
+    JSON-encoded payload with ``success``, ``papers``, ``warnings``, query
+    optimization outcome, and ``telemetry_summary`` (per-provider hit counts).
 
     Distinct from ``search_literature`` (SciLEx-only) and
     ``generate_report`` (heavy mode-bound RAG). Use this when you
@@ -5806,11 +5851,11 @@ async def web_search(
             automatically by fastmcp; do not pass manually).
 
     Returns:
-        JSON string: {"papers": [...], "warnings": [...],
-                      "telemetry_summary": {"by_provider": {...}}}
+        JSON string with papers, warnings, query optimization metadata, and
+        per-provider telemetry. Provider and optional optimizer failures are
+        warnings; a tool-level failure returns ``success: false`` and ``error``.
     """
-    import json as _json
-
+    from perspicacite.config.credentials import redact as _redact
     from perspicacite.rag.resolve_papers import resolve_papers_pipeline
     from perspicacite.rag.telemetry import (
         CallbackTelemetrySink,
@@ -5832,6 +5877,12 @@ async def web_search(
     # the query optimizer runs on MCP-originated web_search calls. Without
     # this, optimize_query=True is silently a no-op.
     _state = _require_state()
+    default_optimization = {
+        "enabled": bool(optimize_query),
+        "applied": False,
+        "context_used": False,
+        "fallback_reason": None,
+    }
     try:
         papers = await resolve_papers_pipeline(
             query=query,
@@ -5844,19 +5895,56 @@ async def web_search(
             optimize_query=bool(optimize_query),
         )
     except Exception as exc:
-        return _json.dumps(
-            {
-                "papers": [],
-                "warnings": [],
-                "error": f"web_search_failed: {exc}",
-            }
+        return _json_error(
+            f"web_search_failed: {exc}",
+            papers=[],
+            warnings=[],
+            telemetry_summary={"by_provider": {}},
+            original_query=query,
+            searched_query=query,
+            query_optimization=default_optimization,
         )
 
     # Build response payload — scan buffered events for per-provider hit counts
     by_provider: dict[str, int] = {}
+    warnings: list[str] = []
+    searched_query = query
+    query_optimization = dict(default_optimization)
     for ev in getattr(sink, "events", []) or []:
         if ev.get("kind") == "provider_progress" and ev.get("phase") == "done":
             by_provider.update(ev.get("by_provider", {}) or {})
+        elif ev.get("kind") == "query_optimization":
+            searched_query = ev.get("searched_query") or query
+            query_optimization = {
+                key: ev.get(key)
+                for key in ("enabled", "applied", "context_used", "fallback_reason")
+            }
+            if query_optimization["fallback_reason"]:
+                warnings.append(
+                    "Query optimizer fell back to the original query: "
+                    f"{query_optimization['fallback_reason']}"
+                )
+        elif ev.get("kind") == "provider_failed":
+            warnings.append(
+                f"Provider {ev.get('provider', 'unknown')} failed: "
+                f"{_redact(str(ev.get('error', 'unknown error')))}"
+            )
+        elif ev.get("kind") == "provider_warning":
+            warning = ev.get("warning")
+            if isinstance(warning, dict):
+                provider = warning.get("database") or warning.get("provider")
+                message = (
+                    warning.get("message")
+                    or warning.get("advice")
+                    or warning.get("kind")
+                )
+                warnings.append(
+                    f"Provider {provider}: {message}" if provider else str(message)
+                )
+            elif warning:
+                warnings.append(str(warning))
+        elif ev.get("kind") == "selection_unavailable" and ev.get("message"):
+            warnings.append(str(ev["message"]))
 
     serialised: list[dict] = []
     for p in papers:
@@ -5874,13 +5962,18 @@ async def web_search(
             }
         )
 
-    return _json.dumps(
+    if not serialised:
+        warnings.append("No provider returned a paper.")
+    warnings = list(dict.fromkeys(warnings))
+
+    return _json_ok(
         {
             "papers": serialised,
-            "warnings": [],  # provider-level warnings flow via search_with_warnings;
-            # for direct web_search the aggregator surfaces them
-            # in logs, not in the payload (yet).
+            "warnings": warnings,
             "telemetry_summary": {"by_provider": by_provider},
+            "original_query": query,
+            "searched_query": searched_query,
+            "query_optimization": query_optimization,
         }
     )
 

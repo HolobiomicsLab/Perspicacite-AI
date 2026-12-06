@@ -92,8 +92,10 @@ Pass `passages` from `get_relevant_passages` unchanged to `extract_parameters_fr
 `extract_failure_modes_from_passages`. A stringified or reshaped list is rejected.
 
 Several KBs: pass `kb_names=[...]` instead of `kb_name`. They must share one embedding model;
-`list_knowledge_bases` shows each KB's `embedding_model`, and `route_kbs(query)` ranks KBs by
-relevance. See [Embeddings and reranking](../concepts/embeddings-and-reranking.md).
+name a KB directly when you know it. Otherwise use `list_knowledge_bases(name_contains=...)`,
+follow `next_offset` while `has_more` is true, or use `route_kbs(query)` to rank candidates by
+topic. The listing shows each KB's `embedding_model`. See
+[Embeddings and reranking](../concepts/embeddings-and-reranking.md).
 
 ## Reading results
 
@@ -125,6 +127,9 @@ responses also carry `usage` (tokens and cost), `attempts` and `query_rephrasing
 - **`errors_by_database` in `search_literature`.** One entry per database queried; `null` means
   it ran cleanly, a string is its error. When every database fails, the call returns
   `success: false`.
+- **`query_optimization` and `warnings` in `web_search`.** They show whether the rewrite was
+  applied or fell back, which providers failed and when no provider returned a paper. Papers
+  from providers that did answer are still returned.
 - **`warnings` in `add_dois_to_kb`.** Plain sentences for the cases where nothing or only part
   was added: all DOIs failed, all were already in the KB, or some failed. The KB can be
   unchanged while `success` is `true`.
