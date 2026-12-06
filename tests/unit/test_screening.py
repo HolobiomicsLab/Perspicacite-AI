@@ -148,4 +148,7 @@ async def test_llm_screening_bad_json_degrades():
     results = await screen_papers_llm(
         [{"title": "A"}, {"title": "B"}], query="q", llm=FakeLLM(), threshold=0.5
     )
-    assert len(results) == 2 and all(r.score == 0.0 and r.kept is False for r in results)
+    assert len(results) == 2
+    assert all(r.score is None and r.kept is None for r in results)
+    assert all(r.reason.startswith("LLM scoring failed: ValueError:") for r in results)
+    assert len(results.failures) == 1

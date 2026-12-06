@@ -2,6 +2,7 @@
 
 import time
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime
 from typing import Any, Protocol
 
 from tenacity import (
@@ -398,12 +399,23 @@ class AsyncLLMClient:
     def __init__(self, config: LLMConfig):
         self.config = config
         self._litellm = None
+        self.last_call: dict[str, bool | str | None] | None = None
+        self._last_error: Exception | None = None
         # Cache one AgentCLIClient instance per provider key (claude_cli,
         # agent_cli, plus any user-defined alias).
         self._agent_clis: dict[str, Any] = {}
         # Disk cache (Wave 2.1). Constructed lazily on first access so
         # callers that disable caching never touch the filesystem.
         self._cache: LLMResponseCache | None = None
+
+    def _record_last_call(self, error: Exception | None) -> None:
+        """Store the terminal outcome of a public completion or stream call."""
+        self._last_error = error
+        self.last_call = {
+            "ok": error is None,
+            "at": datetime.now(UTC).isoformat(),
+            "error_type": type(error).__name__ if error is not None else None,
+        }
 
     def _get_cache(self) -> LLMResponseCache | None:
         """Lazy-init the disk cache. Returns None when disabled."""
@@ -865,6 +877,31 @@ class AsyncLLMClient:
         max_tokens: int = 4096,
         **kwargs: Any,
     ) -> AsyncIterator[str]:
+        """Stream a completion and record its terminal public outcome."""
+        try:
+            async for chunk in self._stream_impl(
+                messages=messages,
+                model=model,
+                provider=provider,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                **kwargs,
+            ):
+                yield chunk
+        except Exception as exc:
+            self._record_last_call(exc)
+            raise
+        self._record_last_call(None)
+
+    async def _stream_impl(
+        self,
+        messages: list[dict[str, str]],
+        model: str,
+        provider: str | None = None,
+        temperature: float = 0.7,
+        max_tokens: int = 4096,
+        **kwargs: Any,
+    ) -> AsyncIterator[str]:
         """
         Stream completion from the LLM.
 
@@ -1017,6 +1054,32 @@ class AsyncLLMClient:
             raise _maybe_wrap_error(e, provider) from e
 
     async def complete(
+        self,
+        messages: list[dict[str, str]],
+        model: str | None = None,
+        provider: str | None = None,
+        temperature: float = 0.7,
+        max_tokens: int = 4096,
+        **kwargs: Any,
+    ) -> str:
+        """Complete a conversation and record its terminal public outcome."""
+        try:
+            result = await self._complete_impl(
+                messages=messages,
+                model=model,
+                provider=provider,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                **kwargs,
+            )
+        except Exception as exc:
+            self._record_last_call(exc)
+            raise
+
+        self._record_last_call(None)
+        return result
+
+    async def _complete_impl(
         self,
         messages: list[dict[str, str]],
         model: str | None = None,

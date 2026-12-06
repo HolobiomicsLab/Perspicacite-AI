@@ -1,5 +1,6 @@
 """RAG engine - main entry point for RAG operations."""
 
+import json
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -214,7 +215,7 @@ class RAGEngine:
             # Yield error event
             yield StreamEvent(
                 event="error",
-                data=f'{{"message": "{e!s}"}}',
+                data=json.dumps({"message": str(e)}),
             )
         finally:
             # Async generators can be closed early (client disconnect,

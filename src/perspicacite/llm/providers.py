@@ -90,9 +90,13 @@ PROVIDER_REGISTRY: dict[str, dict[str, Any]] = {
         # configured CLI accepts; we list the most common targets so
         # validators and UIs don't reject sensible defaults.
         "models": [
-            "sonnet", "haiku", "opus",        # Claude Code
-            "gpt-5", "gpt-5-mini", "o4-mini", # Codex (subject to OpenAI's flag schema)
-            "default",                        # OpenClaw / Hermes / any CLI that picks its own
+            "sonnet",
+            "haiku",
+            "opus",  # Claude Code
+            "gpt-5",
+            "gpt-5-mini",
+            "o4-mini",  # Codex (subject to OpenAI's flag schema)
+            "default",  # OpenClaw / Hermes / any CLI that picks its own
         ],
         "env_key": None,  # CLI manages its own auth
         "supports_streaming": False,
@@ -202,9 +206,7 @@ def validate_provider_config(provider: str, model: str) -> None:
         return
     if model not in provider_config["models"]:
         available = ", ".join(provider_config["models"])
-        raise ValueError(
-            f"Unknown model: {model} for {provider}. Available: {available}"
-        )
+        raise ValueError(f"Unknown model: {model} for {provider}. Available: {available}")
 
 
 def get_provider_info(provider: str) -> dict[str, Any]:
@@ -296,6 +298,41 @@ def resolve_default_model(provider: str, configured_model: str | None) -> str | 
         return configured_model
     fallback = _CROSS_PROVIDER_DEFAULTS.get(provider)
     return fallback or get_default_model_for_provider(provider) or configured_model
+
+
+def resolve_model_override(
+    llm_config: Any,
+    model_id: str | None,
+) -> tuple[str, str | None]:
+    """Resolve an optional MCP model ID to a provider/model pair.
+
+    Args:
+        llm_config: LLM configuration with defaults and configured providers.
+        model_id: Optional model ID, possibly prefixed with ``provider/``.
+
+    Returns:
+        The effective ``(provider, model)`` pair. Recognized provider prefixes
+        are stripped once; other model IDs remain intact on the default provider.
+    """
+    default_provider = llm_config.default_provider
+    if model_id is None:
+        default_model = resolve_default_model(
+            default_provider,
+            llm_config.default_model,
+        )
+        return default_provider, default_model
+
+    if "/" in model_id:
+        provider, model = model_id.split("/", 1)
+        configured_providers = getattr(llm_config, "providers", {}) or {}
+        if (
+            provider in configured_providers
+            or provider in PROVIDER_REGISTRY
+            or provider in LLM_PROVIDER_CREDENTIALS
+        ):
+            return provider, model
+
+    return default_provider, model_id
 
 
 def check_all_providers() -> dict[str, dict[str, Any]]:

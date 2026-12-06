@@ -114,9 +114,18 @@ def _topn_mean(scores: list[float], n: int) -> float:
 @dataclass
 class ScreenResult:
     item: dict
-    score: float
-    kept: bool
+    score: float | None
+    kept: bool | None
     reason: str = field(default="")
+
+
+class ScreeningResults(list[ScreenResult]):
+    """List-compatible screening results with failed LLM batches."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.batch_count = 0
+        self.failures: list[BaseException] = []
 
 
 def screen_papers(
@@ -361,7 +370,7 @@ async def screen_papers_llm(
     batch_size: int = 20,
     model: str | None = None,
     provider: str | None = None,
-) -> list[ScreenResult]:
+) -> ScreeningResults:
     """Screen candidate papers against a query using LLM 0-1 relevance scoring.
 
     Args:
@@ -375,7 +384,7 @@ async def screen_papers_llm(
         List of ScreenResult objects sorted by score descending.
     """
     candidates = list(candidates)
-    results: list[ScreenResult] = []
+    results = ScreeningResults()
 
     system_msg = (
         "You rate how relevant each paper is to a research query. "
@@ -384,6 +393,7 @@ async def screen_papers_llm(
     )
 
     for batch_start in range(0, len(candidates), batch_size):
+        results.batch_count += 1
         batch = candidates[batch_start : batch_start + batch_size]
         lines = []
         for local_i, c in enumerate(batch):
@@ -397,6 +407,7 @@ async def screen_papers_llm(
             {"role": "user", "content": f"Query: {query}\n\nPapers:\n{listing}"},
         ]
 
+        batch_failure: BaseException | None = None
         try:
             kw: dict[str, Any] = {"messages": messages, "stage": "screening"}
             if model is not None:
@@ -409,8 +420,10 @@ async def screen_papers_llm(
             if match is None:
                 raise ValueError("No JSON array found in response")
             parsed = json.loads(match.group())
-        except Exception:
+        except Exception as exc:
             logger.warning("screen_papers_llm_parse_failed", batch_start=batch_start)
+            batch_failure = exc
+            results.failures.append(exc)
             parsed = []
 
         # Build index -> object map for items that have a valid index key
@@ -425,6 +438,18 @@ async def screen_papers_llm(
                 continue
 
         for local_i, candidate in enumerate(batch):
+            if batch_failure is not None:
+                from perspicacite.llm.failures import format_llm_error
+
+                results.append(
+                    ScreenResult(
+                        item=candidate,
+                        score=None,
+                        kept=None,
+                        reason=f"LLM scoring failed: {format_llm_error(batch_failure)}",
+                    )
+                )
+                continue
             obj = index_map.get(local_i, {})
             score = float(obj.get("score", 0.0) or 0.0)
             reason = str(obj.get("reason", ""))
@@ -437,9 +462,9 @@ async def screen_papers_llm(
                 )
             )
 
-    results.sort(key=lambda r: r.score, reverse=True)
+    results.sort(key=lambda r: (r.score is not None, r.score or 0.0), reverse=True)
 
-    kept_count = sum(r.kept for r in results)
+    kept_count = sum(r.kept is True for r in results)
     logger.info("screen_papers_llm", n=len(candidates), kept=kept_count)
     return results
 

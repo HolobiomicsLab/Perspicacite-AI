@@ -2450,7 +2450,7 @@ Follow the system instructions for this situation."""
             ) or ""
         except Exception as e:
             logger.error("profound_final_answer_error", error=str(e))
-            return f"Error generating response: {e}"
+            raise
 
     async def _finalize_response(
         self,
@@ -2585,9 +2585,13 @@ Follow the system instructions for this situation."""
         for source in sources:
             yield StreamEvent.source(source)
 
-        draft = await self._profound_final_draft_answer(
-            query, research_text, documents, llm, request, completion_reason
-        )
+        try:
+            draft = await self._profound_final_draft_answer(
+                query, research_text, documents, llm, request, completion_reason
+            )
+        except Exception as exc:
+            yield StreamEvent.llm_error(exc)
+            return
 
         if (
             self.use_refinement
@@ -2630,21 +2634,25 @@ Follow the system instructions for this situation."""
                 yield StreamEvent.content(chunk)
         except Exception as e:
             logger.error("profound_streaming_error", error=str(e))
-            if is_o_series:
-                formatted = await llm.complete(
-                    messages=fmt_kw["messages"],
-                    model=request.model,
-                    provider=request.provider,
-                    max_tokens=4500,
-                )
-            else:
-                formatted = await llm.complete(
-                    messages=fmt_kw["messages"],
-                    model=request.model,
-                    provider=request.provider,
-                    max_tokens=4500,
-                    temperature=0.2,
-                )
+            try:
+                if is_o_series:
+                    formatted = await llm.complete(
+                        messages=fmt_kw["messages"],
+                        model=request.model,
+                        provider=request.provider,
+                        max_tokens=4500,
+                    )
+                else:
+                    formatted = await llm.complete(
+                        messages=fmt_kw["messages"],
+                        model=request.model,
+                        provider=request.provider,
+                        max_tokens=4500,
+                        temperature=0.2,
+                    )
+            except Exception as fallback_exc:
+                yield StreamEvent.llm_error(fallback_exc)
+                return
             yield StreamEvent.content(formatted)
 
         if sources:
@@ -2759,9 +2767,12 @@ Follow the system instructions for this situation."""
                 )
                 used_method = "rerank"
             # results are ScreenResult with .item and .score
-            scored = [(r.score, r.item) for r in results]
+            scored = [(r.score, r.item) for r in results if r.score is not None]
             scored.sort(key=lambda kv: kv[0], reverse=True)
-            kept_rest = [item["_doc"] for _, item in scored[:slots]]
+            unscored = [r.item for r in results if r.score is None]
+            kept_items = [item for _, item in scored]
+            kept_items.extend(unscored)
+            kept_rest = [item["_doc"] for item in kept_items[:slots]]
             logger.info(
                 "profound_citation_rerank",
                 in_=len(rest), kept=len(kept_rest),

@@ -206,6 +206,48 @@ def _json_error(message: str, **extra: Any) -> str:
     return redact(json.dumps(payload, default=lambda o: redact(str(o))))
 
 
+def _llm_error(message: str, exc: BaseException, **extra: Any) -> str:
+    """Emit a failed MCP envelope for an LLM call."""
+    from perspicacite.llm.failures import format_llm_error
+
+    return _json_error(
+        f"{message}: {format_llm_error(exc)}",
+        llm_failed=True,
+        **extra,
+    )
+
+
+def _stream_error_payload(data: Any) -> dict[str, Any]:
+    """Return the data of an error event as a dict, whatever shape the mode gave it."""
+    if isinstance(data, dict):
+        return data
+    try:
+        payload = json.loads(data)
+    except (TypeError, ValueError):
+        return {"message": str(data)}
+    return payload if isinstance(payload, dict) else {"message": str(data)}
+
+
+def _extraction_warnings(result: Any) -> list[str]:
+    """Describe failed extraction batches without exposing provider metadata."""
+    failures = list(getattr(result, "failures", []))
+    if not failures:
+        return []
+    from perspicacite.llm.failures import format_llm_error
+
+    return [
+        f"{len(failures)} of {result.batch_count} LLM extraction batches failed: "
+        f"{format_llm_error(failures[0])}"
+    ]
+
+
+def _resolve_mcp_model(state: Any, model: str | None) -> tuple[str, str | None]:
+    """Resolve an MCP model override against the server's LLM providers."""
+    from perspicacite.llm.providers import resolve_model_override
+
+    return resolve_model_override(state.config.llm, model)
+
+
 def _download_kwargs(
     config: Any,
     target: Any = None,
@@ -773,12 +815,20 @@ async def search_literature(
                     f"unknown relevance_method '{relevance_method}'; "
                     "use 'bm25', 'rerank', or 'llm'",
                 )
+            scoring_failures = list(getattr(scored, "failures", []))
+            if scoring_failures:
+                from perspicacite.llm.failures import format_llm_error
+
+                mcp_warnings.append(
+                    f"{len(scoring_failures)} LLM relevance batch(es) failed; "
+                    f"unscored papers were kept: {format_llm_error(scoring_failures[0])}"
+                )
             filtered = []
             for r in scored:
-                if not r.kept:
+                if r.kept is False:
                     continue
                 item = dict(r.item)
-                item["relevance_score"] = round(r.score, 4)
+                item["relevance_score"] = round(r.score, 4) if r.score is not None else None
                 if r.reason:
                     item["relevance_reason"] = r.reason
                 filtered.append(item)
@@ -964,15 +1014,24 @@ async def general_web_search(
                 "use 'bm25', 'rerank', or 'llm'"
             )
 
+        scoring_failures = list(getattr(scored, "failures", []))
+        scoring_warnings: list[str] = []
+        if scoring_failures:
+            from perspicacite.llm.failures import format_llm_error
+
+            scoring_warnings.append(
+                f"{len(scoring_failures)} LLM relevance batch(es) failed; "
+                f"unscored results were kept: {format_llm_error(scoring_failures[0])}"
+            )
         filtered: list[dict[str, Any]] = []
         for r in scored:
-            if not r.kept:
+            if r.kept is False:
                 continue
             item = {
                 "title": r.item["title"],
                 "url": r.item["_url"],
                 "snippet": r.item.get("abstract", ""),
-                "relevance_score": round(r.score, 4),
+                "relevance_score": round(r.score, 4) if r.score is not None else None,
             }
             if r.reason:
                 item["relevance_reason"] = r.reason
@@ -984,6 +1043,7 @@ async def general_web_search(
             "count": len(filtered),
             "method": method,
             "n_pre_filter": len(raw_results),
+            "warnings": scoring_warnings,
         })
 
     return _json_ok({
@@ -2160,6 +2220,9 @@ async def generate_report(
         report_iterations: int | None = None
         report_completion_reason: str | None = None
         report_diagnostic: dict | None = None
+        llm_error_text: str | None = None
+        stream_error_text: str | None = None
+        last_llm_call_before = getattr(state.llm_client, "last_call", None)
 
         cancelled_reason: str | None = None
         try:
@@ -2197,18 +2260,21 @@ async def generate_report(
 
                         report_diagnostic = _json.loads(event.data) if isinstance(event.data, str) else {}
                     elif event.event == "error":
-                        # Modes signal cancellation by yielding an error event with
-                        # ``reason="cancelled"``. Surface this as a structured response
-                        # field so MCP clients can distinguish a cancelled partial
-                        # result from a normally-completed report. Other error events
-                        # (e.g. embedding-mismatch) flow through unchanged.
-                        import json as _json
-
-                        _err = _json.loads(event.data) if isinstance(event.data, str) else {}
+                        # Modes signal cancellation with ``reason="cancelled"`` and a
+                        # failed LLM call with ``reason="llm_error"``. Any other error
+                        # ends the stream too: keep its text so that an empty report
+                        # is returned as a failure, not as a success.
+                        _err = _stream_error_payload(event.data)
                         if _err.get("reason") == "cancelled":
                             cancelled_reason = "cancelled"
                             break
-        except asyncio.TimeoutError:
+                        if _err.get("reason") == "llm_error":
+                            llm_error_text = _err.get("error")
+                            break
+                        stream_error_text = str(
+                            _err.get("message") or _err.get("error") or _err.get("reason") or event.data
+                        )
+        except TimeoutError:
             logger.warning(
                 "mcp_generate_report_timeout",
                 query=query,
@@ -2272,6 +2338,48 @@ async def generate_report(
             _cancelled_payload.update(_response_collector.as_response_extras())
             return _json_ok(_cancelled_payload)
 
+        last_llm_call = getattr(state.llm_client, "last_call", None)
+        if (
+            llm_error_text is None
+            and not report_text
+            and last_llm_call is not None
+            and last_llm_call != last_llm_call_before
+            and last_llm_call.get("ok") is False
+        ):
+            last_error = getattr(state.llm_client, "_last_error", None)
+            if last_error is not None:
+                from perspicacite.llm.failures import format_llm_error
+
+                llm_error_text = format_llm_error(last_error)
+
+        report_failed_empty = stream_error_text is not None and not report_text
+        if llm_error_text is not None or report_failed_empty:
+            failed_payload = {
+                "query": query,
+                "kb_name": effective_kb_name,
+                "kb_names": effective_kb_names,
+                "mode": mode,
+                "report": "",
+                "sources": sources,
+                "papers_used": len(sources),
+                "message_id": message_id,
+                "completion_reason": "llm_error" if llm_error_text is not None else "error",
+                "diagnostic": report_diagnostic,
+                "iteration_count": report_iterations if report_iterations is not None else 0,
+                "asb_metadata": asb_md,
+                "_provenance": _build_provenance(
+                    report_iterations if report_iterations is not None else 0
+                ),
+            }
+            failed_payload.update(_response_collector.as_response_extras())
+            if llm_error_text is not None:
+                return _json_error(
+                    f"LLM synthesis failed: {llm_error_text}",
+                    llm_failed=True,
+                    **failed_payload,
+                )
+            return _json_error(f"Report generation failed: {stream_error_text}", **failed_payload)
+
         logger.info("mcp_generate_report", query=query, kb_name=effective_kb_name, mode=mode)
 
         indicia = None
@@ -2321,7 +2429,8 @@ async def generate_report(
             "message_id": message_id,
             "asb_metadata": asb_md,
             "iteration_count": report_iterations if report_iterations is not None else 1,
-            "completion_reason": report_completion_reason or "complete",
+            "completion_reason": report_completion_reason
+            or ("error" if stream_error_text is not None else "complete"),
             "diagnostic": report_diagnostic,
             "_provenance": _build_provenance(
                 report_iterations if report_iterations is not None else 1
@@ -2462,9 +2571,26 @@ async def screen_papers(
             "mcp_screen_papers",
             n=len(candidates),
             method=method,
-            kept=sum(e["kept"] for e in screened),
+            kept=sum(e["kept"] is True for e in screened),
         )
-        return _json_ok({"query": query, "method": method, "screened": screened})
+        failures = list(getattr(results, "failures", []))
+        if failures and len(failures) == getattr(results, "batch_count", 0):
+            return _llm_error(
+                "LLM relevance scoring failed",
+                failures[0],
+                query=query,
+                method=method,
+                screened=screened,
+            )
+        payload: dict[str, Any] = {"query": query, "method": method, "screened": screened}
+        if failures:
+            from perspicacite.llm.failures import format_llm_error
+
+            payload["warnings"] = [
+                f"{len(failures)} of {results.batch_count} LLM relevance batches failed: "
+                f"{format_llm_error(failures[0])}"
+            ]
+        return _json_ok(payload)
     except Exception as e:
         logger.error("mcp_screen_papers_error", error=str(e))
         return _json_error(f"Screening failed: {e}")
@@ -4297,7 +4423,11 @@ async def route_kbs(
             llm_model=route_model,
             llm_provider=route_provider,
         )
-    return {"hits": [h.to_dict() for h in hits]}
+    return {
+        "hits": [h.to_dict() for h in hits],
+        "method_used": getattr(hits, "method_used", method),
+        "warnings": list(getattr(hits, "warnings", [])),
+    }
 
 
 # =============================================================================
@@ -6184,6 +6314,9 @@ async def extract_parameters_from_passages(
         ]
         prompt = _PARAM_EXTRACTION_PROMPT.format(context=context or "general")
         prompt += f"\nFocus on these families when relevant: {', '.join(families)}."
+        provider, resolved_model = (
+            _resolve_mcp_model(state, model) if model is not None else (None, None)
+        )
 
         # Hard cap: entire extraction (all batches) must finish within 80s.
         try:
@@ -6196,15 +6329,29 @@ async def extract_parameters_from_passages(
                     what="parameters",
                     context=context,
                     dedup_key=lambda r: (r.get("name"), r.get("units")),
-                    model=model,
+                    model=resolved_model,
+                    provider=provider,
                 )
-        except asyncio.TimeoutError:
+        except TimeoutError:
             logger.warning(
                 "mcp_extract_parameters_timeout",
                 n_passages=len(passage_objs),
                 timeout_s=80.0,
             )
-            records = []  # return empty list on timeout rather than error
+            return _llm_error(
+                "LLM extraction failed",
+                TimeoutError(),
+                parameters=[],
+            )
+
+        failures = list(getattr(records, "failures", []))
+        if failures and len(failures) == getattr(records, "batch_count", 0):
+            return _llm_error(
+                "LLM extraction failed",
+                failures[0],
+                parameters=[],
+            )
+        warnings = _extraction_warnings(records)
 
         # R3 — verify each record's quote against the source passages BEFORE the
         # license-tier rewrite, so verification sees the model's original quote.
@@ -6227,7 +6374,10 @@ async def extract_parameters_from_passages(
                     r = {**r, "source_quote": tier_quote}
             cleaned.append(r)
 
-        return _json_ok({"parameters": cleaned})
+        payload: dict[str, Any] = {"parameters": cleaned}
+        if warnings:
+            payload["warnings"] = warnings
+        return _json_ok(payload)
 
     except Exception as e:
         logger.error("mcp_extract_parameters_error", error=str(e))
@@ -6308,6 +6458,9 @@ async def extract_failure_modes_from_passages(
         ]
 
         prompt = _FAILURE_EXTRACTION_PROMPT.format(context=context or "general")
+        provider, resolved_model = (
+            _resolve_mcp_model(state, model) if model is not None else (None, None)
+        )
 
         # Hard cap: entire extraction (all batches) must finish within 80s.
         # Per-batch asyncio.wait_for(50s) doesn't help when LiteLLM/tenacity
@@ -6322,15 +6475,29 @@ async def extract_failure_modes_from_passages(
                     what="failure_modes",
                     context=context,
                     dedup_key=lambda r: (str(r.get("symptom", "")).strip().lower(),),
-                    model=model,
+                    model=resolved_model,
+                    provider=provider,
                 )
-        except asyncio.TimeoutError:
+        except TimeoutError:
             logger.warning(
                 "mcp_extract_failure_modes_timeout",
                 n_passages=len(passage_objs),
                 timeout_s=80.0,
             )
-            records = []  # return empty list on timeout rather than error
+            return _llm_error(
+                "LLM extraction failed",
+                TimeoutError(),
+                failure_modes=[],
+            )
+
+        failures = list(getattr(records, "failures", []))
+        if failures and len(failures) == getattr(records, "batch_count", 0):
+            return _llm_error(
+                "LLM extraction failed",
+                failures[0],
+                failure_modes=[],
+            )
+        warnings = _extraction_warnings(records)
 
         # R3 — verify quotes before the license-tier rewrite.
         records = annotate_anchor_status(records, passage_objs)
@@ -6351,7 +6518,10 @@ async def extract_failure_modes_from_passages(
                     r = {**r, "source_quote": tier_quote}
             cleaned.append(r)
 
-        return _json_ok({"failure_modes": cleaned})
+        payload: dict[str, Any] = {"failure_modes": cleaned}
+        if warnings:
+            payload["warnings"] = warnings
+        return _json_ok(payload)
 
     except Exception as e:
         logger.error("mcp_extract_failure_modes_error", error=str(e))
@@ -6423,9 +6593,21 @@ async def extract_claims_from_passages(
         if isinstance(p, dict)
     ]
 
-    claims = await extract_claims(
-        llm_client=state.llm_client, passages=norm_passages, context=context, model=model,
-        domain_adapter=adapter)
+    provider, resolved_model = (
+        _resolve_mcp_model(state, model) if model is not None else (None, None)
+    )
+    try:
+        claims = await extract_claims(
+            llm_client=state.llm_client,
+            passages=norm_passages,
+            context=context,
+            model=resolved_model,
+            provider=provider,
+            domain_adapter=adapter,
+        )
+    except Exception as exc:
+        logger.warning("extract_claims_llm_failed", error_type=type(exc).__name__)
+        return _llm_error("LLM extraction failed", exc, claims=[])
 
     # R3 — verify each claim's quote against the passages it was drawn from and
     # tag it. Fail-open: every claim is kept, each carrying claim["_anchor"]
@@ -6530,7 +6712,9 @@ async def build_claim_graph(
     if model is None:
         from perspicacite.llm.client import resolve_stage_model
 
-        _, model = resolve_stage_model(state.config, "claim_graph")
+        provider, model = resolve_stage_model(state.config, "claim_graph")
+    else:
+        provider, model = _resolve_mcp_model(state, model)
 
     try:
         result = await _build(
@@ -6542,6 +6726,7 @@ async def build_claim_graph(
             refresh=refresh,
             max_pairs_per_claim=max_pairs_per_claim,
             model=model,
+            provider=provider,
             anchor_strict=state.config.anchor.strict,
             anchor_near_threshold=state.config.anchor.near_threshold,
             anchor_audit_dir=state.config.anchor.audit_dir,
@@ -6936,7 +7121,7 @@ async def get_server_info() -> str:
         JSON {"success": True, "version", "data_home", "config_file",
         "working_directory", "serving_from_data_home", "embedding_model",
         "kb_count", "auth_token_configured", "credentials": [{"name", "source"}],
-        "initialized"}.
+        "llm": {"provider", "model", "last_call"}, "initialized"}.
     """
     import os
 
@@ -6974,6 +7159,11 @@ async def get_server_info() -> str:
             "kb_count": kb_count,
             "auth_token_configured": config is not None and resolve_token(config) is not None,
             "credentials": credentials,
+            "llm": {
+                "provider": config.llm.default_provider if config is not None else None,
+                "model": config.llm.default_model if config is not None else None,
+                "last_call": getattr(mcp_state.llm_client, "last_call", None),
+            },
             "initialized": mcp_state.initialized,
         }
     )
