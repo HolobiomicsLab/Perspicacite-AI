@@ -41,6 +41,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- OpenAlex literature searches use the full query as free text, so multi-word queries return
+  relevance-ranked results instead of requiring an exact phrase match.
 - The Elsevier and Wiley APIs are asked only about their own papers, by DOI prefix (Crossref
   members 78 and 311) or by the publisher name discovery returns. Before, each was called for
   every DOI as soon as its key was set.
