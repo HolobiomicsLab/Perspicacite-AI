@@ -13,7 +13,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from perspicacite.config.schema import Config, LLMConfig, LLMProviderConfig
-from perspicacite.llm.client import AsyncLLMClient
+from perspicacite.llm.client import AsyncLLMClient, LLMCallResult
 from perspicacite.models.rag import RAGMode, RAGRequest, SourceReference, StreamEvent
 
 
@@ -183,12 +183,7 @@ async def test_generate_report_marks_length_limited_answer() -> None:
                 )
             )
             yield StreamEvent.content("answer cut")
-            state.llm_client.last_call = {
-                "ok": True,
-                "at": "2026-01-01T00:00:00+00:00",
-                "error_type": None,
-                "finish_reason": "length",
-            }
+            yield StreamEvent.metadata(truncated=True)
 
     with (
         patch.object(server, "mcp_state", state),
@@ -201,6 +196,174 @@ async def test_generate_report_marks_length_limited_answer() -> None:
     assert payload["completion_reason"] == "max_tokens"
     assert payload["warnings"]
     assert "token" in payload["warnings"][0].lower()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("last_report", ["cut", "complete"])
+async def test_concurrent_reports_keep_their_own_truncation(last_report: str) -> None:
+    """The shared diagnostic marker cannot exchange report outcomes."""
+    import perspicacite.mcp.server as server
+    import perspicacite.rag.engine as engine_module
+
+    state = _report_state()
+    state.llm_client = AsyncLLMClient(_llm_config())
+    reasons = {"cut": "length", "complete": "stop"}
+    releases = {query: asyncio.Event() for query in reasons}
+    final_seen = {query: asyncio.Event() for query in reasons}
+    both_started = asyncio.Event()
+    both_answers = asyncio.Event()
+    started = 0
+    answered = 0
+
+    async def chunks(query: str):
+        nonlocal started
+        started += 1
+        if started == 2:
+            both_started.set()
+        await both_started.wait()
+        yield SimpleNamespace(
+            choices=[SimpleNamespace(delta=SimpleNamespace(content=query), finish_reason=None)],
+            usage=None,
+        )
+        await releases[query].wait()
+        yield SimpleNamespace(
+            choices=[
+                SimpleNamespace(
+                    delta=SimpleNamespace(content=None),
+                    finish_reason=reasons[query],
+                )
+            ],
+            usage=None,
+        )
+        final_seen[query].set()
+
+    async def acompletion(**kwargs: Any):
+        query = kwargs["messages"][0]["content"]
+        return chunks(query)
+
+    async def release_answers() -> None:
+        await both_started.wait()
+        first_report = "complete" if last_report == "cut" else "cut"
+        for current in (first_report, last_report):
+            releases[current].set()
+            await final_seen[current].wait()
+
+    class InterleavedEngine:
+        def __init__(self, **_kwargs: Any) -> None:
+            self.provenance_store = None
+
+        async def query_stream(self, request: RAGRequest, **_kwargs: Any):
+            nonlocal answered
+            result = LLMCallResult()
+            async for chunk in state.llm_client.stream(
+                messages=[{"role": "user", "content": request.query}],
+                model="vendor/model",
+                provider="openrouter",
+                call_result=result,
+            ):
+                yield StreamEvent.content(chunk)
+            answered += 1
+            if answered == 2:
+                both_answers.set()
+            await both_answers.wait()
+            yield StreamEvent.metadata(truncated=result.truncated)
+
+    with (
+        patch.object(server, "mcp_state", state),
+        patch.object(engine_module, "RAGEngine", InterleavedEngine),
+        patch.object(
+            state.llm_client,
+            "_get_litellm",
+            return_value=SimpleNamespace(acompletion=acompletion),
+        ),
+    ):
+        raw_cut, raw_complete, _ = await asyncio.gather(
+            server.generate_report(query="cut", kb_name="kb"),
+            server.generate_report(query="complete", kb_name="kb"),
+            release_answers(),
+        )
+
+    cut = json.loads(raw_cut)
+    complete = json.loads(raw_complete)
+    assert cut["truncated"] is True
+    assert cut["completion_reason"] == "max_tokens"
+    assert complete["truncated"] is False
+    assert complete["completion_reason"] == "complete"
+
+
+@pytest.mark.asyncio
+async def test_post_answer_llm_call_does_not_change_report_truncation() -> None:
+    import perspicacite.mcp.server as server
+    import perspicacite.rag.engine as engine_module
+
+    state = _report_state()
+
+    class PostAnswerCallEngine:
+        def __init__(self, **_kwargs: Any) -> None:
+            self.provenance_store = None
+
+        async def query_stream(self, *_args: Any, **_kwargs: Any):
+            yield StreamEvent.content("answer cut")
+            state.llm_client.last_call = {
+                "ok": True,
+                "at": "2026-01-01T00:00:00+00:00",
+                "error_type": None,
+                "finish_reason": "length",
+            }
+            yield StreamEvent.metadata(truncated=True)
+            state.llm_client.last_call = {
+                "ok": True,
+                "at": "2026-01-01T00:00:01+00:00",
+                "error_type": None,
+                "finish_reason": "stop",
+            }
+
+    with (
+        patch.object(server, "mcp_state", state),
+        patch.object(engine_module, "RAGEngine", PostAnswerCallEngine),
+    ):
+        payload = json.loads(await server.generate_report(query="question", kb_name="kb"))
+
+    assert payload["truncated"] is True
+    assert payload["completion_reason"] == "max_tokens"
+
+
+@pytest.mark.asyncio
+async def test_advanced_evaluator_after_answer_keeps_answer_truncation() -> None:
+    """A later evaluator call cannot replace the final draft's result."""
+    from perspicacite.rag.modes.advanced import AdvancedRAGMode
+
+    handler = AdvancedRAGMode(Config())
+    answer_result = LLMCallResult(finish_reason="length")
+    llm = SimpleNamespace(
+        last_call={"ok": True, "finish_reason": "length"},
+    )
+
+    async def evaluate(**_kwargs: Any) -> str:
+        llm.last_call = {"ok": True, "finish_reason": "stop"}
+        return '{"overall_score": 9}'
+
+    llm.complete = evaluate
+    request = RAGRequest(
+        query="question",
+        mode=RAGMode.ADVANCED,
+        provider="openrouter",
+        model="vendor/model",
+    )
+
+    answer = await handler._refine_response(
+        response="answer cut",
+        query=request.query,
+        documents=[],
+        llm=llm,
+        request=request,
+        max_iterations=1,
+        call_result=answer_result,
+    )
+
+    assert answer == "answer cut"
+    assert llm.last_call["finish_reason"] == "stop"
+    assert answer_result.truncated is True
 
 
 @pytest.mark.asyncio

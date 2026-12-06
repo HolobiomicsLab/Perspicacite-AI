@@ -3,6 +3,7 @@
 import asyncio
 import time
 from collections.abc import AsyncIterator
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Protocol
 
@@ -259,6 +260,26 @@ def _finish_reason(response: Any) -> str | None:
     return getattr(choice, "finish_reason", None)
 
 
+_OUTPUT_CAP_FINISH_REASONS = frozenset({"length", "max_tokens"})
+
+
+def _is_cut_at_output_cap(response: Any) -> bool:
+    """Whether the provider stopped this response at the output cap."""
+    return _finish_reason(response) in _OUTPUT_CAP_FINISH_REASONS
+
+
+@dataclass(slots=True)
+class LLMCallResult:
+    """Per-invocation metadata returned without changing text responses."""
+
+    finish_reason: str | None = None
+
+    @property
+    def truncated(self) -> bool:
+        """Return whether this invocation stopped at its output cap."""
+        return self.finish_reason in _OUTPUT_CAP_FINISH_REASONS
+
+
 def resolve_stage_model(
     config: Any,
     stage: str,
@@ -448,14 +469,20 @@ class AsyncLLMClient:
         # callers that disable caching never touch the filesystem.
         self._cache: LLMResponseCache | None = None
 
-    def _record_last_call(self, error: Exception | None) -> None:
+    def _record_last_call(
+        self,
+        error: Exception | None,
+        *,
+        finish_reason: str | None = None,
+    ) -> None:
         """Store the terminal outcome of a public completion or stream call."""
         self._last_error = error
+        self._last_finish_reason = finish_reason
         self.last_call = {
             "ok": error is None,
             "at": datetime.now(UTC).isoformat(),
             "error_type": type(error).__name__ if error is not None else None,
-            "finish_reason": self._last_finish_reason if error is None else None,
+            "finish_reason": finish_reason if error is None else None,
         }
 
     def _get_cache(self) -> LLMResponseCache | None:
@@ -615,6 +642,7 @@ class AsyncLLMClient:
     async def _complete_primary_bounded(
         self,
         messages: list[dict[str, str]],
+        call_result: LLMCallResult | None = None,
         **kwargs: Any,
     ) -> str:
         """Run all configured attempts inside one provider-call budget."""
@@ -622,7 +650,11 @@ class AsyncLLMClient:
         _check_model_id(provider, kwargs.get("model") or self.config.default_model)
         timeout_s = self._effective_timeout(provider, kwargs.get("timeout"))
         async with asyncio.timeout(timeout_s):
-            return await self._complete_primary(messages, **kwargs)
+            return await self._complete_primary(
+                messages,
+                call_result=call_result,
+                **kwargs,
+            )
 
     @retry(
         # F1 (audit 2026-05-15): never retry on deterministic-fail errors
@@ -640,9 +672,12 @@ class AsyncLLMClient:
         provider: str | None = None,
         temperature: float = 0.7,
         max_tokens: int = 4096,
+        call_result: LLMCallResult | None = None,
         **kwargs: Any,
     ) -> str:
         """Internal retry-decorated completion. Call :meth:`complete` instead."""
+        if call_result is not None:
+            call_result.finish_reason = None
         if provider is None:
             provider = self.config.default_provider
         if model is None:
@@ -804,7 +839,8 @@ class AsyncLLMClient:
                 latency_ms = (time.monotonic() - t0) * 1000.0
                 # Standard OpenAI-compatible response format
                 content = response.choices[0].message.content
-                self._last_finish_reason = _finish_reason(response)
+                if call_result is not None:
+                    call_result.finish_reason = _finish_reason(response)
                 usage = response.get("usage", {})
 
                 logger.info(
@@ -834,7 +870,13 @@ class AsyncLLMClient:
                         input_tokens=int(usage.get("prompt_tokens", 0) or 0),
                         output_tokens=int(usage.get("completion_tokens", 0) or 0),
                     )
-                if cache is not None and cache_key is not None:
+                # A cached answer carries no finish reason: one cut at the
+                # output cap would come back later as a complete answer.
+                if (
+                    cache is not None
+                    and cache_key is not None
+                    and not _is_cut_at_output_cap(response)
+                ):
                     await cache.put(
                         key=cache_key, provider=provider, model=model,
                         response=content or "", latency_ms=latency_ms,
@@ -862,7 +904,8 @@ class AsyncLLMClient:
             latency_ms = (time.monotonic() - t0) * 1000.0
 
             content = response.choices[0].message.content
-            self._last_finish_reason = _finish_reason(response)
+            if call_result is not None:
+                call_result.finish_reason = _finish_reason(response)
             usage = response.get("usage", {})
 
             logger.info(
@@ -892,7 +935,11 @@ class AsyncLLMClient:
                     input_tokens=int(usage.get("prompt_tokens", 0) or 0),
                     output_tokens=int(usage.get("completion_tokens", 0) or 0),
                 )
-            if cache is not None and cache_key is not None:
+            if (
+                cache is not None
+                and cache_key is not None
+                and not _is_cut_at_output_cap(response)
+            ):
                 await cache.put(
                     key=cache_key, provider=provider, model=model,
                     response=content or "", latency_ms=latency_ms,
@@ -932,10 +979,12 @@ class AsyncLLMClient:
         provider: str | None = None,
         temperature: float = 0.7,
         max_tokens: int = 4096,
+        call_result: LLMCallResult | None = None,
         **kwargs: Any,
     ) -> AsyncIterator[str]:
         """Stream a completion and record its terminal public outcome."""
-        self._last_finish_reason = None
+        result = call_result or LLMCallResult()
+        result.finish_reason = None
         resolved_provider = provider or self.config.default_provider
         timeout_s = self._effective_timeout(resolved_provider, kwargs.get("timeout"))
         try:
@@ -947,13 +996,14 @@ class AsyncLLMClient:
                     provider=provider,
                     temperature=temperature,
                     max_tokens=max_tokens,
+                    call_result=result,
                     **kwargs,
                 ):
                     yield chunk
         except Exception as exc:
             self._record_last_call(exc)
             raise
-        self._record_last_call(None)
+        self._record_last_call(None, finish_reason=result.finish_reason)
 
     async def _stream_impl(
         self,
@@ -962,6 +1012,7 @@ class AsyncLLMClient:
         provider: str | None = None,
         temperature: float = 0.7,
         max_tokens: int = 4096,
+        call_result: LLMCallResult | None = None,
         **kwargs: Any,
     ) -> AsyncIterator[str]:
         """
@@ -1021,9 +1072,10 @@ class AsyncLLMClient:
 
                 accum: list[str] = []
                 async for chunk in stream:
-                    self._last_finish_reason = (
-                        _finish_reason(chunk) or self._last_finish_reason
-                    )
+                    if call_result is not None:
+                        call_result.finish_reason = (
+                            _finish_reason(chunk) or call_result.finish_reason
+                        )
                     piece = chunk.choices[0].delta.content
                     if piece:
                         accum.append(piece)
@@ -1068,9 +1120,10 @@ class AsyncLLMClient:
             stream_usage: dict[str, int] = {"prompt_tokens": 0, "completion_tokens": 0}
             async for chunk in response:
                 if chunk.choices:
-                    self._last_finish_reason = (
-                        _finish_reason(chunk) or self._last_finish_reason
-                    )
+                    if call_result is not None:
+                        call_result.finish_reason = (
+                            _finish_reason(chunk) or call_result.finish_reason
+                        )
                     piece = chunk.choices[0].delta.content
                     if piece:
                         accum2.append(piece)
@@ -1121,10 +1174,12 @@ class AsyncLLMClient:
         provider: str | None = None,
         temperature: float = 0.7,
         max_tokens: int = 4096,
+        call_result: LLMCallResult | None = None,
         **kwargs: Any,
     ) -> str:
         """Complete a conversation and record its terminal public outcome."""
-        self._last_finish_reason = None
+        result_metadata = call_result or LLMCallResult()
+        result_metadata.finish_reason = None
         try:
             result = await self._complete_impl(
                 messages=messages,
@@ -1132,13 +1187,14 @@ class AsyncLLMClient:
                 provider=provider,
                 temperature=temperature,
                 max_tokens=max_tokens,
+                call_result=result_metadata,
                 **kwargs,
             )
         except Exception as exc:
             self._record_last_call(exc)
             raise
 
-        self._record_last_call(None)
+        self._record_last_call(None, finish_reason=result_metadata.finish_reason)
         return result
 
     async def _complete_impl(
@@ -1148,6 +1204,7 @@ class AsyncLLMClient:
         provider: str | None = None,
         temperature: float = 0.7,
         max_tokens: int = 4096,
+        call_result: LLMCallResult | None = None,
         **kwargs: Any,
     ) -> str:
         """Complete a conversation with the LLM.
@@ -1199,14 +1256,20 @@ class AsyncLLMClient:
             )
             return await self.complete_with_chain(
                 messages, chain=chain,
-                temperature=temperature, max_tokens=max_tokens, **kwargs,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                call_result=call_result,
+                **kwargs,
             )
 
         # ---- normal path: primary model with retry, then free fallback --------
         try:
             return await self._complete_primary_bounded(
                 messages, model=model, provider=provider,
-                temperature=temperature, max_tokens=max_tokens, **kwargs,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                call_result=call_result,
+                **kwargs,
             )
         except Exception as primary_exc:
             if not free_models or not _should_trigger_free_fallback(primary_exc):
@@ -1245,6 +1308,7 @@ class AsyncLLMClient:
                         provider="openrouter",
                         temperature=temperature,
                         max_tokens=max_tokens,
+                        call_result=call_result,
                         **kwargs_no_cache,
                     )
                     logger.info(

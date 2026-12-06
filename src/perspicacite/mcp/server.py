@@ -110,14 +110,11 @@ class MCPState:
         # LLM client
         self.llm_client = AsyncLLMClient(config.llm)
 
-        # Embedding provider — same factory the web app uses, so when the
-        # primary OpenAI embedding fails (no OPENAI_API_KEY in env),
-        # vectors transparently fall back to a local sentence-transformers
-        # model instead of crashing the whole MCP tool call. Without
-        # this, MCP `generate_report` and other retrieval tools die at
-        # the embed step on dev boxes that haven't exported the key.
+        # Existing collections must be queried in their original vector space.
+        # A provider failure must not substitute a different embedding model.
         self.embedding_provider = create_embedding_provider(
             model=config.knowledge_base.embedding_model,
+            use_local_fallback=False,
         )
 
         # Vector store
@@ -238,13 +235,6 @@ def _report_timeout_seconds(mode: Any, override: float | None) -> float:
     if mode_name in ("deep_research", "profound"):
         return 540.0
     return 600.0
-
-
-def _is_truncated_finish_reason(last_call: Any) -> bool:
-    """Return whether the latest LLM call stopped at its output cap."""
-    if not isinstance(last_call, dict):
-        return False
-    return last_call.get("finish_reason") in {"length", "max_tokens"}
 
 
 def _extraction_warnings(result: Any) -> list[str]:
@@ -2243,6 +2233,7 @@ async def generate_report(
 
         report_iterations: int | None = None
         report_completion_reason: str | None = None
+        report_truncated = False
         report_diagnostic: dict | None = None
         llm_error_text: str | None = None
         stream_error_text: str | None = None
@@ -2278,8 +2269,12 @@ async def generate_report(
                         import json as _json
 
                         _meta = _json.loads(event.data) if isinstance(event.data, str) else {}
-                        report_iterations = _meta.get("iteration_count")
-                        report_completion_reason = _meta.get("completion_reason")
+                        if "iteration_count" in _meta:
+                            report_iterations = _meta["iteration_count"]
+                        if "completion_reason" in _meta:
+                            report_completion_reason = _meta["completion_reason"]
+                        if "truncated" in _meta:
+                            report_truncated = bool(_meta["truncated"])
                     elif event.event == "diagnostic":
                         import json as _json
 
@@ -2397,10 +2392,6 @@ async def generate_report(
             return _json_ok(_cancelled_payload)
 
         last_llm_call = getattr(state.llm_client, "last_call", None)
-        report_truncated = (
-            last_llm_call != last_llm_call_before
-            and _is_truncated_finish_reason(last_llm_call)
-        )
         report_warnings = (
             [
                 "The report reached the configured output-token cap and may end mid-answer."

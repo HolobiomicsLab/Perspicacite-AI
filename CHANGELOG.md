@@ -56,7 +56,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   answer. Cancellation is not retried, provider calls and threaded embeddings are bounded,
   and a timeout returns `success: false` while retaining sources already retrieved.
 - `generate_report` now reports an answer cut at the model output cap with `truncated: true`,
-  `completion_reason: "max_tokens"` and a warning instead of presenting it as complete.
+  `completion_reason: "max_tokens"` and a warning. The flag comes from that report's final
+  answer, so concurrent reports and later model calls cannot exchange it. An answer cut at
+  the cap is not kept in the response cache.
+- Knowledge-base queries no longer substitute a local embedding model when the configured
+  hosted model fails. The provider error is returned directly instead of querying an existing
+  collection with vectors from an incompatible model.
 - When the free-tier fallback fails too, the error returned is that of the model that was asked
   for, not the last fallback's. An OpenRouter model id without its vendor part is refused with a
   message that says so; before, it failed inside the client library with an error about an
