@@ -173,6 +173,8 @@ knowledge_base:
   # no API key (routed to sentence-transformers). Swap for any HF or hosted embedder
   # (e.g. SPECTER2, BGE-M3, S-PubMedBERT, or text-embedding-3-small).
   embedding_model: "all-MiniLM-L6-v2"
+  embedding_timeout_s: 60   # total budget for one hosted or local embedding operation
+  embedding_max_retries: 2  # provider retries must fit inside that total budget
   chunk_size: 1000
   chunk_overlap: 200
   # Advanced: extract structured tables + figures with docling, IN ADDITION to
@@ -230,6 +232,8 @@ database:
 # =============================================================================
 
 rag_modes:
+  # Shared output cap for the final basic/advanced answer (streaming and non-streaming).
+  final_answer_max_tokens: 4000
   # Cross-encoder model used for result reranking across all RAG modes.
   # Any HuggingFace cross-encoder compatible with sentence-transformers works here.
   # L-12 is the published default: paired with the local all-MiniLM-L6-v2 embedder a

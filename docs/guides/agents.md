@@ -76,7 +76,10 @@ searchable but rarely win against full-text papers on specific questions.
 - **A written, cited answer:** `generate_report(query=..., kb_name=..., mode="advanced")`.
   Start with `basic` or `advanced`. Use `deep_research`, `agentic`, `literature_survey` or
   `contradiction` only when the task asks for a survey, a synthesis across many papers or an
-  agreement check: they take several times longer. Modes: [RAG modes](../concepts/rag-modes.md).
+  agreement check: they take several times longer. `max_total_seconds` bounds the whole call in
+  every mode. A timeout is a failed envelope that retains retrieved `sources`. If
+  `truncated=true` and `completion_reason="max_tokens"`, the cited answer reached its output cap
+  and its `warnings` describe the cut. Modes: [RAG modes](../concepts/rag-modes.md).
 - **Raw passages for the agent to reason over:**
   `get_relevant_passages(query=..., kb_name=..., k=8, adaptive=True)`. With `adaptive=True` the
   server rephrases and retries once when the first attempt finds nothing; `attempts` and
@@ -158,7 +161,7 @@ Typical durations from the tool docstrings:
 | `search_knowledge_base`, `get_relevant_passages` | under a few seconds |
 | `search_literature` | 5 to 15 s, up to about 50 s |
 | `get_paper_content` | 5 to 30 s when not cached |
-| `generate_report` (`basic`, `advanced`) | 30 to 120 s |
+| `generate_report` (`basic`, `advanced`) | 30 to 120 s; 180 s default hard budget |
 | `generate_report` (`deep_research`) | 90 s or more |
 | `add_dois_to_kb` | 5 to 30 s per paper |
 | `build_kb_from_search` | minutes to tens of minutes |

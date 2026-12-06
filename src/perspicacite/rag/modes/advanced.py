@@ -202,6 +202,10 @@ class AdvancedRAGMode(BaseRAGMode):
         self.final_max_docs = 5
         self.max_docs_per_source = 1
         self.rephrases = 3  # Number of additional queries to generate
+        configured_cap = getattr(config.rag_modes, "final_answer_max_tokens", 4000)
+        self.final_answer_max_tokens = (
+            configured_cap if isinstance(configured_cap, int) else 4000
+        )
         self.use_refinement = rag_settings.get("enable_reflection", False)
         self.use_hybrid = rag_settings.get("use_hybrid", True)  # Enable hybrid retrieval by default
         self.use_two_pass = getattr(config.knowledge_base, "use_two_pass", True)
@@ -900,7 +904,7 @@ Sources:
                 "messages": messages,
                 "model": request.model,
                 "provider": request.provider,
-                "max_tokens": 2000,
+                "max_tokens": self.final_answer_max_tokens,
                 "stage": "advanced.answer",
             }
             if not is_o_series:
@@ -1331,7 +1335,7 @@ Provide a comprehensive answer based on the documents above."""
                 messages=messages,
                 model=request.model,
                 provider=request.provider,
-                max_tokens=2000,
+                max_tokens=self.final_answer_max_tokens,
                 temperature=0.3,
             )
             return response
@@ -1444,7 +1448,7 @@ Sources:
                     messages=messages,
                     model=request.model,
                     provider=request.provider,
-                    max_tokens=2000,
+                    max_tokens=self.final_answer_max_tokens,
                 )
             except Exception as e:
                 logger.error("advanced_response_generation_error", error=str(e))
@@ -1465,7 +1469,7 @@ Sources:
                 messages=messages,
                 model=request.model,
                 provider=request.provider,
-                max_tokens=2000,
+                max_tokens=self.final_answer_max_tokens,
                 temperature=temperature,
             )
         except Exception as e:
@@ -1691,7 +1695,7 @@ Provide an improved response that addresses all the feedback points while stayin
                 ],
                 model=request.model,
                 provider=request.provider,
-                max_tokens=2000,
+                max_tokens=self.final_answer_max_tokens,
                 temperature=0.3,
             )
         except Exception as e:

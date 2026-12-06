@@ -311,6 +311,10 @@ class BasicRAGMode(BaseRAGMode):
         self.initial_docs = config.knowledge_base.default_top_k * 3  # 30 default
         self.final_max_docs = 5
         self.max_docs_per_source = 2
+        configured_cap = getattr(config.rag_modes, "final_answer_max_tokens", 4000)
+        self.final_answer_max_tokens = (
+            configured_cap if isinstance(configured_cap, int) else 4000
+        )
 
         # Enable hybrid retrieval by default for better retrieval quality
         rag_settings = getattr(config.rag_modes, "basic", None)
@@ -884,7 +888,7 @@ class BasicRAGMode(BaseRAGMode):
                 messages=messages,
                 model=request.model,
                 provider=request.provider,
-                max_tokens=2000,
+                max_tokens=self.final_answer_max_tokens,
                 temperature=0.3,
                 stage="basic.answer",
             ):
@@ -972,7 +976,7 @@ Instructions:
                 messages=messages,
                 model=request.model,
                 provider=request.provider,
-                max_tokens=2000,
+                max_tokens=self.final_answer_max_tokens,
                 temperature=0.3,
             )
             return response
@@ -1021,7 +1025,7 @@ Instructions:
                 ],
                 model=request.model,
                 provider=request.provider,
-                max_tokens=2000,
+                max_tokens=self.final_answer_max_tokens,
                 temperature=0.15,
             )
             return response
