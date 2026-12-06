@@ -51,9 +51,15 @@ _TOOL_ENTRIES: list[dict] = [
     },
     {
         "name": "get_paper_content",
-        "purpose": "Fetch full text / structured content / abstract for a DOI.",
-        "when_to_use": "Read the actual content of a single paper by DOI.",
-        "key_knobs": [],
+        "purpose": (
+            "Full text, structured content or abstract of a DOI; read from a "
+            "named KB when one is given, from the network otherwise."
+        ),
+        "when_to_use": (
+            "Read one paper; when it came from a KB search, pass that passage's "
+            "kb_name so the stored full text wins over a poorer network result."
+        ),
+        "key_knobs": ["kb_name", "kb_names", "include_sections"],
     },
     {
         "name": "get_paper_references",
@@ -448,6 +454,8 @@ _DECISION_RULES: list[str] = [
     "other KB search tools, then answer from what they returned. Use generate_report "
     "when the server's own report is wanted, for a quick answer, or when the agent "
     "cannot hold the passages.",
+    "For a paper found by a knowledge-base search, pass that passage's kb_name to "
+    "get_paper_content so it reads the stored full text before trying the network.",
     "Pick the mode (advanced default; deep_research for depth; contradiction for claim conflicts; \"profound\" is a deprecated alias for deep_research) "
     "and screening (screen_method/screen_threshold) for generate_report.",
     "Always read the {success: true/false} envelope on every response before continuing.",

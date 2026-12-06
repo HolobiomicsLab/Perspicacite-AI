@@ -1058,27 +1058,159 @@ async def general_web_search(
 # =============================================================================
 
 
+def _normalize_content_doi(value: str) -> str:
+    """Normalize resolver-prefixed DOI values for case-insensitive lookup."""
+    from perspicacite.pipeline.bibtex_kb import normalize_bibtex_doi
+
+    return (normalize_bibtex_doi(value) or "").casefold()
+
+
+def _paper_id_for_doi(rows: list[dict[str, Any]], doi: str) -> str | None:
+    """Return the stored paper ID whose DOI matches the requested DOI."""
+    normalized_doi = _normalize_content_doi(doi)
+    for row in rows:
+        paper_id = row.get("paper_id")
+        candidates = (row.get("doi"), paper_id)
+        if paper_id and any(
+            candidate and _normalize_content_doi(str(candidate)) == normalized_doi
+            for candidate in candidates
+        ):
+            return str(paper_id)
+    return None
+
+
+async def _resolve_paper_content_kbs(
+    state: Any,
+    kb_name: str | None,
+    kb_names: list[str] | None,
+) -> list[tuple[str, str]]:
+    """Validate the optional KB scope and return display/collection pairs."""
+    if kb_name is not None and kb_names is not None:
+        raise ValueError("kb_name and kb_names are mutually exclusive")
+    names = (
+        list(kb_names)
+        if kb_names is not None
+        else ([] if kb_name is None else [kb_name])
+    )
+    metas = [await state.session_store.get_kb_metadata(name) for name in names]
+    for index, meta in enumerate(metas):
+        if meta is not None:
+            continue
+        if len(names) == 1:
+            raise ValueError(f"Knowledge base '{names[index]}' not found")
+        raise ValueError(f"Knowledge base not found: {names[index]}")
+    return [(name, meta.collection_name) for name, meta in zip(names, metas, strict=True)]
+
+
+def _sections_from_kb_chunks(chunks: list[dict[str, Any]]) -> dict[str, str]:
+    """Project titled KB chunks onto the pipeline's section mapping shape."""
+    section_parts: dict[str, list[str]] = {}
+    for chunk in chunks:
+        metadata = chunk.get("metadata")
+        section = getattr(metadata, "section", None)
+        text = str(chunk.get("text") or "").strip()
+        if not section or section.casefold() == "metadata" or not text:
+            continue
+        section_parts.setdefault(section, []).append(text)
+    return {
+        section: "\n\n".join(parts)
+        for section, parts in section_parts.items()
+    }
+
+
+async def _read_paper_content_from_kbs(
+    state: Any,
+    doi: str,
+    kb_scope: list[tuple[str, str]],
+    *,
+    include_sections: bool,
+) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+    """Return the first marked full-text KB copy and ordered lookup attempts."""
+    from perspicacite.pipeline.download.base import has_full_text, is_abstract_only
+    from perspicacite.rag.modes.advanced import assemble_paper_chunks
+
+    attempts: list[dict[str, Any]] = []
+    for name, collection in kb_scope:
+        rows = await state.vector_store.list_paper_metadata(collection)
+        paper_id = _paper_id_for_doi(rows, doi)
+        if paper_id is None:
+            attempts.append(_kb_content_attempt(name, "doi_not_found"))
+            continue
+        chunks = await state.vector_store.get_chunks_by_paper_ids(collection, [paper_id])
+        content_types = [
+            getattr(getattr(chunk, "metadata", None), "content_type", None)
+            for chunk in chunks
+        ]
+        if not any(has_full_text(content_type) for content_type in content_types):
+            reason = (
+                "abstract_only"
+                if any(is_abstract_only(content_type) for content_type in content_types)
+                else "full_text_not_marked"
+            )
+            attempts.append(_kb_content_attempt(name, reason))
+            continue
+        paper = assemble_paper_chunks(chunks).get(paper_id)
+        if not paper or not paper["full_text"]:
+            attempts.append(_kb_content_attempt(name, "no_full_text"))
+            continue
+        attempts.append({"source": "knowledge_base", "status": "hit", "kb_name": name})
+        payload: dict[str, Any] = {
+            "doi": doi,
+            "content_type": "full_text",
+            "content_source": "knowledge_base",
+            "kb_name": name,
+            "full_text": paper["full_text"],
+            "full_text_length": len(paper["full_text"]),
+            "chunk_count": len(paper["chunks"]),
+            "attempts": attempts,
+        }
+        if include_sections and (sections := _sections_from_kb_chunks(paper["chunks"])):
+            payload["sections"] = sections
+        return payload, attempts
+    return None, attempts
+
+
+def _kb_content_attempt(kb_name: str, reason: str) -> dict[str, Any]:
+    """Build a pipeline-shaped KB miss attempt."""
+    return {
+        "source": "knowledge_base",
+        "status": "miss",
+        "kb_name": kb_name,
+        "reason": reason,
+    }
+
+
 @mcp.tool()
 async def get_paper_content(
     doi: str,
     include_sections: bool = True,
+    kb_name: str | None = None,
+    kb_names: list[str] | None = None,
 ) -> str:
     """
     Fetch full text and structured sections for a paper by DOI.
 
-    Uses a unified pipeline: discovers sources via OpenAlex/Unpaywall, then
-    tries PMC JATS XML, arXiv HTML, publisher PDF, and abstract in priority order.
+    When the paper came from a knowledge-base search, pass the passage's
+    ``kb_name`` to read that stored copy first. Otherwise, or when the named KB
+    has no marked full text, the unified network pipeline runs as before.
 
     Args:
         doi: Paper DOI (e.g., "10.1234/example")
         include_sections: Whether to include section breakdowns
+        kb_name: Optional single knowledge base to read before the network
+        kb_names: Optional ordered knowledge bases; the first full-text copy wins
 
     Returns:
-        JSON with content_type, full_text_length, sections, and references.
+        JSON with content_type, source, full text, attempts, and optional sections.
     """
     state = _require_state()
     if isinstance(state, str):
         return state
+
+    try:
+        kb_scope = await _resolve_paper_content_kbs(state, kb_name, kb_names)
+    except ValueError as exc:
+        return _json_error(str(exc))
 
     from perspicacite.pipeline.download import retrieve_paper_content
     from perspicacite.pipeline.download.base import (
@@ -1088,7 +1220,18 @@ async def get_paper_content(
     )
     from perspicacite.pipeline.download.cookies import build_authenticated_client
 
+    kb_attempts: list[dict[str, Any]] = []
     try:
+        if kb_scope:
+            kb_result, kb_attempts = await _read_paper_content_from_kbs(
+                state,
+                doi,
+                kb_scope,
+                include_sections=include_sections,
+            )
+            if kb_result is not None:
+                return _json_ok(kb_result)
+
         pdf_kwargs: dict[str, Any] = _download_kwargs(state.config)
 
         async with build_authenticated_client(
@@ -1100,6 +1243,8 @@ async def get_paper_content(
                 pdf_parser=state.pdf_parser,
                 **pdf_kwargs,
             )
+
+        attempts = [*kb_attempts, *result.attempts]
 
         if result.success and has_full_text(result.content_type):
             # F-26 (audit 2026-05-17): include the full text body so callers
@@ -1113,7 +1258,7 @@ async def get_paper_content(
                 "content_source": result.content_source,
                 "full_text": result.full_text or "",
                 "full_text_length": len(result.full_text or ""),
-                "attempts": list(result.attempts),
+                "attempts": attempts,
             }
             if include_sections and result.sections:
                 resp["sections"] = result.sections
@@ -1129,19 +1274,20 @@ async def get_paper_content(
                     "content_type": CONTENT_TYPE_ABSTRACT,
                     "content_source": result.content_source,
                     "abstract": result.abstract,
-                    "attempts": list(result.attempts),
+                    "attempts": attempts,
                     "note": "Full text not available; returning abstract only",
                 }
             )
 
         return _json_error(
             f"Could not retrieve content for DOI: {doi}",
-            attempts=list(result.attempts),
+            attempts=attempts,
         )
 
     except Exception as e:
         logger.error("mcp_get_paper_content_error", doi=doi, error=str(e))
-        return _json_error(f"Content retrieval failed: {e}")
+        error_extra = {"attempts": kb_attempts} if kb_scope else {}
+        return _json_error(f"Content retrieval failed: {e}", **error_extra)
 
 
 # =============================================================================
