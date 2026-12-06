@@ -298,8 +298,12 @@ _TOOL_ENTRIES: list[dict] = [
     {
         "name": "route_kbs",
         "purpose": "Pick the most relevant KB(s) for a query.",
-        "when_to_use": "Decide which KB to query when several exist.",
-        "key_knobs": [],
+        "when_to_use": (
+            "Decide which KB to query when several exist. Pass candidate_kbs to rank a "
+            "chosen set on its paper titles; without it every KB is ranked, on name and "
+            "description first, and warnings say how many had their titles read."
+        ),
+        "key_knobs": ["candidate_kbs", "method", "top_k", "score_threshold"],
     },
     {
         "name": "build_capsule",

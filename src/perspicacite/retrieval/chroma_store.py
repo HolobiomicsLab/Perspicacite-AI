@@ -629,6 +629,34 @@ class ChromaVectorStore:
                     cur["year"] = m["year"]
         return list(by_pid.values())
 
+    async def sample_paper_titles(self, collection: str, limit: int = 12) -> list[str]:
+        """Up to ``limit`` distinct paper titles, read from a bounded slice.
+
+        For callers that need a taste of a collection, not its contents:
+        only the first rows are read, in a worker thread, so a large
+        collection costs no more than a small one and the event loop stays
+        free. Missing collection or error -> empty list.
+        """
+        max_rows = max(limit, 1) * 40
+
+        def _read() -> list[str]:
+            coll = self.client.get_collection(name=collection)
+            result = coll.get(include=["metadatas"], limit=max_rows)
+            titles: list[str] = []
+            for meta in result.get("metadatas") or []:
+                title = ((meta or {}).get("title") or "").strip()
+                if title and title not in titles:
+                    titles.append(title)
+                    if len(titles) >= limit:
+                        break
+            return titles
+
+        try:
+            return await asyncio.to_thread(_read)
+        except Exception as e:
+            logger.info("sample_paper_titles_failed", collection=collection, error=str(e))
+            return []
+
     async def list_chunk_texts(self, collection: str, limit: int = 2000) -> list[str]:
         """Return up to ``limit`` chunk documents from a collection.
 

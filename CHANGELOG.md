@@ -51,6 +51,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `route_kbs` without `candidate_kbs` no longer opens every collection. On a large registry it
+  chooses up to 50 candidates on name and description, reads a bounded title sample from the best
+  of them for at most 20 seconds, off the event loop, and says so in `warnings`. Before, the call
+  read every chunk of every collection and held the whole server for minutes.
 - `web_search` keeps explicitly selected standalone providers, reports query-optimizer fallback
   and provider failures in `warnings`, and returns `success` like `search_literature`. Before,
   some valid providers were replaced by the default SciLEx selection and returned no papers.

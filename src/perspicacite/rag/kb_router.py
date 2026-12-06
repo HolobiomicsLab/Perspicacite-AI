@@ -30,8 +30,10 @@ references.bib" get scored on real content.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
+import time
 from dataclasses import asdict, dataclass
 from typing import Any
 
@@ -121,6 +123,52 @@ class KBRouteResults(list[KBRouteHit]):
 # tokens for the LLM path. 12 keeps the prompt comfortable.
 DEFAULT_SAMPLE_PAPERS = 12
 
+# Above this many candidates, opening every collection for its titles takes
+# minutes and holds the server meanwhile. The registry text (name and
+# description) then chooses the candidates whose collections are opened.
+MAX_KBS_WITH_TITLE_SAMPLE = 50
+
+# Opening a collection for the first time can take seconds each on a large
+# store. Titles are read for the best candidates until this much time has
+# passed; the others are ranked on their name and description.
+TITLE_SAMPLE_BUDGET_S = 20.0
+
+# Descriptions that say nothing about the content: worse signal than none.
+_GENERIC_DESCRIPTIONS = frozenset({
+    "imported from references.bib",
+    "smoke test",
+    "audit test kb",
+    "test",
+    "demo",
+})
+
+
+def _registry_text(kb: Any) -> str:
+    """Name and description of a KB as text to match a query against."""
+    name = kb.name.replace("_", " ").replace("-", " ")
+    desc = (kb.description or "").strip()
+    if desc.lower() in _GENERIC_DESCRIPTIONS:
+        desc = ""
+    return f"{name} {desc}".strip()
+
+
+def _preselect_by_registry(query: str, kb_metas: list[Any], limit: int) -> list[Any]:
+    """The ``limit`` KBs whose name and description best match ``query``.
+
+    Scored on registry text alone, so no collection is opened. The index is
+    built for the call and not cached: a registry of many thousands of KBs
+    changes often, and every cached copy would stay in memory.
+    """
+    query_tokens = _tokenize(query)
+    if not query_tokens or not kb_metas:
+        return []
+    corpus = [_tokenize(_registry_text(kb)) or ["__empty__"] for kb in kb_metas]
+    retriever = _build_bm25_index(corpus, fingerprint="registry-preselect")
+    results, scores = retriever.retrieve(
+        [query_tokens], k=min(limit, len(kb_metas)), show_progress=False
+    )
+    return [kb_metas[int(i)] for i, s in zip(results[0], scores[0], strict=True) if float(s) > 0]
+
 
 async def _build_kb_context(
     kb: Any,
@@ -139,29 +187,26 @@ async def _build_kb_context(
     """
     parts: list[str] = []
     desc = (kb.description or "").strip()
-    # Skip noisy generic descriptions — they're worse signal than nothing
-    generic = {
-        "imported from references.bib",
-        "smoke test",
-        "audit test kb",
-        "test",
-        "demo",
-    }
-    if desc and desc.lower() not in generic:
+    if desc and desc.lower() not in _GENERIC_DESCRIPTIONS:
         parts.append(desc)
     titles_used = 0
-    try:
-        rows = await vector_store.list_paper_metadata(kb.collection_name)
-    except Exception as exc:
-        logger.info("kb_router_list_papers_failed", kb=kb.name, error=str(exc))
-        rows = []
     titles: list[str] = []
-    for r in rows[:sample_papers * 2]:
-        t = (r.get("title") or "").strip()
-        if t and t not in titles:
-            titles.append(t)
-        if len(titles) >= sample_papers:
-            break
+    # A store that can read a bounded sample is asked for that: listing the
+    # papers of a collection reads every chunk of it.
+    if hasattr(type(vector_store), "sample_paper_titles"):
+        titles = await vector_store.sample_paper_titles(kb.collection_name, sample_papers)
+    else:
+        try:
+            rows = await vector_store.list_paper_metadata(kb.collection_name)
+        except Exception as exc:
+            logger.info("kb_router_list_papers_failed", kb=kb.name, error=str(exc))
+            rows = []
+        for r in rows[:sample_papers * 2]:
+            t = (r.get("title") or "").strip()
+            if t and t not in titles:
+                titles.append(t)
+            if len(titles) >= sample_papers:
+                break
     if titles:
         parts.append("Top papers:")
         for t in titles:
@@ -437,22 +482,61 @@ async def auto_route_kbs(
     """
     if not kb_metas:
         return []
+    preselect_note: str | None = None
+    if len(kb_metas) > MAX_KBS_WITH_TITLE_SAMPLE:
+        total = len(kb_metas)
+        kb_metas = await asyncio.to_thread(
+            _preselect_by_registry, query, kb_metas, MAX_KBS_WITH_TITLE_SAMPLE
+        )
+        preselect_note = (
+            f"{total} knowledge bases: candidates were chosen on name and description, "
+            f"and titles were read for the best {len(kb_metas)}. "
+            "Pass candidate_kbs to rank a chosen set on its titles."
+        )
+        if not kb_metas:
+            return KBRouteResults([], method_used="bm25", warnings=[preselect_note])
     # Build per-KB context strings (description + sampled titles).
     kb_contexts: list[tuple[str, str, int]] = []
+    deadline = time.monotonic() + TITLE_SAMPLE_BUDGET_S
+    not_sampled = 0
     for kb in kb_metas:
-        ctx, ntitles = await _build_kb_context(
-            kb, vector_store=vector_store, sample_papers=sample_papers,
+        remaining = deadline - time.monotonic()
+        sampled: tuple[str, int] | None = None
+        if remaining > 0:
+            try:
+                sampled = await asyncio.wait_for(
+                    _build_kb_context(
+                        kb, vector_store=vector_store, sample_papers=sample_papers,
+                    ),
+                    timeout=remaining,
+                )
+            except TimeoutError:
+                sampled = None
+        if sampled is None:
+            not_sampled += 1
+            sampled = (_registry_text(kb) or kb.name, 0)
+        kb_contexts.append((kb.name, sampled[0], sampled[1]))
+    budget_note: str | None = None
+    if not_sampled:
+        budget_note = (
+            f"Titles were read for {len(kb_metas) - not_sampled} of {len(kb_metas)} candidates "
+            f"in {TITLE_SAMPLE_BUDGET_S:g} s; the others are ranked on name and description."
         )
-        kb_contexts.append((kb.name, ctx, ntitles))
 
+    notes = [n for n in (preselect_note, budget_note) if n]
     if method == "llm" and llm_client is not None:
-        return await _route_llm(
+        routed = await _route_llm(
             query=query, kb_contexts=kb_contexts, top_k=top_k,
             score_threshold=score_threshold, llm_client=llm_client,
             model=llm_model, provider=llm_provider,
+        )
+        return KBRouteResults(
+            list(routed),
+            method_used=getattr(routed, "method_used", "llm"),
+            warnings=[*getattr(routed, "warnings", []), *notes],
         )
     hits = await _route_bm25(
         query=query, kb_contexts=kb_contexts, top_k=top_k,
         score_threshold=score_threshold,
     )
-    return KBRouteResults(hits, method_used="bm25")
+    return KBRouteResults(hits, method_used="bm25", warnings=notes)
