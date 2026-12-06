@@ -9,7 +9,10 @@ import asyncio
 import json
 import re
 from dataclasses import dataclass
-from typing import Any, Callable, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 from perspicacite.logging import get_logger
 
@@ -80,6 +83,16 @@ class _LLM(Protocol):
         ...
 
 
+class ExtractionResult(list[dict]):
+    """Extracted records plus per-batch LLM call failures."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.batch_count = 0
+        self.successful_batches = 0
+        self.failures: list[BaseException] = []
+
+
 def _try_parse_json(raw: str) -> list[dict] | None:
     """Two-stage parse: direct, then trivial salvage (extract first [...] block).
 
@@ -131,18 +144,20 @@ async def extract_structured(
     dedup_key: Callable[[dict], tuple],
     context: str | None = None,
     model: str | None = None,
-) -> list[dict]:
+    provider: str | None = None,
+) -> ExtractionResult:
     """Run LLM extraction across batches of passages with JSON salvage + dedup.
 
-    Returns [] on total failure rather than raising — callers log and move on.
+    The list-compatible result records failed batches for caller reporting.
     """
     if not passages:
-        return []
+        return ExtractionResult()
 
     seen: set[tuple] = set()
-    out: list[dict] = []
+    out = ExtractionResult()
 
     for start in range(0, len(passages), _BATCH_SIZE):
+        out.batch_count += 1
         batch = passages[start : start + _BATCH_SIZE]
         prompt = _build_prompt(prompt_template, batch, context)
         # timeout: HTTP-level cap per attempt (LiteLLM).
@@ -151,6 +166,8 @@ async def extract_structured(
         kwargs: dict[str, Any] = {"temperature": 0.1, "max_tokens": 800, "timeout": 40}
         if model:
             kwargs["model"] = model
+        if provider:
+            kwargs["provider"] = provider
 
         try:
             raw = await asyncio.wait_for(
@@ -159,18 +176,22 @@ async def extract_structured(
                 ),
                 timeout=50.0,
             )
-        except asyncio.TimeoutError:
+        except TimeoutError:
+            out.failures.append(TimeoutError())
             logger.warning(
                 "extraction_llm_call_timeout",
                 what=what, batch_start=start, timeout_s=45.0,
             )
             continue
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
+            out.failures.append(exc)
             logger.warning(
                 "extraction_llm_call_failed",
                 what=what, batch_start=start, error=str(exc),
             )
             continue
+
+        out.successful_batches += 1
 
         records = _try_parse_json(raw)
         if not records:

@@ -262,6 +262,21 @@ from perspicacite.rag.cancellation import (
 )
 
 
+def _stream_error_message(data: Any) -> str:
+    """Return the readable message of an error event, whatever its data shape."""
+    payload = data
+    if isinstance(data, str):
+        try:
+            payload = json.loads(data)
+        except json.JSONDecodeError:
+            return data
+    if isinstance(payload, dict):
+        for key in ("message", "error", "reason"):
+            if payload.get(key):
+                return str(payload[key])
+    return str(data)
+
+
 def is_chat_cancelled(conversation_id: str | None) -> bool:
     """Return True if the frontend asked to stop this conversation."""
     return _registry_is_cancelled(conversation_id)
@@ -1282,7 +1297,8 @@ async def _stream_rag_mode(request: ChatRequest, conversation_id: str | None = N
                     logger.warning(f"metadata_forward_failed: {_exc}")
 
             elif event.event == "error":
-                yield f"data: {json.dumps({'type': 'error', 'message': event.data})}\n\n"
+                message = _stream_error_message(event.data)
+                yield f"data: {json.dumps({'type': 'error', 'message': message})}\n\n"
                 return
 
     except Exception as e:

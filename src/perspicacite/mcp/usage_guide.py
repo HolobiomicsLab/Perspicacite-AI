@@ -430,6 +430,9 @@ _DECISION_RULES: list[str] = [
     "Pick the mode (advanced default; deep_research for depth; contradiction for claim conflicts; \"profound\" is a deprecated alias for deep_research) "
     "and screening (screen_method/screen_threshold) for generate_report.",
     "Always read the {success: true/false} envelope on every response before continuing.",
+    "An LLM-backed tool whose LLM call fails returns success=false with llm_failed=true; "
+    "search and retrieval tools do not depend on the server LLM, so use their results "
+    "and perform the reasoning client-side.",
 ]
 
 _KNOB_DEFAULTS: dict = {

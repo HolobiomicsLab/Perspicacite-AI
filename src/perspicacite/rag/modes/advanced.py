@@ -889,25 +889,29 @@ Sources:
         except Exception as e:
             logger.error("advanced_streaming_error", error=str(e))
             # Fall back to non-streaming (same v1 template as execute)
-            if paper_results:
-                ctx = format_paper_results_for_prompt(paper_results, max_chars_per_paper=4000)
-                answer = await self._generate_response_from_context(
-                    query=request.query,
-                    context=ctx,
-                    llm=llm,
-                    request=request,
-                    num_papers=len(paper_results),
-                    paper_results=paper_results,
-                    preamble=scope.scope_note,
-                )
-            else:
-                answer = await self._generate_response_from_context(
-                    query=request.query,
-                    context="",
-                    llm=llm,
-                    request=request,
-                    source_documents=selected_documents,
-                )
+            try:
+                if paper_results:
+                    ctx = format_paper_results_for_prompt(paper_results, max_chars_per_paper=4000)
+                    answer = await self._generate_response_from_context(
+                        query=request.query,
+                        context=ctx,
+                        llm=llm,
+                        request=request,
+                        num_papers=len(paper_results),
+                        paper_results=paper_results,
+                        preamble=scope.scope_note,
+                    )
+                else:
+                    answer = await self._generate_response_from_context(
+                        query=request.query,
+                        context="",
+                        llm=llm,
+                        request=request,
+                        source_documents=selected_documents,
+                    )
+            except Exception as fallback_exc:
+                yield StreamEvent.llm_error(fallback_exc)
+                return
             yield StreamEvent.content(answer)
             full_response = answer
 
@@ -1281,7 +1285,7 @@ Provide a comprehensive answer based on the documents above."""
             return response
         except Exception as e:
             logger.error("advanced_response_generation_error", error=str(e))
-            return f"Error generating response: {e}"
+            raise
 
     async def _generate_response_from_context(
         self,
@@ -1392,7 +1396,7 @@ Sources:
                 )
             except Exception as e:
                 logger.error("advanced_response_generation_error", error=str(e))
-                return f"Error generating response: {e}"
+                raise
 
         try:
             base_messages = [
@@ -1414,7 +1418,7 @@ Sources:
             )
         except Exception as e:
             logger.error("advanced_response_generation_error", error=str(e))
-            return f"Error generating response: {e}"
+            raise
 
     async def _refine_response(
         self,

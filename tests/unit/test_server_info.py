@@ -19,6 +19,7 @@ def state(monkeypatch, tmp_path):
     store.list_kbs = AsyncMock(return_value=[object(), object(), object()])
     monkeypatch.setattr(mcp_server.mcp_state, "config", cfg)
     monkeypatch.setattr(mcp_server.mcp_state, "session_store", store)
+    monkeypatch.setattr(mcp_server.mcp_state, "llm_client", None)
     monkeypatch.setattr(mcp_server.mcp_state, "initialized", True)
     return cfg
 
@@ -32,6 +33,11 @@ async def test_reports_install_facts(state, tmp_path):
     assert payload["auth_token_configured"] is False
     assert payload["serving_from_data_home"] is False
     assert payload["config_file"] is None
+    assert payload["llm"] == {
+        "provider": state.llm.default_provider,
+        "model": state.llm.default_model,
+        "last_call": None,
+    }
     from perspicacite import __version__
 
     assert payload["version"] == __version__
@@ -52,6 +58,24 @@ async def test_reports_a_configured_token_without_its_value(state, monkeypatch):
     raw = await mcp_server.get_server_info()
     assert "t0ken-value-abcdef" not in raw
     assert json.loads(raw)["auth_token_configured"] is True
+
+
+async def test_reports_last_llm_call_without_error_text(state, monkeypatch):
+    marker = {
+        "ok": False,
+        "at": "2026-01-01T00:00:00+00:00",
+        "error_type": "AuthenticationError",
+    }
+    monkeypatch.setattr(
+        mcp_server.mcp_state,
+        "llm_client",
+        type("Client", (), {"last_call": marker})(),
+    )
+
+    raw = await mcp_server.get_server_info()
+
+    assert json.loads(raw)["llm"]["last_call"] == marker
+    assert "credential rejected" not in raw
 
 
 def test_registered_and_documented():

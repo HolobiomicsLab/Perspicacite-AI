@@ -247,6 +247,7 @@ async def build_claim_graph(
     refresh: bool = False,
     max_pairs_per_claim: int = 20,
     model: str | None = None,
+    provider: str | None = None,
     builder_version: str = BUILDER_VERSION,
     progress_callback: Any = None,
     anchor_strict: bool = False,
@@ -312,6 +313,7 @@ async def build_claim_graph(
                 passages=passages_for_extract,
                 context=paper_meta.get("title"),
                 model=model,
+                provider=provider,
             )
         except Exception as exc:
             logger.warning("claim_extract_failed", paper_id=paper_id, error=str(exc))
@@ -426,7 +428,12 @@ async def build_claim_graph(
     if all_new_claims:
         pairs = build_candidate_pairs(all_new_claims, max_pairs_per_claim=max_pairs_per_claim)
         pairs_classified = len(pairs)
-        edges = await classify_pairs(pairs, llm_client=llm_client, model=model)
+        edges = await classify_pairs(
+            pairs,
+            llm_client=llm_client,
+            model=model,
+            provider=provider,
+        )
         for edge in edges:
             store.add_edge_with_confidence(
                 edge["from"]["_iri"],

@@ -1,6 +1,6 @@
 ---
 name: perspicacite-mcp
-description: Use when searching the literature or a knowledge base through the Perspicacité MCP server — shaping the query, choosing databases, tool and report mode, reading the result envelope — and when a report comes back empty or as an error text, or an extraction comes back empty, so that the answer has to be written from the server's search results.
+description: Use when searching the literature or a knowledge base through the Perspicacité MCP server — shaping the query, choosing databases, tool and report mode, reading the result envelope — and when a tool answers llm_failed, a report comes back empty or as an error text, or an extraction comes back empty, so that the answer has to be written from the server's search results.
 ---
 
 # Goal
@@ -199,9 +199,10 @@ and per query choose only the *KB*, the *mode*, and these *retrieval knobs*.
   or the query was rewritten.
 - `add_dois_to_kb` response carries `added`, `skipped`, and `errored` counts.
   Treat `added == 0` as a signal to investigate access before proceeding.
-- `success: true` means the tool ran. It does not mean the server's LLM
-  answered: a failed LLM call comes back as a successful envelope with an error
-  text, an empty report or an empty list inside (§10.1).
+- A failed call to the server's LLM answers `success: false` with
+  `llm_failed: true`. On an older server `success: true` only means the tool
+  ran: a failed LLM call comes back there as a successful envelope with an
+  error text, an empty report or an empty list inside (§10.1).
 
 # 8. Perspicacité-deeper-work principle
 
@@ -245,7 +246,7 @@ ranking — the precision multiplier that makes large skill libraries scale. Pas
 | Strong-embedder KB recall feels off after a rerank | Cross-encoder demoting good hits | Set `use_reranker=False` (and `use_hybrid=False`) for that call (§6.1). |
 | `extract_*_from_passages` errors instantly | `passages` was stringified/restructured | Pass `result["passages"]` verbatim (§4). |
 | `agentic` / `deep_research` return ERR for every claim | `llm_cache.db` is a 0-byte file | Recreate the `llm_cache` table (see Perspicacité CLAUDE.md Gotcha 5). |
-| `report` is an error text or empty; an extraction returns `[]`; LLM screening scores everything 0.0 | The server's LLM is unavailable (no credit, bad key, provider outage) | Keep the search tools and do the reasoning yourself (§10). |
+| A tool answers `llm_failed: true`; on an older server `report` is an error text or empty, an extraction returns `[]`, LLM screening scores everything 0.0 | The server's LLM is unavailable (no credit, bad key, provider outage) | Keep the search tools and do the reasoning yourself (§10). |
 | Very high latency | `deep_research` cold cache, or large `max_papers_to_download` | Prefer `advanced`; cap `max_papers_to_download`; set `max_total_seconds`. |
 | Low recall from some papers | They're abstract-only (one chunk) | Expected; full-text papers dominate ranked results (§5). |
 
@@ -264,7 +265,19 @@ asking the user first, and say in the answer that the synthesis is yours.
 
 ## 10.1 Recognise it
 
-All of these come back with `success: true`:
+A server that reports LLM failures (its `get_server_info` has an `llm` block)
+says so in the envelope:
+
+| Call | What a failed LLM looks like |
+|------|------------------------------|
+| `generate_report`, any mode | `success: false`, `llm_failed: true`, `completion_reason: "llm_error"`, `error` starting with `LLM synthesis failed:`; `sources` still lists what retrieval found |
+| `extract_*_from_passages`, `screen_papers(method="llm")` | `success: false`, `llm_failed: true`; when only some batches failed, `success: true` with a `warnings` list |
+| LLM relevance scoring in `search_literature` / `web_search` | the papers are kept with `relevance_score: null`, and `warnings` says so |
+| `route_kbs(method="llm")` | `method_used: "bm25"` and a `warnings` entry |
+| `search_literature` | still returns papers; `query_optimization.fallback_reason` is `timeout` or `llm_error`, and the call is slower |
+| `get_server_info` | `llm.last_call.ok` is `false` after a failed call (`last_call` is `null` before any call) |
+
+An older server returns the same failures with `success: true`:
 
 | Call | What a failed LLM looks like |
 |------|------------------------------|
@@ -274,16 +287,17 @@ All of these come back with `success: true`:
 | `extract_parameters_from_passages`, `extract_failure_modes_from_passages` | an empty list, although the passages plainly contain such content |
 | `screen_papers(method="llm")` | every `score` is 0.0, `kept` false, `reason` empty: it screens out everything |
 | `route_kbs(method="llm")` | the same ranking as `bm25`, with no `reason` |
-| `search_literature` | still returns papers; `query_optimization.fallback_reason` is `timeout` or `llm_error`, and the call is slower |
 
 One such result is enough to switch. Then:
 
 - Make no further call that needs the server's LLM in this task: no retry in
   another mode, no `method="llm"`. Each one waits for the same failure.
-- Never report "nothing found" from an empty extraction or an all-zero
-  screening. Read the passages yourself first.
-- `get_server_info` and `get_usage_guide` do not report the LLM's health.
-  The signatures above are the test.
+- The `sources` of a failed report name the papers retrieval found. Fetch
+  their passages with the search tools (§10.2) and start from there.
+- Never report "nothing found" from an empty extraction, an all-zero screening
+  or a `null` score. Read the passages yourself first.
+- On an older server, `get_server_info` does not report the LLM's health:
+  the signatures above are the test.
 
 ## 10.2 What works without the server's LLM
 

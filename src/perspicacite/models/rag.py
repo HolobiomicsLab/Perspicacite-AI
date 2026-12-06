@@ -441,3 +441,22 @@ class StreamEvent(BaseModel):
         """
         import json
         return cls(event="diagnostic", data=json.dumps(payload))
+
+    @classmethod
+    def llm_error(cls, exc: BaseException) -> "StreamEvent":
+        """Create a client-safe synthesis failure event."""
+        import json
+
+        from perspicacite.llm.failures import format_llm_error
+
+        error = format_llm_error(exc)
+        return cls(
+            event="error",
+            data=json.dumps(
+                {
+                    "reason": "llm_error",
+                    "error": error,
+                    "message": f"The language model could not answer: {error}",
+                }
+            ),
+        )

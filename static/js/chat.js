@@ -430,6 +430,9 @@ async function sendQuery() {
                     // Sub-project C (2026-05-15): render figure-ref attachment
                     try { renderFigureRef(data); }
                     catch (e) { console.error('renderFigureRef failed:', e); }
+                } else if (data.type === 'error') {
+                    // The pipeline failed: say why instead of leaving the answer empty.
+                    addMessage('assistant', `❌ ${data.message || 'The request failed.'}`);
                 }
                 if (data.details && data.details.includes('Intent:')) {
                     const intentMatch = data.details.match(/Intent: (\\w+)/);
