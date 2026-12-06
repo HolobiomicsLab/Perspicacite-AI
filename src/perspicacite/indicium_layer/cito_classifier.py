@@ -66,6 +66,7 @@ async def classify_pairs(
     llm_client: Any,
     batch_size: int = 10,
     model: str | None = None,
+    provider: str | None = None,
     confidence_threshold: float = CITO_CONFIDENCE_THRESHOLD,
 ) -> list[dict[str, Any]]:
     """Classify pairs into CiTO edges. Returns surviving edges only."""
@@ -79,6 +80,8 @@ async def classify_pairs(
             kwargs: dict[str, Any] = {"messages": messages, "stage": "cito_classifier"}
             if model is not None:
                 kwargs["model"] = model
+            if provider is not None:
+                kwargs["provider"] = provider
             raw = await llm_client.complete(**kwargs)
         except Exception as exc:
             logger.warning("cito_classifier_llm_error", error=str(exc))

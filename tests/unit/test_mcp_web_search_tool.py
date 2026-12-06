@@ -4,8 +4,8 @@ import pytest
 from unittest.mock import patch, AsyncMock
 
 from perspicacite.models.papers import Paper, Author
-from perspicacite.search.screening import ScreenResult
-from perspicacite.mcp.server import web_search
+from perspicacite.search.screening import ScreenResult, ScreeningResults
+from perspicacite.mcp.server import web_search, general_web_search
 
 
 @pytest.mark.asyncio
@@ -111,3 +111,49 @@ async def test_web_search_error_response():
     data = json.loads(out)
     assert "error" in data
     assert data["papers"] == []
+
+
+@pytest.mark.asyncio
+async def test_general_web_search_keeps_unscored_llm_result(monkeypatch):
+    import perspicacite.mcp.server as mcp_server
+
+    provider = AsyncMock()
+    provider.search = AsyncMock(
+        return_value=[{"title": "Result", "url": "https://example.test", "snippet": "text"}]
+    )
+    scored = ScreeningResults()
+    scored.batch_count = 1
+    scored.failures.append(RuntimeError("provider unavailable"))
+    scored.append(
+        ScreenResult(
+            item={
+                "title": "Result",
+                "abstract": "text",
+                "_url": "https://example.test",
+            },
+            score=None,
+            kept=None,
+            reason="LLM scoring failed",
+        )
+    )
+    state = type("State", (), {"initialized": True, "llm_client": AsyncMock()})()
+    monkeypatch.setattr(mcp_server, "mcp_state", state)
+    with (
+        patch(
+            "perspicacite.search.duckduckgo_playwright.DuckDuckGoPlaywrightProvider",
+            return_value=provider,
+        ),
+        patch(
+            "perspicacite.search.screening.screen_papers_llm",
+            AsyncMock(return_value=scored),
+        ),
+    ):
+        raw = await general_web_search(
+            query="q",
+            relevance_method="llm",
+            min_relevance=0.5,
+        )
+
+    payload = json.loads(raw)
+    assert payload["results"][0]["relevance_score"] is None
+    assert "unscored results were kept" in payload["warnings"][0]

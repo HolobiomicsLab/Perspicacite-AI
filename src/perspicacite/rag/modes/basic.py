@@ -892,14 +892,18 @@ class BasicRAGMode(BaseRAGMode):
         except Exception as e:
             logger.error("basic_streaming_error", error=str(e))
             # Fall back to non-streaming
-            answer = await self._generate_response_from_context(
-                query=request.query,
-                context=context,
-                llm=llm,
-                request=request,
-                num_papers=len(paper_results),
-                preamble=scope.scope_note,
-            )
+            try:
+                answer = await self._generate_response_from_context(
+                    query=request.query,
+                    context=context,
+                    llm=llm,
+                    request=request,
+                    num_papers=len(paper_results),
+                    preamble=scope.scope_note,
+                )
+            except Exception as fallback_exc:
+                yield StreamEvent.llm_error(fallback_exc)
+                return
             yield StreamEvent.content(answer)
 
         # The synchronous copyright-detection pass is intentionally NOT run on
@@ -974,7 +978,7 @@ Instructions:
             return response
         except Exception as e:
             logger.error("basic_response_generation_error", error=str(e))
-            return f"Error generating response: {e}"
+            raise
 
     async def _generate_response_from_context(
         self,
@@ -1023,4 +1027,4 @@ Instructions:
             return response
         except Exception as e:
             logger.error("basic_response_generation_error", error=str(e))
-            return f"Error generating response: {e}"
+            raise

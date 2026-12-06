@@ -48,6 +48,7 @@ Return JSON: {{"claims": [{{...}}]}}"""
 async def extract_claims(
     *, llm_client: Any, passages: list[dict], context: str | None = None,
     model: str | None = None,
+    provider: str | None = None,
     domain_adapter: Any | None = None,
 ) -> list[dict]:
     """Extract typed claims from passages via LLM.
@@ -86,8 +87,12 @@ async def extract_claims(
         passages=rendered,
     )
     messages = [{"role": "user", "content": prompt}]
-    raw = await (llm_client.complete(messages=messages, model=model) if model
-                 else llm_client.complete(messages=messages))
+    completion_kwargs: dict[str, Any] = {"messages": messages}
+    if model:
+        completion_kwargs["model"] = model
+    if provider:
+        completion_kwargs["provider"] = provider
+    raw = await llm_client.complete(**completion_kwargs)
     # Some providers (e.g. OpenAI gpt-4o-mini, Anthropic Haiku/Sonnet when
     # not in strict JSON mode) wrap their response in a ```json … ``` fence
     # even when the prompt asks for raw JSON. Strip it before parsing so we

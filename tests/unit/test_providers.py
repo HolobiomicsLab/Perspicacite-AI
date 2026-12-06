@@ -3,6 +3,7 @@
 
 import pytest
 
+from perspicacite.config.schema import LLMConfig, LLMProviderConfig
 from perspicacite.llm.providers import (
     check_all_providers,
     get_available_providers,
@@ -166,3 +167,87 @@ class TestModelProviderMatching:
         from perspicacite.llm.providers import resolve_default_model
 
         assert resolve_default_model("anthropic", None) == "claude-sonnet-4-5"
+
+
+class TestModelOverrideResolution:
+    """Tests for resolving MCP ``provider/model`` overrides."""
+
+    def test_no_override_uses_configured_defaults(self):
+        from perspicacite.llm.providers import resolve_model_override
+
+        config = LLMConfig(
+            default_provider="anthropic",
+            default_model="claude-haiku-4-5",
+        )
+
+        assert resolve_model_override(config, None) == (
+            "anthropic",
+            "claude-haiku-4-5",
+        )
+
+    def test_no_override_repairs_cross_provider_default(self):
+        from perspicacite.llm.providers import resolve_model_override
+
+        config = LLMConfig(
+            default_provider="anthropic",
+            default_model="gpt-5.4-mini",
+        )
+
+        assert resolve_model_override(config, None) == (
+            "anthropic",
+            "claude-sonnet-4-5",
+        )
+
+    def test_configured_provider_prefix_preserves_nested_model_path(self):
+        from perspicacite.llm.providers import resolve_model_override
+
+        config = LLMConfig(
+            default_provider="anthropic",
+            providers={"openrouter": LLMProviderConfig()},
+        )
+
+        assert resolve_model_override(
+            config,
+            "openrouter/deepseek/deepseek-r1",
+        ) == ("openrouter", "deepseek/deepseek-r1")
+
+    def test_registry_provider_prefix_does_not_need_configuration(self):
+        from perspicacite.llm.providers import resolve_model_override
+
+        config = LLMConfig(default_provider="anthropic", providers={})
+
+        assert resolve_model_override(config, "ollama/llama3.1") == (
+            "ollama",
+            "llama3.1",
+        )
+
+    def test_known_credential_provider_prefix_does_not_need_configuration(self):
+        from perspicacite.llm.providers import resolve_model_override
+
+        config = LLMConfig(default_provider="anthropic", providers={})
+
+        assert resolve_model_override(
+            config,
+            "openrouter/vendor/model",
+        ) == ("openrouter", "vendor/model")
+
+    @pytest.mark.parametrize(
+        ("model_id", "expected_model"),
+        [
+            ("gpt-5.4-mini", "gpt-5.4-mini"),
+            ("unknown/model/family", "unknown/model/family"),
+        ],
+    )
+    def test_unrecognized_prefix_keeps_default_provider_and_full_model(
+        self,
+        model_id,
+        expected_model,
+    ):
+        from perspicacite.llm.providers import resolve_model_override
+
+        config = LLMConfig(default_provider="anthropic")
+
+        assert resolve_model_override(config, model_id) == (
+            "anthropic",
+            expected_model,
+        )

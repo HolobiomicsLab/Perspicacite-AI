@@ -31,6 +31,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`references/harness-side-modes.md`).
 - MCP tool `get_server_info`: version, data home, config file, embedding model, KB count, and
   set credentials by name and source, never their values.
+- `get_server_info` reports the configured LLM provider and model, plus the time, outcome and
+  error class of the most recent completion call without exposing its message or credentials.
 
 ### Changed
 
@@ -44,6 +46,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- LLM-backed MCP tools report a failed model call with `success: false` and `llm_failed: true`
+  instead of returning an error as a report, an empty extraction or a zero relevance score.
+  Partial extraction and screening results carry warnings, and retrieval sources remain
+  available when report synthesis fails. The web chat displays the failure; before, the page
+  ignored error events.
+- LLM relevance filtering keeps papers it could not score, and LLM knowledge-base routing
+  identifies its BM25 fallback. A `provider/model` override now selects that configured or
+  known provider instead of sending the full identifier to the default provider.
 - The Elsevier and Wiley APIs are asked only about their own papers, by DOI prefix (Crossref
   members 78 and 311) or by the publisher name discovery returns. Before, each was called for
   every DOI as soon as its key was set.

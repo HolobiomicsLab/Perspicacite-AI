@@ -101,6 +101,21 @@ class KBRouteHit:
         yield self.score
 
 
+class KBRouteResults(list[KBRouteHit]):
+    """Route hits annotated with the method that actually produced them."""
+
+    def __init__(
+        self,
+        hits: list[KBRouteHit],
+        *,
+        method_used: str,
+        warnings: list[str] | None = None,
+    ) -> None:
+        super().__init__(hits)
+        self.method_used = method_used
+        self.warnings = warnings or []
+
+
 # Cap how many paper titles we sample per KB when building the context
 # string. Higher = better routing on KBs with weak descriptions but more
 # tokens for the LLM path. 12 keeps the prompt comfortable.
@@ -324,9 +339,16 @@ async def _route_llm(
         )
     except Exception as exc:
         logger.warning("kb_router_llm_failed_falling_back_to_bm25", error=str(exc))
-        return await _route_bm25(
+        hits = await _route_bm25(
             query=query, kb_contexts=kb_contexts, top_k=top_k,
             score_threshold=score_threshold,
+        )
+        from perspicacite.llm.failures import format_llm_error
+
+        return KBRouteResults(
+            hits,
+            method_used="bm25",
+            warnings=[f"LLM routing failed; used BM25: {format_llm_error(exc)}"],
         )
     # Strip code fences if the model added them
     cleaned = (text or "").strip()
@@ -343,9 +365,16 @@ async def _route_llm(
             "kb_router_llm_unparseable_falling_back_to_bm25",
             error=str(exc), sample=cleaned[:200],
         )
-        return await _route_bm25(
+        hits = await _route_bm25(
             query=query, kb_contexts=kb_contexts, top_k=top_k,
             score_threshold=score_threshold,
+        )
+        from perspicacite.llm.failures import format_llm_error
+
+        return KBRouteResults(
+            hits,
+            method_used="bm25",
+            warnings=[f"LLM routing failed; used BM25: {format_llm_error(exc)}"],
         )
     # Map num_titles back from kb_contexts for the returned hits
     name_to_titles = {name: nt for name, _ctx, nt in kb_contexts}
@@ -365,7 +394,10 @@ async def _route_llm(
             sampled_titles=name_to_titles[name],
         ))
     hits.sort(key=lambda h: -h.score)
-    return [h for h in hits if h.score >= score_threshold][:top_k]
+    return KBRouteResults(
+        [h for h in hits if h.score >= score_threshold][:top_k],
+        method_used="llm",
+    )
 
 
 async def auto_route_kbs(
@@ -419,7 +451,8 @@ async def auto_route_kbs(
             score_threshold=score_threshold, llm_client=llm_client,
             model=llm_model, provider=llm_provider,
         )
-    return await _route_bm25(
+    hits = await _route_bm25(
         query=query, kb_contexts=kb_contexts, top_k=top_k,
         score_threshold=score_threshold,
     )
+    return KBRouteResults(hits, method_used="bm25")

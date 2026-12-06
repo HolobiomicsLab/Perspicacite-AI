@@ -251,9 +251,7 @@ class ContradictionRAGMode(BaseRAGMode):
                 yield StreamEvent.content(answer)
             except Exception as exc:
                 logger.error("synthesis_failed", error=str(exc))
-                yield StreamEvent.content(
-                    f"(Synthesis failed: {exc}. See per-paper summaries above.)"
-                )
+                yield StreamEvent.llm_error(exc)
         except Exception as exc:
             logger.error("synthesis_stream_failed", error=str(exc))
             # Try non-streaming fallback
@@ -264,9 +262,7 @@ class ContradictionRAGMode(BaseRAGMode):
                 yield StreamEvent.content(answer)
             except Exception as exc2:
                 logger.error("synthesis_fallback_failed", error=str(exc2))
-                yield StreamEvent.content(
-                    f"(Synthesis failed: {exc2}. See per-paper summaries above.)"
-                )
+                yield StreamEvent.llm_error(exc2)
 
     # ------------------------------------------------------------------
     # Fallback (< MIN_PAPERS)

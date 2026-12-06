@@ -7,6 +7,7 @@ from perspicacite.mcp import server as mcp_server
 from perspicacite.models.papers import Paper
 from perspicacite.search.query_optimizer import OptimizationResult
 from perspicacite.search.scilex_adapter import SciLExAdapter
+from perspicacite.search.screening import ScreeningResults, ScreenResult
 
 _OPT_PASSTHROUGH = OptimizationResult(
     searched_query="q", enabled=False, applied=False,
@@ -155,3 +156,46 @@ async def test_openalex_quota_warning_reaches_mcp_response(app_state):
     assert warning["kind"] == "openalex_quota_exhausted"
     assert warning["retry_after_s"] == 3600
     assert warning["remaining_credits"] == 0
+
+
+@pytest.mark.asyncio
+async def test_llm_relevance_failure_keeps_unscored_paper(app_state):
+    papers = [
+        Paper(id="one", title="Unscored"),
+        Paper(id="two", title="Scored"),
+    ]
+    agg = _stub_aggregator_with_scilex(dropped=[], papers=papers)
+    scored = ScreeningResults()
+    scored.batch_count = 2
+    scored.failures.append(RuntimeError("provider unavailable"))
+    scored.extend(
+        [
+            ScreenResult(papers[0].model_dump(), None, None, "LLM scoring failed"),
+            ScreenResult(papers[1].model_dump(), 0.9, True, "relevant"),
+        ]
+    )
+    with (
+        patch(
+            "perspicacite.search.domain_aggregator.build_aggregator",
+            return_value=agg,
+        ),
+        patch(
+            "perspicacite.search.query_optimizer.optimize_query",
+            AsyncMock(return_value=_OPT_PASSTHROUGH),
+        ),
+        patch(
+            "perspicacite.search.screening.screen_papers_llm",
+            AsyncMock(return_value=scored),
+        ),
+    ):
+        raw = await mcp_server.search_literature(
+            query="q",
+            enrich=False,
+            min_relevance=0.5,
+            relevance_method="llm",
+        )
+
+    payload = json.loads(raw)
+    assert {paper["title"] for paper in payload["papers"]} == {"Unscored", "Scored"}
+    assert payload["papers"][0]["relevance_score"] is None
+    assert "unscored papers were kept" in payload["warnings"][0]

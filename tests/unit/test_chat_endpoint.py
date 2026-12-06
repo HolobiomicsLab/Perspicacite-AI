@@ -192,3 +192,29 @@ async def test_stream_rag_mode_embedding_mismatch_yields_error(monkeypatch):
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+
+@pytest.mark.parametrize(
+    ("data", "expected"),
+    [
+        ('{"message": "embedding models differ"}', "embedding models differ"),
+        ({"reason": "cancelled", "task_id": "t1"}, "cancelled"),
+        ("plain failure text", "plain failure text"),
+        ('{"message": "broken "json"}', '{"message": "broken "json"}'),
+    ],
+)
+def test_stream_error_message_reads_every_event_shape(data, expected):
+    from perspicacite.web.routers.chat import _stream_error_message
+
+    assert _stream_error_message(data) == expected
+
+
+def test_stream_error_message_for_failed_llm_names_the_cause():
+    from perspicacite.models.rag import StreamEvent
+    from perspicacite.web.routers.chat import _stream_error_message
+
+    event = StreamEvent.llm_error(RuntimeError("insufficient credit"))
+
+    message = _stream_error_message(event.data)
+    assert "language model" in message
+    assert "RuntimeError: insufficient credit" in message
