@@ -84,6 +84,24 @@ async def run_web_aggregator_search(
     # MinimalAppState). No global fallback needed — callers own injection.
 
     effective_query = keyword_query
+    optimization_config = getattr(
+        getattr(getattr(app_state, "config", None), "search", None),
+        "query_optimization",
+        None,
+    )
+    configured_optimization = bool(getattr(optimization_config, "enabled", False))
+    optimization_enabled = (
+        configured_optimization if optimize_enabled is None else optimize_enabled
+    )
+    optimization_event = {
+        "kind": "query_optimization",
+        "original_query": keyword_query,
+        "searched_query": keyword_query,
+        "enabled": bool(optimization_enabled),
+        "applied": False,
+        "context_used": False,
+        "fallback_reason": None,
+    }
     if app_state is not None and getattr(app_state, "config", None) is not None:
         import perspicacite.search.query_optimizer as _qo_mod
         try:
@@ -94,6 +112,13 @@ async def run_web_aggregator_search(
                 optimize_enabled=optimize_enabled,
             )
             effective_query = opt.searched_query
+            optimization_event.update(
+                searched_query=effective_query,
+                enabled=opt.enabled,
+                applied=opt.applied,
+                context_used=opt.context_used,
+                fallback_reason=opt.fallback_reason,
+            )
             if opt.applied:
                 logger.info(
                     "web_aggregator_query_rewritten",
@@ -111,7 +136,9 @@ async def run_web_aggregator_search(
                 "web_aggregator_optimizer_failed",
                 error=str(_opt_exc),
             )
+            optimization_event["fallback_reason"] = "optimizer_error"
             # Fall through: use keyword_query unchanged.
+    await _emit_telemetry(telemetry, optimization_event)
 
     # --- aggregator / SciLEx call ---
     config = getattr(app_state, "config", None) if app_state is not None else None
@@ -194,16 +221,37 @@ async def run_web_aggregator_search(
                     # the keywords being searched (not just the count).
                     "searched_query": effective_query,
                 })
+            search_filter = (
+                {"databases": databases}
+                if databases is not None
+                else {"apis": scilex_apis or _apis}
+            )
             web_papers = await aggregator.search(
                 query=effective_query,
                 max_results=max_docs * 6,
-                apis=scilex_apis or _apis,
+                **search_filter,
             )
             logger.info(
                 "web_aggregator_search_done",
                 providers=_provider_names,
                 returned=len(web_papers),
             )
+            for provider, error in getattr(
+                aggregator, "last_errors_by_database", {}
+            ).items():
+                await _emit_telemetry(
+                    telemetry,
+                    {
+                        "kind": "provider_failed",
+                        "provider": provider,
+                        "error": error,
+                    },
+                )
+            for warning in getattr(aggregator, "last_warnings", []):
+                await _emit_telemetry(
+                    telemetry,
+                    {"kind": "provider_warning", "warning": warning},
+                )
             if telemetry is not None:
                 # Per-provider counts from the returned papers' metadata
                 # sources. SciLEx-wrapped papers tag both "scilex" and the

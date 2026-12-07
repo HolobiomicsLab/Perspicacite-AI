@@ -46,7 +46,10 @@ _TOOL_ENTRIES: list[dict] = [
     {
         "name": "web_search",
         "purpose": "Live academic web search across user-selected databases.",
-        "when_to_use": "Quick provider sweep with per-provider telemetry; lighter than search_literature.",
+        "when_to_use": (
+            "Quick provider sweep with per-provider telemetry; inspect success, "
+            "query_optimization and warnings in the result."
+        ),
         "key_knobs": ["databases", "max_results", "optimize_query", "enrich"],
     },
     {
@@ -81,9 +84,12 @@ _TOOL_ENTRIES: list[dict] = [
     },
     {
         "name": "list_knowledge_bases",
-        "purpose": "List all available knowledge bases (KBs).",
-        "when_to_use": "Discover which KBs exist before querying or ingesting.",
-        "key_knobs": [],
+        "purpose": "Filter and page through available knowledge bases (KBs).",
+        "when_to_use": (
+            "Name the KB directly when it is known; otherwise filter by name and page "
+            "with next_offset. Use route_kbs to rank candidates by topic."
+        ),
+        "key_knobs": ["name_contains", "min_papers", "limit", "offset"],
     },
     {
         "name": "create_knowledge_base",
@@ -298,8 +304,12 @@ _TOOL_ENTRIES: list[dict] = [
     {
         "name": "route_kbs",
         "purpose": "Pick the most relevant KB(s) for a query.",
-        "when_to_use": "Decide which KB to query when several exist.",
-        "key_knobs": [],
+        "when_to_use": (
+            "Decide which KB to query when several exist. Pass candidate_kbs to rank a "
+            "chosen set on its paper titles; without it every KB is ranked, on name and "
+            "description first, and warnings say how many had their titles read."
+        ),
+        "key_knobs": ["candidate_kbs", "method", "top_k", "score_threshold"],
     },
     {
         "name": "build_capsule",

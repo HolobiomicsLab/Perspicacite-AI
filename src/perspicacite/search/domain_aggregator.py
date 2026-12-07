@@ -189,6 +189,7 @@ class DomainAwareAggregator:
         timeout = self._tier_timeout(tier)
         backoffs = [2.0, 5.0]
 
+        last_error: str | None = None
         for attempt in range(retry + 1):
             try:
                 papers = await asyncio.wait_for(
@@ -205,12 +206,16 @@ class DomainAwareAggregator:
                 return papers
             except TimeoutError:
                 logger.warning("provider_timeout", provider=name, attempt=attempt)
+                last_error = "timeout"
             except Exception as exc:
                 logger.warning("provider_error", provider=name, error=str(exc), attempt=attempt)
+                last_error = f"{type(exc).__name__}: {exc}"
             if attempt < retry:
                 await asyncio.sleep(backoffs[min(attempt, len(backoffs) - 1)])
         # Count one logical failure regardless of how many retry attempts were made.
         self._health.record_failure(name)
+        if last_error is not None:
+            self.last_errors_by_database[str(name)] = last_error
         return []
 
     async def search(

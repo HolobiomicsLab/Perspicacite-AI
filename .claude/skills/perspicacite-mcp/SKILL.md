@@ -111,7 +111,7 @@ server checks compatibility and errors if they differ. Each result hit carries
 
 **KB routing before blind multi-KB search.**  
 When you hold several KBs and are unsure which is most relevant, call
-`route_kbs(query=..., kb_names=[...])` first. It returns a ranked list so
+`route_kbs(query=..., candidate_kbs=[...])` first. It returns a ranked list so
 you can target `search_by_passage` at the winner rather than fan-out across
 all KBs.
 
@@ -119,8 +119,12 @@ all KBs.
 
 1. `list_knowledge_bases` → each KB carries `embedding_model` and a
    `retrieval_hint` (`embedding_strength`, `recommended_reranker`,
-   `recommended_hybrid`).
-2. `route_kbs(query)` → rank KBs by relevance to the query.
+   `recommended_hybrid`). Newer servers return 100 knowledge bases per call:
+   filter with `name_contains`, and page with `next_offset` while
+   `has_more` is true. An installation can hold thousands, so filter first.
+2. `route_kbs(query, candidate_kbs=[...])` → rank the KBs you kept by relevance
+   to the query. Without `candidate_kbs` every KB is ranked, on name and
+   description first; read `warnings` to see how many had their titles read.
 3. **Group the chosen KBs by identical `embedding_model`** before passing them
    as `kb_names`. Mixed-embedding groups are rejected by the server (you'll get
    an embedding-compat error). If the top hits span two embeddings, query each

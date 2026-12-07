@@ -67,6 +67,7 @@ def _make_mock_state() -> MagicMock:
     # Session store: empty by default — all KB lookups return None
     state.session_store = AsyncMock()
     state.session_store.list_kbs = AsyncMock(return_value=[])
+    state.session_store.count_kbs = AsyncMock(return_value=0)
     state.session_store.get_kb_metadata = AsyncMock(return_value=None)
     state.session_store.save_kb_metadata = AsyncMock(return_value=None)
     state.session_store.delete_kb_metadata = AsyncMock(return_value=True)
