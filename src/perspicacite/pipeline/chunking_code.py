@@ -12,10 +12,18 @@ from __future__ import annotations
 import ast
 import json
 import re
-from typing import Any
+from dataclasses import dataclass
+from importlib.metadata import PackageNotFoundError, version
+from typing import TYPE_CHECKING, Any
 
+from perspicacite.logging import get_logger
 from perspicacite.models.documents import ChunkMetadata, DocumentChunk
 from perspicacite.models.papers import Paper
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+logger = get_logger(__name__)
 
 _DOCSTRING_MAX = 500
 
@@ -298,25 +306,101 @@ def _chunk_notebook(text: str, paper: Paper, *, file_path: str) -> list[Document
     return chunks
 
 
-# Optional Tree-sitter path. Activates when a parser-pack is importable;
-# otherwise _chunk_treesitter returns None and the dispatcher falls back to the
-# LangChain splitter for the same content. We prefer `tree_sitter_language_pack`
-# (maintained, ships wheels for current CPython incl. 3.13/3.14); fall back to
-# the legacy `tree_sitter_languages`.
-def _resolve_ts_get_parser():
+# Optional Tree-sitter path. Version 1.x exposes get_parser directly. Version
+# 2.x downloads grammars on demand, so its adapter deliberately uses only the
+# local grammar cache. Operators can prefetch grammars separately.
+@dataclass(frozen=True)
+class _TreeSitterBackend:
+    get_parser: Callable[[str], Any]
+    package_name: str
+    package_version: str
+
+
+_TS_UNUSABLE_WARNING_EMITTED = False
+
+
+def _distribution_version(package_name: str) -> str:
     try:
-        from tree_sitter_language_pack import get_parser  # type: ignore
-        return get_parser
-    except Exception:
-        pass
+        return version(package_name)
+    except PackageNotFoundError:
+        return "unknown"
+
+
+def _warn_tree_sitter_unusable(
+    package_name: str, package_version: str, reason: str
+) -> None:
+    global _TS_UNUSABLE_WARNING_EMITTED
+    if _TS_UNUSABLE_WARNING_EMITTED:
+        return
+    logger.warning(
+        "tree_sitter_parser_unusable",
+        package=package_name,
+        version=package_version,
+        reason=reason,
+    )
+    _TS_UNUSABLE_WARNING_EMITTED = True
+
+
+def _resolve_ts_get_parser() -> _TreeSitterBackend | None:
+    package_name = "tree-sitter-language-pack"
+    package_version = _distribution_version(package_name)
     try:
-        from tree_sitter_languages import get_parser  # type: ignore
-        return get_parser
-    except Exception:
+        import tree_sitter_language_pack as language_pack  # type: ignore
+    except ModuleNotFoundError as exc:
+        if exc.name != "tree_sitter_language_pack":
+            _warn_tree_sitter_unusable(package_name, package_version, str(exc))
+    except Exception as exc:
+        _warn_tree_sitter_unusable(package_name, package_version, str(exc))
+    else:
+        get_parser = getattr(language_pack, "get_parser", None)
+        if callable(get_parser):
+            return _TreeSitterBackend(get_parser, package_name, package_version)
+
+        pack_with_config = getattr(language_pack, "pack_with_config", None)
+        if callable(pack_with_config):
+            try:
+                from tree_sitter import Parser
+
+                pack = pack_with_config()
+            except Exception as exc:
+                _warn_tree_sitter_unusable(package_name, package_version, str(exc))
+            else:
+                def get_cached_parser(language: str) -> Any:
+                    return Parser(pack.language_cache_only(language))
+
+                return _TreeSitterBackend(
+                    get_cached_parser, package_name, package_version
+                )
+        else:
+            _warn_tree_sitter_unusable(
+                package_name,
+                package_version,
+                "package exposes no supported parser API",
+            )
+
+    package_name = "tree-sitter-languages"
+    package_version = _distribution_version(package_name)
+    try:
+        import tree_sitter_languages as language_pack  # type: ignore
+    except ModuleNotFoundError as exc:
+        if exc.name != "tree_sitter_languages":
+            _warn_tree_sitter_unusable(package_name, package_version, str(exc))
+        return None
+    except Exception as exc:
+        _warn_tree_sitter_unusable(package_name, package_version, str(exc))
         return None
 
+    get_parser = getattr(language_pack, "get_parser", None)
+    if callable(get_parser):
+        return _TreeSitterBackend(get_parser, package_name, package_version)
+    _warn_tree_sitter_unusable(
+        package_name, package_version, "package exposes no supported parser API"
+    )
+    return None
 
-_TS_GET_PARSER = _resolve_ts_get_parser()
+
+_TS_BACKEND = _resolve_ts_get_parser()
+_TS_GET_PARSER = _TS_BACKEND.get_parser if _TS_BACKEND is not None else None
 HAS_TREE_SITTER = _TS_GET_PARSER is not None
 
 
@@ -347,7 +431,13 @@ def _chunk_treesitter(
         return None
     try:
         parser = _TS_GET_PARSER(language)
-    except Exception:
+    except Exception as exc:
+        if _TS_BACKEND is not None:
+            _warn_tree_sitter_unusable(
+                _TS_BACKEND.package_name,
+                _TS_BACKEND.package_version,
+                f"{type(exc).__name__}: {exc}",
+            )
         return None
     # tree-sitter API churn: parse() wants bytes in some builds, str in others;
     # root_node is a property in py-tree-sitter but a method in some packs.
@@ -356,7 +446,13 @@ def _chunk_treesitter(
             tree = parser.parse(text.encode("utf-8"))
         except TypeError:
             tree = parser.parse(text)
-    except Exception:
+    except Exception as exc:
+        if _TS_BACKEND is not None:
+            _warn_tree_sitter_unusable(
+                _TS_BACKEND.package_name,
+                _TS_BACKEND.package_version,
+                f"parse failed: {type(exc).__name__}: {exc}",
+            )
         return None
     root = tree.root_node
     if callable(root):
@@ -466,7 +562,13 @@ def _chunk_treesitter(
 
     try:
         _walk(root)
-    except Exception:  # any Node-API mismatch -> let caller fall back
+    except Exception as exc:  # any Node-API mismatch -> let caller fall back
+        if _TS_BACKEND is not None:
+            _warn_tree_sitter_unusable(
+                _TS_BACKEND.package_name,
+                _TS_BACKEND.package_version,
+                f"tree walk failed: {type(exc).__name__}: {exc}",
+            )
         return None
 
     if not chunks:

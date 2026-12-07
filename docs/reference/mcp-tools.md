@@ -41,6 +41,8 @@ Fetch full text and structured sections for a paper by DOI.
 |---|---|---|---|
 | `doi` | string | required | Paper DOI (e.g., "10.1234/example") |
 | `include_sections` | boolean | `true` | Whether to include section breakdowns |
+| `kb_name` | string or null | `null` | Optional single knowledge base to read before the network |
+| `kb_names` | array[string] or null | `null` | Optional ordered knowledge bases; the first full-text copy wins |
 
 ### `get_paper_references`
 

@@ -40,7 +40,11 @@ Then add the best passage of the original question if its paper was left out
 the top hit of the original question can otherwise be lost.
 
 **Full text.** `get_paper_content(doi)` when a passage is not enough.
-Check `content_type`: an `abstract` result is not a full text.
+Check `content_type`: an `abstract` result is not a full text. For a paper
+that came from a knowledge-base search, add `kb_name` with the passage's
+`kb_name`: the server then returns the copy the knowledge base holds, which
+the network route does not always reach. An older server refuses the
+argument; call it without.
 
 **Literature leg.** `search_literature(query, optimize_query=False,
 databases=[...])` with a keyword query you wrote (`suggest_databases`
@@ -65,7 +69,8 @@ set `paper_context_chars=12000`, and read `passages` and `papers`.
 3. Read more of the kept papers. The server gives its LLM the start of each
    of these papers, 12000 characters of it; a search returns one passage per
    paper. For the one or two papers the answer rests on, call
-   `get_paper_content(doi)` and read the full text. For the others, one
+   `get_paper_content(doi, kb_name=...)` with the passage's `kb_name` and
+   read the full text. For the others, one
    `get_relevant_passages` with the paper's own terms (its method, words of
    its title) and the point you are missing.
 4. Answer from what you read. State a gap as what you did not retrieve, with

@@ -48,7 +48,7 @@ dependencies = [
     "nltk>=3.8",
     "langchain-text-splitters>=0.3.0",
     "pathspec>=1.1.1",
-    "tree-sitter-language-pack>=0.9.0,<2",  # symbol-level code chunking (Java/C++/R/etc.) for repo ingest; 2.0 removed get_parser
+    "tree-sitter-language-pack>=0.9.0,<2",  # 2.x fetches grammars on demand; ingest stays offline
 ]
 
 
