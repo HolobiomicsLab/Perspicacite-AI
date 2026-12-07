@@ -46,14 +46,23 @@ _TOOL_ENTRIES: list[dict] = [
     {
         "name": "web_search",
         "purpose": "Live academic web search across user-selected databases.",
-        "when_to_use": "Quick provider sweep with per-provider telemetry; lighter than search_literature.",
+        "when_to_use": (
+            "Quick provider sweep with per-provider telemetry; inspect success, "
+            "query_optimization and warnings in the result."
+        ),
         "key_knobs": ["databases", "max_results", "optimize_query", "enrich"],
     },
     {
         "name": "get_paper_content",
-        "purpose": "Fetch full text / structured content / abstract for a DOI.",
-        "when_to_use": "Read the actual content of a single paper by DOI.",
-        "key_knobs": [],
+        "purpose": (
+            "Full text, structured content or abstract of a DOI; read from a "
+            "named KB when one is given, from the network otherwise."
+        ),
+        "when_to_use": (
+            "Read one paper; when it came from a KB search, pass that passage's "
+            "kb_name so the stored full text wins over a poorer network result."
+        ),
+        "key_knobs": ["kb_name", "kb_names", "include_sections"],
     },
     {
         "name": "get_paper_references",
@@ -75,9 +84,12 @@ _TOOL_ENTRIES: list[dict] = [
     },
     {
         "name": "list_knowledge_bases",
-        "purpose": "List all available knowledge bases (KBs).",
-        "when_to_use": "Discover which KBs exist before querying or ingesting.",
-        "key_knobs": [],
+        "purpose": "Filter and page through available knowledge bases (KBs).",
+        "when_to_use": (
+            "Name the KB directly when it is known; otherwise filter by name and page "
+            "with next_offset. Use route_kbs to rank candidates by topic."
+        ),
+        "key_knobs": ["name_contains", "min_papers", "limit", "offset"],
     },
     {
         "name": "create_knowledge_base",
@@ -294,8 +306,12 @@ _TOOL_ENTRIES: list[dict] = [
     {
         "name": "route_kbs",
         "purpose": "Pick the most relevant KB(s) for a query.",
-        "when_to_use": "Decide which KB to query when several exist.",
-        "key_knobs": [],
+        "when_to_use": (
+            "Decide which KB to query when several exist. Pass candidate_kbs to rank a "
+            "chosen set on its paper titles; without it every KB is ranked, on name and "
+            "description first, and warnings say how many had their titles read."
+        ),
+        "key_knobs": ["candidate_kbs", "method", "top_k", "score_threshold"],
     },
     {
         "name": "build_capsule",
@@ -450,6 +466,8 @@ _DECISION_RULES: list[str] = [
     "other KB search tools, then answer from what they returned. Use generate_report "
     "when the server's own report is wanted, for a quick answer, or when the agent "
     "cannot hold the passages.",
+    "For a paper found by a knowledge-base search, pass that passage's kb_name to "
+    "get_paper_content so it reads the stored full text before trying the network.",
     "Pick the mode (advanced default; deep_research for depth; contradiction for claim conflicts; \"profound\" is a deprecated alias for deep_research) "
     "and screening (screen_method/screen_threshold) for generate_report.",
     "generate_report applies max_total_seconds to every mode. A budget expiry returns "

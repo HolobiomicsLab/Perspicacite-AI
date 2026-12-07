@@ -1,11 +1,93 @@
 """Unit tests for the new web_search MCP tool."""
 import json
-import pytest
-from unittest.mock import patch, AsyncMock
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 
-from perspicacite.models.papers import Paper, Author
-from perspicacite.search.screening import ScreenResult, ScreeningResults
-from perspicacite.mcp.server import web_search, general_web_search
+import pytest
+
+from perspicacite.mcp.server import general_web_search, web_search
+from perspicacite.models.papers import Author, Paper
+from perspicacite.search.domain_aggregator import DomainAwareAggregator
+from perspicacite.search.screening import ScreeningResults, ScreenResult
+
+
+class _PaperProvider:
+    """Fake provider returning papers without network access."""
+
+    # ``ads`` is a supported standalone provider that the legacy RAG helper's
+    # bespoke allow-list forgot, which is the regression exercised here.
+    name = "ads"
+    domains = ("general",)
+    retry = 0
+
+    def __init__(self) -> None:
+        self.search_calls = 0
+
+    async def search(self, **kwargs):
+        self.search_calls += 1
+        return [
+            Paper(id="doi:10.1/one", title="Paper one", doi="10.1/one"),
+            Paper(id="doi:10.1/two", title="Paper two", doi="10.1/two"),
+        ]
+
+
+class _FailingLLM:
+    """LLM stub that proves search degrades without model access."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    async def complete(self, **kwargs):
+        self.calls += 1
+        raise RuntimeError("model unavailable")
+
+
+class _FailingProvider:
+    """Fake provider whose failure must be surfaced to the caller."""
+
+    name = "valency"
+    domains = ("general",)
+    retry = 0
+
+    async def search(self, **kwargs):
+        raise RuntimeError("provider unavailable")
+
+
+class _EmptyProvider:
+    """Fake provider that completes successfully with no matches."""
+
+    name = "ads"
+    domains = ("general",)
+    retry = 0
+
+    async def search(self, **kwargs):
+        return []
+
+
+def _web_search_state(llm_client):
+    """Build the minimal initialized state used by the real pipeline."""
+    query_optimization = SimpleNamespace(
+        enabled=True,
+        timeout_s=1.0,
+        max_context_chars=300,
+    )
+    return SimpleNamespace(
+        initialized=True,
+        llm_client=llm_client,
+        config=SimpleNamespace(
+            search=SimpleNamespace(query_optimization=query_optimization),
+            llm=SimpleNamespace(
+                default_provider="test",
+                default_model="test-model",
+                models={},
+                providers_per_stage={},
+            ),
+            rag_modes=SimpleNamespace(
+                reranker_enabled=False,
+                reranker_model="cross-encoder/ms-marco-MiniLM-L-6-v2",
+            ),
+        ),
+    )
 
 
 @pytest.mark.asyncio
@@ -109,8 +191,113 @@ async def test_web_search_error_response():
     ):
         out = await web_search(query="q")
     data = json.loads(out)
+    assert data["success"] is False
     assert "error" in data
     assert data["papers"] == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("optimize_query", [False, True])
+async def test_web_search_keeps_provider_papers_when_llm_is_unavailable(
+    monkeypatch,
+    optimize_query,
+):
+    """An optional optimizer failure must not discard provider results."""
+    import perspicacite.mcp.server as mcp_server
+
+    provider = _PaperProvider()
+    llm_client = _FailingLLM()
+    state = _web_search_state(llm_client)
+    monkeypatch.setattr(mcp_server, "mcp_state", state)
+
+    with patch(
+        "perspicacite.search.domain_aggregator.build_aggregator",
+        return_value=DomainAwareAggregator([provider]),
+    ):
+        raw = await web_search(
+            query="enzyme mechanism",
+            databases=["ads"],
+            enrich=False,
+            optimize_query=optimize_query,
+        )
+
+    payload = json.loads(raw)
+    assert payload["success"] is True
+    assert [paper["title"] for paper in payload["papers"]] == [
+        "Paper one",
+        "Paper two",
+    ]
+    assert payload["original_query"] == "enzyme mechanism"
+    assert payload["searched_query"] == "enzyme mechanism"
+    assert payload["query_optimization"] == {
+        "enabled": optimize_query,
+        "applied": False,
+        "context_used": False,
+        "fallback_reason": "llm_error" if optimize_query else None,
+    }
+    if optimize_query:
+        assert any("optimizer" in warning.lower() for warning in payload["warnings"])
+        assert llm_client.calls == 1
+    else:
+        assert llm_client.calls == 0
+    assert provider.search_calls == 1
+
+
+@pytest.mark.asyncio
+async def test_web_search_surfaces_each_provider_failure(monkeypatch):
+    """A partial provider failure is visible without losing good papers."""
+    import perspicacite.mcp.server as mcp_server
+
+    state = _web_search_state(_FailingLLM())
+    monkeypatch.setattr(mcp_server, "mcp_state", state)
+    aggregator = DomainAwareAggregator([_PaperProvider(), _FailingProvider()])
+
+    with patch(
+        "perspicacite.search.domain_aggregator.build_aggregator",
+        return_value=aggregator,
+    ):
+        raw = await web_search(
+            query="enzyme mechanism",
+            databases=["ads", "valency"],
+            enrich=False,
+            optimize_query=False,
+        )
+
+    payload = json.loads(raw)
+    assert payload["success"] is True
+    assert len(payload["papers"]) == 2
+    assert any(
+        "valency" in warning.lower() and "failed" in warning.lower()
+        for warning in payload["warnings"]
+    )
+
+
+@pytest.mark.asyncio
+async def test_web_search_warns_when_no_provider_returns_a_paper(monkeypatch):
+    """An empty clean search is distinguishable from a successful hit."""
+    import perspicacite.mcp.server as mcp_server
+
+    state = _web_search_state(_FailingLLM())
+    monkeypatch.setattr(mcp_server, "mcp_state", state)
+
+    with patch(
+        "perspicacite.search.domain_aggregator.build_aggregator",
+        return_value=DomainAwareAggregator([_EmptyProvider()]),
+    ):
+        raw = await web_search(
+            query="enzyme mechanism",
+            databases=["ads"],
+            enrich=False,
+            optimize_query=False,
+        )
+
+    payload = json.loads(raw)
+    assert payload["success"] is True
+    assert payload["papers"] == []
+    assert any(
+        "no provider returned a paper" in warning.lower()
+        for warning in payload["warnings"]
+    )
 
 
 @pytest.mark.asyncio

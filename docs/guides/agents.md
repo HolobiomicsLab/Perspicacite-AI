@@ -90,13 +90,20 @@ searchable but rarely win against full-text papers on specific questions.
   the mode writes its answer from, when the agent writes the synthesis itself.
 - **Passages similar to a sentence you already hold:** `search_by_passage` with the literal
   text, not a rewrite.
+- **The complete text of one retrieved paper:** `get_paper_content(doi=...,
+  kb_name=passage["kb_name"])`. For a paper found by a knowledge-base search, pass that
+  passage's `kb_name`: the tool reads the KB's full-text chunks first and only tries the
+  network when the KB has no full-text copy. With `kb_names=[...]`, the first KB holding full
+  text wins.
 
 Pass `passages` from `get_relevant_passages` unchanged to `extract_parameters_from_passages` or
 `extract_failure_modes_from_passages`. A stringified or reshaped list is rejected.
 
 Several KBs: pass `kb_names=[...]` instead of `kb_name`. They must share one embedding model;
-`list_knowledge_bases` shows each KB's `embedding_model`, and `route_kbs(query)` ranks KBs by
-relevance. See [Embeddings and reranking](../concepts/embeddings-and-reranking.md).
+name a KB directly when you know it. Otherwise use `list_knowledge_bases(name_contains=...)`,
+follow `next_offset` while `has_more` is true, or use `route_kbs(query)` to rank candidates by
+topic. The listing shows each KB's `embedding_model`. See
+[Embeddings and reranking](../concepts/embeddings-and-reranking.md).
 
 ## Reading results
 
@@ -128,6 +135,9 @@ responses also carry `usage` (tokens and cost), `attempts` and `query_rephrasing
 - **`errors_by_database` in `search_literature`.** One entry per database queried; `null` means
   it ran cleanly, a string is its error. When every database fails, the call returns
   `success: false`.
+- **`query_optimization` and `warnings` in `web_search`.** They show whether the rewrite was
+  applied or fell back, which providers failed and when no provider returned a paper. Papers
+  from providers that did answer are still returned.
 - **`warnings` in `add_dois_to_kb`.** Plain sentences for the cases where nothing or only part
   was added: all DOIs failed, all were already in the KB, or some failed. The KB can be
   unchanged while `success` is `true`.
@@ -160,7 +170,7 @@ Typical durations from the tool docstrings:
 |---|---|
 | `search_knowledge_base`, `get_relevant_passages` | under a few seconds |
 | `search_literature` | 5 to 15 s, up to about 50 s |
-| `get_paper_content` | 5 to 30 s when not cached |
+| `get_paper_content` | under a few seconds from a KB; 5 to 30 s from the network |
 | `generate_report` (`basic`, `advanced`) | 30 to 120 s; 180 s default hard budget |
 | `generate_report` (`deep_research`) | 90 s or more |
 | `add_dois_to_kb` | 5 to 30 s per paper |

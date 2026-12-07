@@ -41,6 +41,8 @@ Fetch full text and structured sections for a paper by DOI.
 |---|---|---|---|
 | `doi` | string | required | Paper DOI (e.g., "10.1234/example") |
 | `include_sections` | boolean | `true` | Whether to include section breakdowns |
+| `kb_name` | string or null | `null` | Optional single knowledge base to read before the network |
+| `kb_names` | array[string] or null | `null` | Optional ordered knowledge bases; the first full-text copy wins |
 
 ### `get_paper_references`
 
@@ -136,9 +138,14 @@ Export a KB as BibTeX + cached-PDF folder for Zotero / ZotFile import.
 
 ### `list_knowledge_bases`
 
-List all available knowledge bases.
+List available knowledge bases with server-side filtering and paging.
 
-Takes no parameters.
+| Parameter | Type | Default | Description |
+|---|---|---|---|
+| `name_contains` | string or null | `null` | Case-insensitive literal substring of the KB name. |
+| `min_papers` | integer | `0` | Minimum paper count; use 1 to leave out empty KBs. |
+| `limit` | integer | `100` | Maximum rows returned, from 1 to 1000 (default 100). |
+| `offset` | integer | `0` | Zero-based result offset. |
 
 ### `route_kbs`
 

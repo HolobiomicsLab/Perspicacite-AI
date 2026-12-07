@@ -1067,27 +1067,159 @@ async def general_web_search(
 # =============================================================================
 
 
+def _normalize_content_doi(value: str) -> str:
+    """Normalize resolver-prefixed DOI values for case-insensitive lookup."""
+    from perspicacite.pipeline.bibtex_kb import normalize_bibtex_doi
+
+    return (normalize_bibtex_doi(value) or "").casefold()
+
+
+def _paper_id_for_doi(rows: list[dict[str, Any]], doi: str) -> str | None:
+    """Return the stored paper ID whose DOI matches the requested DOI."""
+    normalized_doi = _normalize_content_doi(doi)
+    for row in rows:
+        paper_id = row.get("paper_id")
+        candidates = (row.get("doi"), paper_id)
+        if paper_id and any(
+            candidate and _normalize_content_doi(str(candidate)) == normalized_doi
+            for candidate in candidates
+        ):
+            return str(paper_id)
+    return None
+
+
+async def _resolve_paper_content_kbs(
+    state: Any,
+    kb_name: str | None,
+    kb_names: list[str] | None,
+) -> list[tuple[str, str]]:
+    """Validate the optional KB scope and return display/collection pairs."""
+    if kb_name is not None and kb_names is not None:
+        raise ValueError("kb_name and kb_names are mutually exclusive")
+    names = (
+        list(kb_names)
+        if kb_names is not None
+        else ([] if kb_name is None else [kb_name])
+    )
+    metas = [await state.session_store.get_kb_metadata(name) for name in names]
+    for index, meta in enumerate(metas):
+        if meta is not None:
+            continue
+        if len(names) == 1:
+            raise ValueError(f"Knowledge base '{names[index]}' not found")
+        raise ValueError(f"Knowledge base not found: {names[index]}")
+    return [(name, meta.collection_name) for name, meta in zip(names, metas, strict=True)]
+
+
+def _sections_from_kb_chunks(chunks: list[dict[str, Any]]) -> dict[str, str]:
+    """Project titled KB chunks onto the pipeline's section mapping shape."""
+    section_parts: dict[str, list[str]] = {}
+    for chunk in chunks:
+        metadata = chunk.get("metadata")
+        section = getattr(metadata, "section", None)
+        text = str(chunk.get("text") or "").strip()
+        if not section or section.casefold() == "metadata" or not text:
+            continue
+        section_parts.setdefault(section, []).append(text)
+    return {
+        section: "\n\n".join(parts)
+        for section, parts in section_parts.items()
+    }
+
+
+async def _read_paper_content_from_kbs(
+    state: Any,
+    doi: str,
+    kb_scope: list[tuple[str, str]],
+    *,
+    include_sections: bool,
+) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+    """Return the first marked full-text KB copy and ordered lookup attempts."""
+    from perspicacite.pipeline.download.base import has_full_text, is_abstract_only
+    from perspicacite.rag.modes.advanced import assemble_paper_chunks
+
+    attempts: list[dict[str, Any]] = []
+    for name, collection in kb_scope:
+        rows = await state.vector_store.list_paper_metadata(collection)
+        paper_id = _paper_id_for_doi(rows, doi)
+        if paper_id is None:
+            attempts.append(_kb_content_attempt(name, "doi_not_found"))
+            continue
+        chunks = await state.vector_store.get_chunks_by_paper_ids(collection, [paper_id])
+        content_types = [
+            getattr(getattr(chunk, "metadata", None), "content_type", None)
+            for chunk in chunks
+        ]
+        if not any(has_full_text(content_type) for content_type in content_types):
+            reason = (
+                "abstract_only"
+                if any(is_abstract_only(content_type) for content_type in content_types)
+                else "full_text_not_marked"
+            )
+            attempts.append(_kb_content_attempt(name, reason))
+            continue
+        paper = assemble_paper_chunks(chunks).get(paper_id)
+        if not paper or not paper["full_text"]:
+            attempts.append(_kb_content_attempt(name, "no_full_text"))
+            continue
+        attempts.append({"source": "knowledge_base", "status": "hit", "kb_name": name})
+        payload: dict[str, Any] = {
+            "doi": doi,
+            "content_type": "full_text",
+            "content_source": "knowledge_base",
+            "kb_name": name,
+            "full_text": paper["full_text"],
+            "full_text_length": len(paper["full_text"]),
+            "chunk_count": len(paper["chunks"]),
+            "attempts": attempts,
+        }
+        if include_sections and (sections := _sections_from_kb_chunks(paper["chunks"])):
+            payload["sections"] = sections
+        return payload, attempts
+    return None, attempts
+
+
+def _kb_content_attempt(kb_name: str, reason: str) -> dict[str, Any]:
+    """Build a pipeline-shaped KB miss attempt."""
+    return {
+        "source": "knowledge_base",
+        "status": "miss",
+        "kb_name": kb_name,
+        "reason": reason,
+    }
+
+
 @mcp.tool()
 async def get_paper_content(
     doi: str,
     include_sections: bool = True,
+    kb_name: str | None = None,
+    kb_names: list[str] | None = None,
 ) -> str:
     """
     Fetch full text and structured sections for a paper by DOI.
 
-    Uses a unified pipeline: discovers sources via OpenAlex/Unpaywall, then
-    tries PMC JATS XML, arXiv HTML, publisher PDF, and abstract in priority order.
+    When the paper came from a knowledge-base search, pass the passage's
+    ``kb_name`` to read that stored copy first. Otherwise, or when the named KB
+    has no marked full text, the unified network pipeline runs as before.
 
     Args:
         doi: Paper DOI (e.g., "10.1234/example")
         include_sections: Whether to include section breakdowns
+        kb_name: Optional single knowledge base to read before the network
+        kb_names: Optional ordered knowledge bases; the first full-text copy wins
 
     Returns:
-        JSON with content_type, full_text_length, sections, and references.
+        JSON with content_type, source, full text, attempts, and optional sections.
     """
     state = _require_state()
     if isinstance(state, str):
         return state
+
+    try:
+        kb_scope = await _resolve_paper_content_kbs(state, kb_name, kb_names)
+    except ValueError as exc:
+        return _json_error(str(exc))
 
     from perspicacite.pipeline.download import retrieve_paper_content
     from perspicacite.pipeline.download.base import (
@@ -1097,7 +1229,18 @@ async def get_paper_content(
     )
     from perspicacite.pipeline.download.cookies import build_authenticated_client
 
+    kb_attempts: list[dict[str, Any]] = []
     try:
+        if kb_scope:
+            kb_result, kb_attempts = await _read_paper_content_from_kbs(
+                state,
+                doi,
+                kb_scope,
+                include_sections=include_sections,
+            )
+            if kb_result is not None:
+                return _json_ok(kb_result)
+
         pdf_kwargs: dict[str, Any] = _download_kwargs(state.config)
 
         async with build_authenticated_client(
@@ -1109,6 +1252,8 @@ async def get_paper_content(
                 pdf_parser=state.pdf_parser,
                 **pdf_kwargs,
             )
+
+        attempts = [*kb_attempts, *result.attempts]
 
         if result.success and has_full_text(result.content_type):
             # F-26 (audit 2026-05-17): include the full text body so callers
@@ -1122,7 +1267,7 @@ async def get_paper_content(
                 "content_source": result.content_source,
                 "full_text": result.full_text or "",
                 "full_text_length": len(result.full_text or ""),
-                "attempts": list(result.attempts),
+                "attempts": attempts,
             }
             if include_sections and result.sections:
                 resp["sections"] = result.sections
@@ -1138,19 +1283,20 @@ async def get_paper_content(
                     "content_type": CONTENT_TYPE_ABSTRACT,
                     "content_source": result.content_source,
                     "abstract": result.abstract,
-                    "attempts": list(result.attempts),
+                    "attempts": attempts,
                     "note": "Full text not available; returning abstract only",
                 }
             )
 
         return _json_error(
             f"Could not retrieve content for DOI: {doi}",
-            attempts=list(result.attempts),
+            attempts=attempts,
         )
 
     except Exception as e:
         logger.error("mcp_get_paper_content_error", doi=doi, error=str(e))
-        return _json_error(f"Content retrieval failed: {e}")
+        error_extra = {"attempts": kb_attempts} if kb_scope else {}
+        return _json_error(f"Content retrieval failed: {e}", **error_extra)
 
 
 # =============================================================================
@@ -1260,9 +1406,24 @@ def _retrieval_hint(embedding_model: str) -> dict:
 
 
 @mcp.tool()
-async def list_knowledge_bases() -> str:
+async def list_knowledge_bases(
+    name_contains: str | None = None,
+    min_papers: int = 0,
+    limit: int = 100,
+    offset: int = 0,
+) -> str:
     """
-    List all available knowledge bases.
+    List available knowledge bases with server-side filtering and paging.
+
+    Name the knowledge base directly when it is known. Otherwise filter this
+    listing by name, page with ``next_offset``, or use ``route_kbs`` to rank
+    candidates by topic.
+
+    Args:
+        name_contains: Case-insensitive literal substring of the KB name.
+        min_papers: Minimum paper count; use 1 to leave out empty KBs.
+        limit: Maximum rows returned, from 1 to 1000 (default 100).
+        offset: Zero-based result offset.
 
     Returns:
         JSON with list of KBs including name, description, paper/chunk counts,
@@ -1279,8 +1440,26 @@ async def list_knowledge_bases() -> str:
     if isinstance(state, str):
         return state
 
+    if min_papers < 0:
+        return _json_error("min_papers must be at least 0")
+    if not 1 <= limit <= 1000:
+        return _json_error("limit must be between 1 and 1000")
+    if offset < 0:
+        return _json_error("offset must be at least 0")
+
     try:
-        kbs = await state.session_store.list_kbs()
+        total = int(
+            await state.session_store.count_kbs(
+                name_contains=name_contains,
+                min_papers=min_papers,
+            )
+        )
+        kbs = await state.session_store.list_kbs(
+            name_contains=name_contains,
+            min_papers=min_papers,
+            limit=limit,
+            offset=offset,
+        )
         result = []
         for kb in kbs:
             embedding_model = getattr(kb, "embedding_model", None)
@@ -1295,7 +1474,19 @@ async def list_knowledge_bases() -> str:
                     "created_at": str(kb.created_at) if hasattr(kb, "created_at") else None,
                 }
             )
-        return _json_ok({"knowledge_bases": result})
+        returned = len(result)
+        has_more = offset + returned < total
+        payload: dict[str, Any] = {
+            "knowledge_bases": result,
+            "total": total,
+            "returned": returned,
+            "offset": offset,
+            "limit": limit,
+            "has_more": has_more,
+        }
+        if has_more:
+            payload["next_offset"] = offset + returned
+        return _json_ok(payload)
     except Exception as e:
         logger.error("mcp_list_kbs_error", error=str(e))
         return _json_error(f"Failed to list KBs: {e}")
@@ -5861,8 +6052,8 @@ async def web_search(
     Wraps the shared aggregator pipeline (semantic_scholar, openalex,
     pubmed, arxiv via SciLEx + standalone google_scholar, europepmc,
     core, etc.) with Crossref enrichment + MiniLM rerank. Returns a
-    JSON-encoded payload with ``papers``, ``warnings``, and
-    ``telemetry_summary`` (per-provider hit counts).
+    JSON-encoded payload with ``success``, ``papers``, ``warnings``, query
+    optimization outcome, and ``telemetry_summary`` (per-provider hit counts).
 
     Distinct from ``search_literature`` (SciLEx-only) and
     ``generate_report`` (heavy mode-bound RAG). Use this when you
@@ -5883,11 +6074,11 @@ async def web_search(
             automatically by fastmcp; do not pass manually).
 
     Returns:
-        JSON string: {"papers": [...], "warnings": [...],
-                      "telemetry_summary": {"by_provider": {...}}}
+        JSON string with papers, warnings, query optimization metadata, and
+        per-provider telemetry. Provider and optional optimizer failures are
+        warnings; a tool-level failure returns ``success: false`` and ``error``.
     """
-    import json as _json
-
+    from perspicacite.config.credentials import redact as _redact
     from perspicacite.rag.resolve_papers import resolve_papers_pipeline
     from perspicacite.rag.telemetry import (
         CallbackTelemetrySink,
@@ -5909,6 +6100,12 @@ async def web_search(
     # the query optimizer runs on MCP-originated web_search calls. Without
     # this, optimize_query=True is silently a no-op.
     _state = _require_state()
+    default_optimization = {
+        "enabled": bool(optimize_query),
+        "applied": False,
+        "context_used": False,
+        "fallback_reason": None,
+    }
     try:
         papers = await resolve_papers_pipeline(
             query=query,
@@ -5921,19 +6118,56 @@ async def web_search(
             optimize_query=bool(optimize_query),
         )
     except Exception as exc:
-        return _json.dumps(
-            {
-                "papers": [],
-                "warnings": [],
-                "error": f"web_search_failed: {exc}",
-            }
+        return _json_error(
+            f"web_search_failed: {exc}",
+            papers=[],
+            warnings=[],
+            telemetry_summary={"by_provider": {}},
+            original_query=query,
+            searched_query=query,
+            query_optimization=default_optimization,
         )
 
     # Build response payload — scan buffered events for per-provider hit counts
     by_provider: dict[str, int] = {}
+    warnings: list[str] = []
+    searched_query = query
+    query_optimization = dict(default_optimization)
     for ev in getattr(sink, "events", []) or []:
         if ev.get("kind") == "provider_progress" and ev.get("phase") == "done":
             by_provider.update(ev.get("by_provider", {}) or {})
+        elif ev.get("kind") == "query_optimization":
+            searched_query = ev.get("searched_query") or query
+            query_optimization = {
+                key: ev.get(key)
+                for key in ("enabled", "applied", "context_used", "fallback_reason")
+            }
+            if query_optimization["fallback_reason"]:
+                warnings.append(
+                    "Query optimizer fell back to the original query: "
+                    f"{query_optimization['fallback_reason']}"
+                )
+        elif ev.get("kind") == "provider_failed":
+            warnings.append(
+                f"Provider {ev.get('provider', 'unknown')} failed: "
+                f"{_redact(str(ev.get('error', 'unknown error')))}"
+            )
+        elif ev.get("kind") == "provider_warning":
+            warning = ev.get("warning")
+            if isinstance(warning, dict):
+                provider = warning.get("database") or warning.get("provider")
+                message = (
+                    warning.get("message")
+                    or warning.get("advice")
+                    or warning.get("kind")
+                )
+                warnings.append(
+                    f"Provider {provider}: {message}" if provider else str(message)
+                )
+            elif warning:
+                warnings.append(str(warning))
+        elif ev.get("kind") == "selection_unavailable" and ev.get("message"):
+            warnings.append(str(ev["message"]))
 
     serialised: list[dict] = []
     for p in papers:
@@ -5951,13 +6185,18 @@ async def web_search(
             }
         )
 
-    return _json.dumps(
+    if not serialised:
+        warnings.append("No provider returned a paper.")
+    warnings = list(dict.fromkeys(warnings))
+
+    return _json_ok(
         {
             "papers": serialised,
-            "warnings": [],  # provider-level warnings flow via search_with_warnings;
-            # for direct web_search the aggregator surfaces them
-            # in logs, not in the payload (yet).
+            "warnings": warnings,
             "telemetry_summary": {"by_provider": by_provider},
+            "original_query": query,
+            "searched_query": searched_query,
+            "query_optimization": query_optimization,
         }
     )
 

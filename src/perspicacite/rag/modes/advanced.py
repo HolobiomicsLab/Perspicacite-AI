@@ -117,12 +117,23 @@ async def _load_paper_chunks(
     )
 
 
-def _group_paper_chunks(chunks: list[Any]) -> OrderedDict[str, list[dict[str, Any]]]:
-    """Remove chunk overlap and group the result by paper."""
+def assemble_paper_chunks(
+    chunks: list[Any],
+) -> OrderedDict[str, dict[str, Any]]:
+    """Remove overlap and assemble each paper's chunks and full text."""
     grouped: OrderedDict[str, list[dict[str, Any]]] = OrderedDict()
     for chunk in deduplicate_chunk_overlaps(chunks):
         grouped.setdefault(chunk["paper_id"], []).append(chunk)
-    return grouped
+    return OrderedDict(
+        (
+            paper_id,
+            {
+                "chunks": paper_chunks,
+                "full_text": " ".join(chunk["text"] for chunk in paper_chunks),
+            },
+        )
+        for paper_id, paper_chunks in grouped.items()
+    )
 
 
 async def assemble_advanced_paper_results(
@@ -152,8 +163,8 @@ async def assemble_advanced_paper_results(
         ordered,
         fail_on_error=require_all_chunks,
     )
-    grouped = _group_paper_chunks(chunks)
-    if require_all_chunks and any(not grouped.get(paper_id) for paper_id in ordered):
+    assembled = assemble_paper_chunks(chunks)
+    if require_all_chunks and any(not assembled.get(paper_id) for paper_id in ordered):
         raise RuntimeError("Could not load chunks for every selected paper")
     return [
         {
@@ -163,10 +174,8 @@ async def assemble_advanced_paper_results(
             "authors": getattr(paper_meta.get(paper_id), "authors", None),
             "year": getattr(paper_meta.get(paper_id), "year", None),
             "doi": getattr(paper_meta.get(paper_id), "doi", None),
-            "chunks": grouped.get(paper_id, []),
-            "full_text": " ".join(
-                chunk["text"] for chunk in grouped.get(paper_id, [])
-            ),
+            "chunks": assembled.get(paper_id, {}).get("chunks", []),
+            "full_text": assembled.get(paper_id, {}).get("full_text", ""),
             "kb_name": paper_kb.get(paper_id),
         }
         for paper_id in ordered

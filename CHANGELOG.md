@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `get_paper_content` can read a DOI's full-text chunks from a named knowledge base before
+  falling back to the network; ordered `kb_names` return the first full-text copy.
 - MCP tool `search_fused_passages`: the passage selection of the `advanced` mode for a question
   and the caller's own rephrasings, and with `paper_context_chars` the per-paper text the mode
   answers from. No LLM call on the server; for an agent that writes the synthesis itself.
@@ -42,6 +44,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `generate_report` applies `max_total_seconds` to every mode; `basic` and `advanced` now
   default to a 180-second whole-report budget. Their final-answer cap is the shared
   `rag_modes.final_answer_max_tokens` setting, raised from 2,000 to 4,000 tokens by default.
+- `list_knowledge_bases` filters and pages in the registry; a call without arguments now returns
+  the first 100 knowledge bases and `has_more` instead of downloading every entry.
 - `GET /api/paper` is a metadata lookup: OpenAlex and Unpaywall, Crossref for the fields they
   leave empty, Europe PMC for a missing abstract. It no longer calls a publisher API, a landing
   page or the alternative endpoint, and answers in about a second, or at once from the discovery
@@ -66,6 +70,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   for, not the last fallback's. An OpenRouter model id without its vendor part is refused with a
   message that says so; before, it failed inside the client library with an error about an
   unrelated keyword.
+- `route_kbs` without `candidate_kbs` no longer opens every collection. On a large registry it
+  chooses up to 50 candidates on name and description, reads a bounded title sample from the best
+  of them for at most 20 seconds, off the event loop, and says so in `warnings`. Before, the call
+  read every chunk of every collection and held the whole server for minutes.
+- `web_search` keeps explicitly selected standalone providers, reports query-optimizer fallback
+  and provider failures in `warnings`, and returns `success` like `search_literature`. Before,
+  some valid providers were replaced by the default SciLEx selection and returned no papers.
 - LLM-backed MCP tools report a failed model call with `success: false` and `llm_failed: true`
   instead of returning an error as a report, an empty extraction or a zero relevance score.
   Partial extraction and screening results carry warnings, and retrieval sources remain
@@ -77,9 +88,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - LLM relevance filtering keeps papers it could not score, and LLM knowledge-base routing
   identifies its BM25 fallback. A `provider/model` override now selects that configured or
   known provider instead of sending the full identifier to the default provider.
-- `tree-sitter-language-pack` is held below 2.0. That release removed `get_parser`, so a fresh
-  install lost the symbol-level chunking of non-Python code without an error and fell back to the
-  plain splitter.
+- `tree-sitter-language-pack` stays below 2.0 because 2.x fetches grammar bundles on first use.
+  When 2.x is installed separately, code chunking uses an already cached grammar without a
+  download and warns once with the package version and reason when it must use the plain splitter.
 - OpenAlex literature searches use the full query as free text, so multi-word queries return
   relevance-ranked results instead of requiring an exact phrase match.
 - The Elsevier and Wiley APIs are asked only about their own papers, by DOI prefix (Crossref
