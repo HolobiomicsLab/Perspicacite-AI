@@ -62,9 +62,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - LLM relevance filtering keeps papers it could not score, and LLM knowledge-base routing
   identifies its BM25 fallback. A `provider/model` override now selects that configured or
   known provider instead of sending the full identifier to the default provider.
-- `tree-sitter-language-pack` is held below 2.0. That release removed `get_parser`, so a fresh
-  install lost the symbol-level chunking of non-Python code without an error and fell back to the
-  plain splitter.
+- `tree-sitter-language-pack` stays below 2.0 because 2.x fetches grammar bundles on first use.
+  When 2.x is installed separately, code chunking uses an already cached grammar without a
+  download and warns once with the package version and reason when it must use the plain splitter.
 - OpenAlex literature searches use the full query as free text, so multi-word queries return
   relevance-ranked results instead of requiring an exact phrase match.
 - The Elsevier and Wiley APIs are asked only about their own papers, by DOI prefix (Crossref
