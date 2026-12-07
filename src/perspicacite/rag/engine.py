@@ -1,12 +1,13 @@
 """RAG engine - main entry point for RAG operations."""
 
+import asyncio
 import json
 from collections.abc import AsyncIterator
 from typing import Any
 
 from perspicacite.config.schema import Config
 from perspicacite.llm.client import AsyncLLMClient
-from perspicacite.llm.embeddings import EmbeddingProvider
+from perspicacite.llm.embeddings import EmbeddingProvider, configure_embedding_bounds
 from perspicacite.logging import get_logger
 from perspicacite.models.rag import RAGMode, RAGRequest, RAGResponse, StreamEvent
 from perspicacite.provenance.collector import ProvenanceCollector
@@ -58,6 +59,12 @@ class RAGEngine:
         self.llm_client = llm_client
         self.vector_store = vector_store
         self.embedding_provider = embedding_provider
+        kb_config = config.knowledge_base
+        configure_embedding_bounds(
+            self.embedding_provider,
+            timeout_s=getattr(kb_config, "embedding_timeout_s", 60.0),
+            max_retries=getattr(kb_config, "embedding_max_retries", 2),
+        )
         self.tool_registry = tool_registry
         self.config = config
         self.app_state = app_state
@@ -215,14 +222,16 @@ class RAGEngine:
             # Yield error event
             yield StreamEvent(
                 event="error",
-                data=json.dumps({"message": str(e)}),
+                data=json.dumps({"message": str(e) or type(e).__name__}),
             )
         finally:
             # Async generators can be closed early (client disconnect,
             # GeneratorExit), which bypasses the `except Exception` branch
             # and skips the save above. Make a best-effort save here so
             # provenance is still recorded for partially-consumed streams.
-            if not saved:
+            task = asyncio.current_task()
+            is_cancelling = task is not None and task.cancelling() > 0
+            if not saved and not is_cancelling:
                 try:
                     await self._save_provenance(collector, message_id)
                 except Exception as exc:

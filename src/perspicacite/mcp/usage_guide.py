@@ -174,6 +174,7 @@ _TOOL_ENTRIES: list[dict] = [
             "mode",
             "kb_names",
             "max_papers",
+            "max_total_seconds (whole-report budget; basic/advanced default 180 s)",
             "recency_weight",
             "screen_method",
             "screen_threshold",
@@ -183,6 +184,7 @@ _TOOL_ENTRIES: list[dict] = [
         ],
         "response_fields": (
             "report, sources, papers_used, iteration_count, completion_reason, "
+            "truncated, warnings, "
             "diagnostic (cycles_completed/papers_retrieved for deep_research), "
             "message_id, task_id, asb_metadata"
         ),
@@ -468,6 +470,10 @@ _DECISION_RULES: list[str] = [
     "get_paper_content so it reads the stored full text before trying the network.",
     "Pick the mode (advanced default; deep_research for depth; contradiction for claim conflicts; \"profound\" is a deprecated alias for deep_research) "
     "and screening (screen_method/screen_threshold) for generate_report.",
+    "generate_report applies max_total_seconds to every mode. A budget expiry returns "
+    "success=false with completion_reason=timeout and preserves retrieved sources.",
+    "When generate_report returns truncated=true and completion_reason=max_tokens, "
+    "the report hit its output cap; read warnings and treat the answer as incomplete.",
     "Always read the {success: true/false} envelope on every response before continuing.",
     "An LLM-backed tool whose LLM call fails returns success=false with llm_failed=true; "
     "search and retrieval tools do not depend on the server LLM, so use their results "
@@ -478,6 +484,7 @@ _KNOB_DEFAULTS: dict = {
     "optimize_query": "on for literature search",
     "screen_threshold": 0.0,
     "mode": "advanced",
+    "max_total_seconds": "180 s for basic/advanced; 540 s for deep_research; 600 s otherwise",
 }
 
 

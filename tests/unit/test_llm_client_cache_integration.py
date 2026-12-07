@@ -114,3 +114,28 @@ async def test_different_temperatures_are_separate_entries(tmp_path):
 
     assert r1 == "t0"
     assert r2 == "t07"
+
+
+@pytest.mark.asyncio
+async def test_answer_cut_at_the_output_cap_is_not_cached(tmp_path):
+    """A cached answer carries no finish reason, so a cut one would come back as complete."""
+    from perspicacite.llm.client import LLMCallResult
+
+    client = AsyncLLMClient(_mk_config(tmp_path))
+    messages = [{"role": "user", "content": "long answer please"}]
+    cut = _mock_litellm_response("an answer that stops mid")
+    cut.choices[0].finish_reason = "length"
+
+    fake_acompletion = AsyncMock(return_value=cut)
+    with patch.object(client, "_get_litellm") as mock_get:
+        mock_litellm = MagicMock()
+        mock_litellm.acompletion = fake_acompletion
+        mock_get.return_value = mock_litellm
+
+        first, second = LLMCallResult(), LLMCallResult()
+        await client.complete(messages=messages, temperature=0.0, call_result=first)
+        await client.complete(messages=messages, temperature=0.0, call_result=second)
+
+    assert fake_acompletion.call_count == 2
+    assert first.truncated is True
+    assert second.truncated is True

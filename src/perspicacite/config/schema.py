@@ -93,6 +93,18 @@ class KnowledgeBaseConfig(BaseModel):
     """Knowledge base defaults."""
 
     embedding_model: str = "text-embedding-3-small"
+    embedding_timeout_s: float = Field(
+        default=60.0,
+        ge=1.0,
+        le=600.0,
+        description="Total wall-clock budget for one embedding operation.",
+    )
+    embedding_max_retries: int = Field(
+        default=2,
+        ge=0,
+        le=10,
+        description="Provider retries allowed inside the embedding-operation budget.",
+    )
     chunk_size: int = Field(default=1000, ge=100, le=10000)
     chunk_overlap: int = Field(default=200, ge=0, le=1000)
     docling_extract_tables_figures: bool = Field(
@@ -763,6 +775,13 @@ class RAGModeSettings(BaseModel):
 
 class RAGModesConfig(BaseModel):
     """RAG mode configurations for benchmark comparison."""
+
+    final_answer_max_tokens: int = Field(
+        default=4000,
+        ge=256,
+        le=32768,
+        description="Output-token cap for basic and advanced final answers.",
+    )
 
     reranker_model: str = Field(
         default="cross-encoder/ms-marco-MiniLM-L-12-v2",

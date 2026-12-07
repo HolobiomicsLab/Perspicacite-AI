@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from perspicacite.config.schema import MultimodalMode
+from perspicacite.llm.client import LLMCallResult
 from perspicacite.logging import get_logger
 from perspicacite.models.rag import RAGMode, RAGRequest, RAGResponse, SourceReference, StreamEvent
 from perspicacite.provenance.context import get_collector
@@ -311,6 +312,10 @@ class BasicRAGMode(BaseRAGMode):
         self.initial_docs = config.knowledge_base.default_top_k * 3  # 30 default
         self.final_max_docs = 5
         self.max_docs_per_source = 2
+        configured_cap = getattr(config.rag_modes, "final_answer_max_tokens", 4000)
+        self.final_answer_max_tokens = (
+            configured_cap if isinstance(configured_cap, int) else 4000
+        )
 
         # Enable hybrid retrieval by default for better retrieval quality
         rag_settings = getattr(config.rag_modes, "basic", None)
@@ -489,6 +494,7 @@ class BasicRAGMode(BaseRAGMode):
         else:
             context = "No relevant papers found."
 
+        answer_call = LLMCallResult()
         answer = await self._generate_response_from_context(
             query=request.query,
             context=context,
@@ -496,7 +502,9 @@ class BasicRAGMode(BaseRAGMode):
             request=request,
             num_papers=len(paper_results),
             preamble=scope.scope_note,
+            call_result=answer_call,
         )
+        answer_truncated = answer_call.truncated
 
         # Defense-in-depth copyright filter: detect any verbatim copying
         # from the source chunks into the LLM's answer. Config-driven
@@ -535,6 +543,7 @@ class BasicRAGMode(BaseRAGMode):
             web_search_used=False,
             code_excerpts=_code_excerpts,
             figures=_figure_refs,
+            metadata={"truncated": answer_truncated},
         )
 
     async def execute_stream(
@@ -879,20 +888,24 @@ class BasicRAGMode(BaseRAGMode):
         ]
 
         # Stream the LLM response
+        answer_call = LLMCallResult()
         try:
             async for chunk in llm.stream(
                 messages=messages,
                 model=request.model,
                 provider=request.provider,
-                max_tokens=2000,
+                max_tokens=self.final_answer_max_tokens,
                 temperature=0.3,
                 stage="basic.answer",
+                call_result=answer_call,
             ):
                 yield StreamEvent.content(chunk)
+            answer_truncated = answer_call.truncated
         except Exception as e:
             logger.error("basic_streaming_error", error=str(e))
             # Fall back to non-streaming
             try:
+                answer_call = LLMCallResult()
                 answer = await self._generate_response_from_context(
                     query=request.query,
                     context=context,
@@ -900,11 +913,13 @@ class BasicRAGMode(BaseRAGMode):
                     request=request,
                     num_papers=len(paper_results),
                     preamble=scope.scope_note,
+                    call_result=answer_call,
                 )
             except Exception as fallback_exc:
                 yield StreamEvent.llm_error(fallback_exc)
                 return
             yield StreamEvent.content(answer)
+            answer_truncated = answer_call.truncated
 
         # The synchronous copyright-detection pass is intentionally NOT run on
         # the streaming (GUI) path. The body has already streamed to the client
@@ -918,6 +933,7 @@ class BasicRAGMode(BaseRAGMode):
             yield StreamEvent.content("\n\n" + references)
 
         emit_phase(_phase_sink, phase="synthesize", state="done")
+        yield StreamEvent.metadata(truncated=answer_truncated)
         yield StreamEvent.done(
             conversation_id="",
             tokens_used=0,
@@ -931,6 +947,7 @@ class BasicRAGMode(BaseRAGMode):
         documents: list[Any],
         llm: Any,
         request: RAGRequest,
+        call_result: LLMCallResult | None = None,
     ) -> str:
         """Generate response without refinement (Basic mode)."""
 
@@ -972,8 +989,9 @@ Instructions:
                 messages=messages,
                 model=request.model,
                 provider=request.provider,
-                max_tokens=2000,
+                max_tokens=self.final_answer_max_tokens,
                 temperature=0.3,
+                call_result=call_result,
             )
             return response
         except Exception as e:
@@ -989,6 +1007,7 @@ Instructions:
         num_papers: int = 0,
         *,
         preamble: str | None = None,
+        call_result: LLMCallResult | None = None,
     ) -> str:
         """Generate response from pre-formatted paper context."""
         template = f"""Based on the following research papers, please answer this question:
@@ -1021,8 +1040,9 @@ Instructions:
                 ],
                 model=request.model,
                 provider=request.provider,
-                max_tokens=2000,
+                max_tokens=self.final_answer_max_tokens,
                 temperature=0.15,
+                call_result=call_result,
             )
             return response
         except Exception as e:

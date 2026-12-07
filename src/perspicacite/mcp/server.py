@@ -110,14 +110,11 @@ class MCPState:
         # LLM client
         self.llm_client = AsyncLLMClient(config.llm)
 
-        # Embedding provider — same factory the web app uses, so when the
-        # primary OpenAI embedding fails (no OPENAI_API_KEY in env),
-        # vectors transparently fall back to a local sentence-transformers
-        # model instead of crashing the whole MCP tool call. Without
-        # this, MCP `generate_report` and other retrieval tools die at
-        # the embed step on dev boxes that haven't exported the key.
+        # Existing collections must be queried in their original vector space.
+        # A provider failure must not substitute a different embedding model.
         self.embedding_provider = create_embedding_provider(
             model=config.knowledge_base.embedding_model,
+            use_local_fallback=False,
         )
 
         # Vector store
@@ -226,6 +223,18 @@ def _stream_error_payload(data: Any) -> dict[str, Any]:
     except (TypeError, ValueError):
         return {"message": str(data)}
     return payload if isinstance(payload, dict) else {"message": str(data)}
+
+
+def _report_timeout_seconds(mode: Any, override: float | None) -> float:
+    """Return the whole-report budget for a resolved RAG mode."""
+    if override is not None:
+        return float(override)
+    mode_name = getattr(mode, "value", mode)
+    if mode_name in ("basic", "advanced"):
+        return 180.0
+    if mode_name in ("deep_research", "profound"):
+        return 540.0
+    return 600.0
 
 
 def _extraction_warnings(result: Any) -> list[str]:
@@ -2110,8 +2119,9 @@ async def generate_report(
         max_papers: Maximum papers to reference in the report
         recency_weight: Optional recency bias (0.0 = disabled, 1.0 = full recency). When > 0,
             retrieved chunks are re-scored toward more recent papers using exponential decay.
-        max_total_seconds: Override the per-mode wall-clock budget (30–1800 s). Applies to
-            the "deep_research" mode's cycle loop. None uses the config-file default.
+        max_total_seconds: Override the whole-report wall-clock budget (30–1800 s) for
+            every mode. Basic and advanced default to 180 s; deep_research defaults
+            to 540 s; other modes default to 600 s.
         batch_size: Override the abstract-analysis batch size for "literature_survey" mode
             (1–100 papers per batch). None uses the config-file default (20).
         crossref_concurrency: Override Crossref enrichment concurrency (1–10). None uses
@@ -2171,8 +2181,15 @@ async def generate_report(
           - ``iteration_count`` (int): number of RAG cycles completed
             (always 1 for basic/advanced; 1–N for deep_research; 0 on cancellation)
           - ``completion_reason`` (str): why the run ended — ``"complete"``,
-            ``"time_budget_exceeded"``, ``"early_exit_confidence"``, or
-            ``"cancelled"``
+            ``"max_tokens"`` (answer cut at the output cap), ``"timeout"``
+            (the whole-report budget ended the call; ``success`` is false),
+            ``"time_budget_exceeded"`` (deep_research stopped starting new
+            cycles and wrote its answer from what it had),
+            ``"early_exit_confidence"``, or ``"cancelled"``
+          - ``truncated`` (bool): true when the final answer stopped at its
+            configured output-token cap
+          - ``warnings`` (list[str]): includes a truncation warning when
+            ``truncated`` is true
           - ``diagnostic`` (dict | null): mode-specific internals, e.g.
             ``{"cycles_completed": 2, "papers_retrieved": 14}`` for deep_research
           - ``_provenance`` (dict): authorship/trust envelope so host agents do
@@ -2399,23 +2416,22 @@ async def generate_report(
         else:
             rag_request.telemetry_sink = _response_collector  # type: ignore[attr-defined]
 
-        # Hard wall-clock cap for long-running modes (profound, literature_survey).
-        # Prevents the MCP tool from blocking indefinitely when a single RAG cycle
-        # takes longer than expected. Default: 600 s (10 min).
-        _generate_report_timeout_s: float = 600.0
-        if mode in ("profound", "deep_research"):
-            _generate_report_timeout_s = float(
-                getattr(rag_request, "max_total_seconds", None) or 540.0
-            )
+        _generate_report_timeout_s = _report_timeout_seconds(
+            rag_mode,
+            getattr(rag_request, "max_total_seconds", None),
+        )
+        _report_deadline = asyncio.get_running_loop().time() + _generate_report_timeout_s
 
         report_iterations: int | None = None
         report_completion_reason: str | None = None
+        report_truncated = False
         report_diagnostic: dict | None = None
         llm_error_text: str | None = None
         stream_error_text: str | None = None
         last_llm_call_before = getattr(state.llm_client, "last_call", None)
 
         cancelled_reason: str | None = None
+        report_timed_out = False
         try:
             async with asyncio.timeout(_generate_report_timeout_s):
                 async for event in engine.query_stream(rag_request, message_id=message_id):
@@ -2444,8 +2460,12 @@ async def generate_report(
                         import json as _json
 
                         _meta = _json.loads(event.data) if isinstance(event.data, str) else {}
-                        report_iterations = _meta.get("iteration_count")
-                        report_completion_reason = _meta.get("completion_reason")
+                        if "iteration_count" in _meta:
+                            report_iterations = _meta["iteration_count"]
+                        if "completion_reason" in _meta:
+                            report_completion_reason = _meta["completion_reason"]
+                        if "truncated" in _meta:
+                            report_truncated = bool(_meta["truncated"])
                     elif event.event == "diagnostic":
                         import json as _json
 
@@ -2473,7 +2493,7 @@ async def generate_report(
                 timeout_s=_generate_report_timeout_s,
                 partial_chars=len(report_text),
             )
-            cancelled_reason = "time_budget_exceeded"
+            report_timed_out = True
 
         asb_md = build_asb_response_metadata(
             [{"metadata": s.get("metadata") if isinstance(s, dict) else None} for s in sources]
@@ -2500,6 +2520,37 @@ async def generate_report(
                 ],
             }
 
+        def _timeout_response() -> str:
+            """Build the stable failure envelope for a report deadline."""
+            cycles = report_iterations if report_iterations is not None else 0
+            payload = {
+                "query": query,
+                "kb_name": effective_kb_name,
+                "kb_names": effective_kb_names,
+                "mode": mode,
+                "report": report_text,
+                "sources": sources,
+                "papers_used": len(sources),
+                "message_id": message_id,
+                "task_id": task_id,
+                "asb_metadata": asb_md,
+                "iteration_count": cycles,
+                "completion_reason": "timeout",
+                "truncated": False,
+                "warnings": [],
+                "diagnostic": report_diagnostic,
+                "_provenance": _build_provenance(cycles),
+            }
+            payload.update(_response_collector.as_response_extras())
+            budget = f"{_generate_report_timeout_s:g}"
+            return _json_error(
+                f"Report generation exceeded its {budget} second budget",
+                **payload,
+            )
+
+        if report_timed_out:
+            return _timeout_response()
+
         if cancelled_reason == "cancelled":
             logger.info(
                 "mcp_generate_report_cancelled",
@@ -2521,6 +2572,8 @@ async def generate_report(
                 "asb_metadata": asb_md,
                 "iteration_count": report_iterations if report_iterations is not None else 0,
                 "completion_reason": report_completion_reason or "cancelled",
+                "truncated": False,
+                "warnings": [],
                 "diagnostic": report_diagnostic,
                 "_provenance": _build_provenance(
                     report_iterations if report_iterations is not None else 0
@@ -2530,6 +2583,13 @@ async def generate_report(
             return _json_ok(_cancelled_payload)
 
         last_llm_call = getattr(state.llm_client, "last_call", None)
+        report_warnings = (
+            [
+                "The report reached the configured output-token cap and may end mid-answer."
+            ]
+            if report_truncated
+            else []
+        )
         if (
             llm_error_text is None
             and not report_text
@@ -2555,6 +2615,8 @@ async def generate_report(
                 "papers_used": len(sources),
                 "message_id": message_id,
                 "completion_reason": "llm_error" if llm_error_text is not None else "error",
+                "truncated": False,
+                "warnings": [],
                 "diagnostic": report_diagnostic,
                 "iteration_count": report_iterations if report_iterations is not None else 0,
                 "asb_metadata": asb_md,
@@ -2598,14 +2660,23 @@ async def generate_report(
                     except ImportError:
                         pass  # indicium-adapters not installed — proceed without adapter
 
-                indicia = await _extract_claims(
-                    llm_client=state.llm_client, passages=_passages, context=query,
-                    domain_adapter=domain_adapter)
+                remaining_s = _report_deadline - asyncio.get_running_loop().time()
+                if remaining_s <= 0:
+                    return _timeout_response()
+                async with asyncio.timeout(remaining_s):
+                    indicia = await _extract_claims(
+                        llm_client=state.llm_client,
+                        passages=_passages,
+                        context=query,
+                        domain_adapter=domain_adapter,
+                    )
 
                 conforms, val_report = validate_claims(indicia, domain_adapter=domain_adapter) if indicia else (True, "")
                 claims_valid = conforms
                 if not conforms:
                     validation_report = val_report
+            except TimeoutError:
+                return _timeout_response()
             except ImportError:
                 indicia = None
 
@@ -2620,8 +2691,14 @@ async def generate_report(
             "message_id": message_id,
             "asb_metadata": asb_md,
             "iteration_count": report_iterations if report_iterations is not None else 1,
-            "completion_reason": report_completion_reason
-            or ("error" if stream_error_text is not None else "complete"),
+            "completion_reason": (
+                "max_tokens"
+                if report_truncated
+                else report_completion_reason
+                or ("error" if stream_error_text is not None else "complete")
+            ),
+            "truncated": report_truncated,
+            "warnings": report_warnings,
             "diagnostic": report_diagnostic,
             "_provenance": _build_provenance(
                 report_iterations if report_iterations is not None else 1

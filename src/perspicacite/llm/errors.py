@@ -43,6 +43,10 @@ class TimeoutError(LLMError):
     """The LLM call timed out (subprocess or API)."""
 
 
+class ModelIdError(LLMError):
+    """The model id cannot be valid for the provider it is sent to."""
+
+
 class AuthError(LLMError):
     """Provider auth failed (401, missing creds, expired session)."""
 

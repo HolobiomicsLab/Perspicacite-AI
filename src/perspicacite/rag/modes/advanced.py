@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from perspicacite.config.schema import MultimodalMode
+from perspicacite.llm.client import LLMCallResult
 from perspicacite.llm.embeddings import EmbeddingFailedError
 from perspicacite.logging import get_logger
 from perspicacite.models.kb import chroma_collection_name_for_kb
@@ -211,6 +212,10 @@ class AdvancedRAGMode(BaseRAGMode):
         self.final_max_docs = 5
         self.max_docs_per_source = 1
         self.rephrases = 3  # Number of additional queries to generate
+        configured_cap = getattr(config.rag_modes, "final_answer_max_tokens", 4000)
+        self.final_answer_max_tokens = (
+            configured_cap if isinstance(configured_cap, int) else 4000
+        )
         self.use_refinement = rag_settings.get("enable_reflection", False)
         self.use_hybrid = rag_settings.get("use_hybrid", True)  # Enable hybrid retrieval by default
         self.use_two_pass = getattr(config.knowledge_base, "use_two_pass", True)
@@ -461,6 +466,7 @@ EVIDENCE EPISTEMICS: Only conclude a claim is REFUTED when a retrieved paper EXP
         else:
             context = format_documents_for_prompt(selected_documents)
 
+        answer_call = LLMCallResult()
         answer = await self._generate_response_from_context(
             query=request.query,
             context=context,
@@ -470,7 +476,9 @@ EVIDENCE EPISTEMICS: Only conclude a claim is REFUTED when a retrieved paper EXP
             source_documents=retrieval_docs_for_refine if not paper_results else None,
             paper_results=paper_results,
             preamble=scope.scope_note,
+            call_result=answer_call,
         )
+        answer_truncated = answer_call.truncated
 
         # Step 4: Apply refinement if enabled (Advanced mode feature)
         if self.use_refinement and not self._is_streaming(request):
@@ -485,7 +493,9 @@ EVIDENCE EPISTEMICS: Only conclude a claim is REFUTED when a retrieved paper EXP
                 max_iterations=self.refinement_iterations,
                 eval_model=getattr(request, "evaluator_model", None),
                 eval_provider=getattr(request, "evaluator_provider", None),
+                call_result=answer_call,
             )
+            answer_truncated = answer_call.truncated
 
         # Step 5: Prepare sources
         if paper_results:
@@ -536,6 +546,7 @@ EVIDENCE EPISTEMICS: Only conclude a claim is REFUTED when a retrieved paper EXP
             web_search_used=False,
             code_excerpts=_code_excerpts,
             figures=_figure_refs,
+            metadata={"truncated": answer_truncated},
         )
 
     def _advanced_paper_stream_messages(
@@ -904,23 +915,27 @@ Sources:
 
         # Stream the LLM response (v1 get_response structure; no refinement when streaming)
         full_response = ""
+        answer_call = LLMCallResult()
         try:
             stream_kwargs: dict[str, Any] = {
                 "messages": messages,
                 "model": request.model,
                 "provider": request.provider,
-                "max_tokens": 2000,
+                "max_tokens": self.final_answer_max_tokens,
                 "stage": "advanced.answer",
             }
             if not is_o_series:
                 stream_kwargs["temperature"] = temperature
+            stream_kwargs["call_result"] = answer_call
             async for chunk in llm.stream(**stream_kwargs):
                 full_response += chunk
                 yield StreamEvent.content(chunk)
+            answer_truncated = answer_call.truncated
         except Exception as e:
             logger.error("advanced_streaming_error", error=str(e))
             # Fall back to non-streaming (same v1 template as execute)
             try:
+                answer_call = LLMCallResult()
                 if paper_results:
                     ctx = format_paper_results_for_prompt(paper_results, max_chars_per_paper=4000)
                     answer = await self._generate_response_from_context(
@@ -931,6 +946,7 @@ Sources:
                         num_papers=len(paper_results),
                         paper_results=paper_results,
                         preamble=scope.scope_note,
+                        call_result=answer_call,
                     )
                 else:
                     answer = await self._generate_response_from_context(
@@ -939,12 +955,14 @@ Sources:
                         llm=llm,
                         request=request,
                         source_documents=selected_documents,
+                        call_result=answer_call,
                     )
             except Exception as fallback_exc:
                 yield StreamEvent.llm_error(fallback_exc)
                 return
             yield StreamEvent.content(answer)
             full_response = answer
+            answer_truncated = answer_call.truncated
 
         # Add references using utility function
         if sources:
@@ -952,6 +970,7 @@ Sources:
             yield StreamEvent.content("\n\n" + references)
 
         emit_phase(_phase_sink, phase="synthesize", state="done")
+        yield StreamEvent.metadata(truncated=answer_truncated)
         yield StreamEvent.done(
             conversation_id="",
             tokens_used=0,
@@ -1290,6 +1309,7 @@ Don't deviate the topic of the queries and questions. Do not use bullet points o
         documents: list[Any],
         llm: Any,
         request: RAGRequest,
+        call_result: LLMCallResult | None = None,
     ) -> str:
         """Generate response with optional relevancy optimization using v1 prompts."""
 
@@ -1340,8 +1360,9 @@ Provide a comprehensive answer based on the documents above."""
                 messages=messages,
                 model=request.model,
                 provider=request.provider,
-                max_tokens=2000,
+                max_tokens=self.final_answer_max_tokens,
                 temperature=0.3,
+                call_result=call_result,
             )
             return response
         except Exception as e:
@@ -1359,6 +1380,7 @@ Provide a comprehensive answer based on the documents above."""
         paper_results: list[dict[str, Any]] | None = None,
         *,
         preamble: str | None = None,
+        call_result: LLMCallResult | None = None,
     ) -> str:
         """core/core.py get_response template; two-pass uses same structure with paper dicts."""
         if (
@@ -1453,7 +1475,8 @@ Sources:
                     messages=messages,
                     model=request.model,
                     provider=request.provider,
-                    max_tokens=2000,
+                    max_tokens=self.final_answer_max_tokens,
+                    call_result=call_result,
                 )
             except Exception as e:
                 logger.error("advanced_response_generation_error", error=str(e))
@@ -1474,8 +1497,9 @@ Sources:
                 messages=messages,
                 model=request.model,
                 provider=request.provider,
-                max_tokens=2000,
+                max_tokens=self.final_answer_max_tokens,
                 temperature=temperature,
+                call_result=call_result,
             )
         except Exception as e:
             logger.error("advanced_response_generation_error", error=str(e))
@@ -1492,6 +1516,7 @@ Sources:
         max_iterations: int | None = None,
         eval_model: str | None = None,
         eval_provider: str | None = None,
+        call_result: LLMCallResult | None = None,
     ) -> str:
         """
         Refine response through iterative evaluation.
@@ -1527,6 +1552,7 @@ Sources:
                 feedback=feedback,
                 llm=llm,
                 request=request,
+                call_result=call_result,
             )
 
         logger.info("advanced_refinement_max_iterations", iterations=mi)
@@ -1651,6 +1677,7 @@ Evaluate the response according to the criteria and return a valid JSON."""
         feedback: dict,
         llm: Any,
         request: RAGRequest,
+        call_result: LLMCallResult | None = None,
     ) -> str:
         """Generate improved response based on feedback using v1 format."""
 
@@ -1692,17 +1719,22 @@ Source documents contain the following information:
 
 Provide an improved response that addresses all the feedback points while staying strictly faithful to the source documents."""
 
+        candidate_result = LLMCallResult()
         try:
-            return await llm.complete(
+            improved = await llm.complete(
                 messages=[
                     {"role": "system", "content": REFINE_RESPONSE_SYSTEM_PROMPT},
                     {"role": "user", "content": user_message + REFINE_RESPONSE_HUMAN_PROMPT_SUFFIX},
                 ],
                 model=request.model,
                 provider=request.provider,
-                max_tokens=2000,
+                max_tokens=self.final_answer_max_tokens,
                 temperature=0.3,
+                call_result=candidate_result,
             )
+            if call_result is not None:
+                call_result.finish_reason = candidate_result.finish_reason
+            return improved
         except Exception as e:
             logger.error("advanced_improvement_error", error=str(e))
             return response  # Return original on error

@@ -77,6 +77,8 @@ Knowledge base defaults.
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `embedding_model` | str | `"text-embedding-3-small"` |  |
+| `embedding_timeout_s` | float (≥ 1.0, ≤ 600.0) | `60.0` | Total wall-clock budget for one embedding operation. |
+| `embedding_max_retries` | int (≥ 0, ≤ 10) | `2` | Provider retries allowed inside the embedding-operation budget. |
 | `chunk_size` | int (≥ 100, ≤ 10000) | `1000` |  |
 | `chunk_overlap` | int (≥ 0, ≤ 1000) | `200` |  |
 | `docling_extract_tables_figures` | bool | `false` | Advanced: when True, run docling (CPU, slow ~min/page) to extract structured tables + figures from PDFs IN ADDITION to the always-on fitz text extraction. Off by default. |
@@ -198,6 +200,7 @@ RAG mode configurations for benchmark comparison.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
+| `final_answer_max_tokens` | int (≥ 256, ≤ 32768) | `4000` | Output-token cap for basic and advanced final answers. |
 | `reranker_model` | str | `"cross-encoder/ms-marco-MiniLM-L-12-v2"` | HuggingFace cross-encoder model used for reranking |
 | `reranker_enabled` | bool | `true` | Master switch for cross-encoder reranking of web-search results and agentic relevance scoring. Set False (or leave reranker_model empty) to disable. RECOMMENDED OFF when retrieval is driven by a strong instruction-tuned embedder (Qwen3-Embedding, OpenAI text-embedding-3-large, codestral-embed): empirically a general cross-encoder DEMOTES already-correct top hits from such embedders (SciFact dev: ms-marco CE −1.4pp / bge-reranker-v2-m3 −1.0pp on Qwen3-8B full; up to −4.7pp on QADS-masked vectors). Keep ON for weak local embedders like all-MiniLM-L6-v2, where CE adds ~+10pp. See docs/concepts/embeddings-and-reranking.md. |
 | `route_method` | "bm25" or "llm" | `"bm25"` | bm25 = free + fast; llm = one cheap LLM call per route, better on semantics. |

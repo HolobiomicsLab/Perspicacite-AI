@@ -1,5 +1,6 @@
 """Embedding providers for vector search."""
 
+import asyncio
 import math
 from pathlib import Path
 from typing import Any, Protocol
@@ -7,6 +8,9 @@ from typing import Any, Protocol
 from perspicacite.logging import get_logger
 
 logger = get_logger("perspicacite.llm.embeddings")
+
+DEFAULT_EMBEDDING_TIMEOUT_S = 60.0
+DEFAULT_EMBEDDING_MAX_RETRIES = 2
 
 # OpenAI text-embedding-* models hard-cap each input at 8192 tokens; a single
 # oversized chunk (e.g. a long PMC section ingested via the heading-aware DOI
@@ -100,9 +104,13 @@ class LiteLLMEmbeddingProvider:
         self,
         model: str = "text-embedding-3-small",
         batch_size: int = 32,
+        timeout_s: float = DEFAULT_EMBEDDING_TIMEOUT_S,
+        max_retries: int = DEFAULT_EMBEDDING_MAX_RETRIES,
     ):
         self.model = model
         self.batch_size = batch_size
+        self.timeout_s = float(timeout_s)
+        self.max_retries = int(max_retries)
         self._litellm = None
         self._dimension = self._get_dimension()
 
@@ -180,6 +188,20 @@ class LiteLLMEmbeddingProvider:
 
         try:
             litellm = self._get_litellm()
+            loop = asyncio.get_running_loop()
+            deadline = loop.time() + self.timeout_s
+
+            async def _request(batch: list[str]) -> Any:
+                remaining_s = deadline - loop.time()
+                if remaining_s <= 0:
+                    raise TimeoutError("Embedding provider timed out")
+                async with asyncio.timeout(remaining_s):
+                    return await litellm.aembedding(
+                        model=self.model,
+                        input=batch,
+                        timeout=remaining_s,
+                        num_retries=self.max_retries,
+                    )
 
             # Process in batches
             all_embeddings = []
@@ -187,10 +209,7 @@ class LiteLLMEmbeddingProvider:
                 batch = valid_texts[i : i + self.batch_size]
 
                 try:
-                    response = await litellm.aembedding(
-                        model=self.model,
-                        input=batch,
-                    )
+                    response = await _request(batch)
                     batch_embeddings = [item["embedding"] for item in response["data"]]
                 except Exception as batch_err:
                     # Retry item-by-item so the log names the input that failed,
@@ -204,7 +223,7 @@ class LiteLLMEmbeddingProvider:
                     batch_embeddings = []
                     for position, one in enumerate(batch):
                         try:
-                            r1 = await litellm.aembedding(model=self.model, input=[one])
+                            r1 = await _request([one])
                             batch_embeddings.append(r1["data"][0]["embedding"])
                         except Exception as item_err:
                             # Never zero-fill. A zero vector sits at cosine
@@ -241,6 +260,16 @@ class LiteLLMEmbeddingProvider:
         """Embed query texts. API embedding models (OpenAI, Cohere, …) do not
         use separate query prompts — delegates to ``embed``."""
         return await self.embed(texts)
+
+
+async def _await_local_embedding(worker: Any, timeout_s: float) -> Any:
+    """Wait for a local embedding job, with an error that says what timed out."""
+    try:
+        return await asyncio.wait_for(worker, timeout=timeout_s)
+    except TimeoutError as exc:
+        raise TimeoutError(
+            f"Local embedding model did not answer within {timeout_s:g} s"
+        ) from exc
 
 
 def _best_device() -> str:
@@ -331,10 +360,12 @@ class SentenceTransformerEmbeddingProvider:
         model: str = "all-MiniLM-L6-v2",
         batch_size: int = 32,
         device: str | None = None,
+        timeout_s: float = DEFAULT_EMBEDDING_TIMEOUT_S,
     ):
         self.model_name = model
         self.batch_size = batch_size
         self.device = device or _best_device()
+        self.timeout_s = float(timeout_s)
         self._model = None
 
     def _get_model(self) -> Any:
@@ -425,19 +456,18 @@ class SentenceTransformerEmbeddingProvider:
         try:
             import asyncio
 
-            model = self._get_model()
-
             # Run in thread pool since sentence-transformers is CPU-bound
             loop = asyncio.get_running_loop()
-            embeddings = await loop.run_in_executor(
+            worker = loop.run_in_executor(
                 None,
-                lambda: model.encode(
+                lambda: self._get_model().encode(
                     valid_texts,
                     batch_size=self.batch_size,
                     show_progress_bar=False,
                     convert_to_numpy=True,
                 ),
             )
+            embeddings = await _await_local_embedding(worker, self.timeout_s)
 
             # Convert to list of lists
             embeddings_list = embeddings.tolist()
@@ -497,13 +527,11 @@ class SentenceTransformerEmbeddingProvider:
         try:
             import asyncio
 
-            model = self._get_model()
-
             if prompt_name is not None:
                 # Use the model's named built-in prompt (e.g. stella "s2p_query")
-                embeddings = await asyncio.get_running_loop().run_in_executor(
+                worker = asyncio.get_running_loop().run_in_executor(
                     None,
-                    lambda: model.encode(
+                    lambda: self._get_model().encode(
                         valid_texts,
                         prompt_name=prompt_name,
                         batch_size=self.batch_size,
@@ -514,15 +542,17 @@ class SentenceTransformerEmbeddingProvider:
             else:
                 # Apply a string prefix to each query text
                 prefixed = [prompt_prefix + t for t in valid_texts]
-                embeddings = await asyncio.get_running_loop().run_in_executor(
+                worker = asyncio.get_running_loop().run_in_executor(
                     None,
-                    lambda: model.encode(
+                    lambda: self._get_model().encode(
                         prefixed,
                         batch_size=self.batch_size,
                         show_progress_bar=False,
                         convert_to_numpy=True,
                     ),
                 )
+
+            embeddings = await _await_local_embedding(worker, self.timeout_s)
 
             return embeddings.tolist()
 
@@ -858,6 +888,33 @@ class CachedEmbeddingProvider:
                 await self.cache.put_many(put_items)
 
         return [v if v is not None else zero for v in out]
+
+
+def configure_embedding_bounds(
+    provider: EmbeddingProvider,
+    *,
+    timeout_s: float,
+    max_retries: int,
+) -> None:
+    """Apply call bounds to every concrete provider inside a wrapper tree."""
+
+    def _apply(current: Any) -> None:
+        if isinstance(current, LiteLLMEmbeddingProvider):
+            current.timeout_s = float(timeout_s)
+            current.max_retries = int(max_retries)
+        elif isinstance(current, SentenceTransformerEmbeddingProvider):
+            current.timeout_s = float(timeout_s)
+        elif isinstance(current, FallbackEmbeddingProvider):
+            _apply(current.primary)
+            _apply(current.fallback)
+        elif isinstance(current, TypedEmbeddingProvider):
+            _apply(current._default)
+            for nested in current._by_type.values():
+                _apply(nested)
+        elif isinstance(current, CachedEmbeddingProvider):
+            _apply(current.inner)
+
+    _apply(provider)
 
 
 def create_embedding_provider(

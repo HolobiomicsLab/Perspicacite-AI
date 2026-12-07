@@ -31,7 +31,7 @@ def _client(*, free_models: list[str] | None = None) -> AsyncLLMClient:
 
 def _assert_utc_json_safe(record: dict[str, object]) -> None:
     """Assert the stable, serialization-safe last-call schema."""
-    assert set(record) == {"ok", "at", "error_type"}
+    assert set(record) == {"ok", "at", "error_type", "finish_reason"}
     json.dumps(record)
     timestamp = datetime.fromisoformat(str(record["at"]))
     assert timestamp.utcoffset() is not None
@@ -57,6 +57,7 @@ async def test_success_records_json_safe_utc_outcome() -> None:
     _assert_utc_json_safe(client.last_call)
     assert client.last_call["ok"] is True
     assert client.last_call["error_type"] is None
+    assert client.last_call["finish_reason"] is None
     assert client._last_error is None
 
 
@@ -93,7 +94,7 @@ async def test_cache_hit_records_success_without_provider_call() -> None:
 
 @pytest.mark.asyncio
 async def test_successful_fallback_replaces_intermediate_failure() -> None:
-    client = _client(free_models=["free-model"])
+    client = _client(free_models=["vendor/free-model"])
     primary = AsyncMock(side_effect=[RuntimeError("quota exhausted"), "fallback answer"])
 
     with patch.object(client, "_complete_primary", new=primary):

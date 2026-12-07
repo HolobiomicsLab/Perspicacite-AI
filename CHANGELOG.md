@@ -41,6 +41,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `generate_report` applies `max_total_seconds` to every mode; `basic` and `advanced` now
+  default to a 180-second whole-report budget. Their final-answer cap is the shared
+  `rag_modes.final_answer_max_tokens` setting, raised from 2,000 to 4,000 tokens by default.
 - `list_knowledge_bases` filters and pages in the registry; a call without arguments now returns
   the first 100 knowledge bases and `has_more` instead of downloading every entry.
 - `GET /api/paper` is a metadata lookup: OpenAlex and Unpaywall, Crossref for the fields they
@@ -53,6 +56,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Reports now stop at their wall-clock budget when a model or embedding provider does not
+  answer. Cancellation is not retried, provider calls and threaded embeddings are bounded,
+  and a timeout returns `success: false` while retaining sources already retrieved.
+- `generate_report` now reports an answer cut at the model output cap with `truncated: true`,
+  `completion_reason: "max_tokens"` and a warning. The flag comes from that report's final
+  answer, so concurrent reports and later model calls cannot exchange it. An answer cut at
+  the cap is not kept in the response cache.
+- Knowledge-base queries no longer substitute a local embedding model when the configured
+  hosted model fails. The provider error is returned directly instead of querying an existing
+  collection with vectors from an incompatible model.
+- When the free-tier fallback fails too, the error returned is that of the model that was asked
+  for, not the last fallback's. An OpenRouter model id without its vendor part is refused with a
+  message that says so; before, it failed inside the client library with an error about an
+  unrelated keyword.
 - `route_kbs` without `candidate_kbs` no longer opens every collection. On a large registry it
   chooses up to 50 candidates on name and description, reads a bounded title sample from the best
   of them for at most 20 seconds, off the event loop, and says so in `warnings`. Before, the call

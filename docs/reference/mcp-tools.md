@@ -269,7 +269,7 @@ Generate a synthesized research report from a knowledge base.
 | `recency_weight` | number | `0.0` | Optional recency bias (0.0 = disabled, 1.0 = full recency). When > 0, retrieved chunks are re-scored toward more recent papers using exponential decay. |
 | `kb_names` | array[string] or null | `null` | Optional list of KBs to query together. All KBs must share the same embedding model. When provided and len > 1, supersedes kb_name. When exactly 1 entry, treated as single KB via kb_name. |
 | `task_id` | string or null | `null` |  |
-| `max_total_seconds` | number or null | `null` | Override the per-mode wall-clock budget (30–1800 s). Applies to the "deep_research" mode's cycle loop. None uses the config-file default. |
+| `max_total_seconds` | number or null | `null` | Override the whole-report wall-clock budget (30–1800 s) for every mode. Basic and advanced default to 180 s; deep_research defaults to 540 s; other modes default to 600 s. |
 | `batch_size` | integer or null | `null` | Override the abstract-analysis batch size for "literature_survey" mode (1–100 papers per batch). None uses the config-file default (20). |
 | `crossref_concurrency` | integer or null | `null` | Override Crossref enrichment concurrency (1–10). None uses the default (2 without a contact e-mail, 6 with one: ``keys.contact_email`` or ``PERSPICACITE_CONTACT_EMAIL``). |
 | `screen_method` | string or null | `null` | Optional relevance screening method used by modes that perform a screening step. One of "bm25", "rerank", "llm". Unknown values are dropped (mode falls back to its config default). |
