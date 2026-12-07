@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `get_paper_content` can read a DOI's full-text chunks from a named knowledge base before
+  falling back to the network; ordered `kb_names` return the first full-text copy.
 - MCP tool `search_fused_passages`: the passage selection of the `advanced` mode for a question
   and the caller's own rephrasings, and with `paper_context_chars` the per-paper text the mode
   answers from. No LLM call on the server; for an agent that writes the synthesis itself.

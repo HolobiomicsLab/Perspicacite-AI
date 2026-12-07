@@ -87,6 +87,11 @@ searchable but rarely win against full-text papers on specific questions.
   the mode writes its answer from, when the agent writes the synthesis itself.
 - **Passages similar to a sentence you already hold:** `search_by_passage` with the literal
   text, not a rewrite.
+- **The complete text of one retrieved paper:** `get_paper_content(doi=...,
+  kb_name=passage["kb_name"])`. For a paper found by a knowledge-base search, pass that
+  passage's `kb_name`: the tool reads the KB's full-text chunks first and only tries the
+  network when the KB has no full-text copy. With `kb_names=[...]`, the first KB holding full
+  text wins.
 
 Pass `passages` from `get_relevant_passages` unchanged to `extract_parameters_from_passages` or
 `extract_failure_modes_from_passages`. A stringified or reshaped list is rejected.
@@ -157,7 +162,7 @@ Typical durations from the tool docstrings:
 |---|---|
 | `search_knowledge_base`, `get_relevant_passages` | under a few seconds |
 | `search_literature` | 5 to 15 s, up to about 50 s |
-| `get_paper_content` | 5 to 30 s when not cached |
+| `get_paper_content` | under a few seconds from a KB; 5 to 30 s from the network |
 | `generate_report` (`basic`, `advanced`) | 30 to 120 s |
 | `generate_report` (`deep_research`) | 90 s or more |
 | `add_dois_to_kb` | 5 to 30 s per paper |
