@@ -3,8 +3,9 @@
 import asyncio
 import sqlite3
 import threading
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 import chromadb
 
@@ -41,9 +42,21 @@ FD_DIRS = ("/proc/self/fd", "/dev/fd")
 # Sentinel: platform exposes no descriptor directory.
 FD_COUNT_UNAVAILABLE = -1
 
+# Start of chroma's error when a read needs an index that left its cache
+# without ever being written to disk (measured, 1.5.9).
+CHROMA_LOST_INDEX_ERROR = "Error creating hnsw segment reader"
+
 # One lowering per directory; chroma caches a System per path string.
 _budgeted_persist_dirs: set[str] = set()
 _budget_lock = threading.Lock()
+
+# One client per directory, shared by every store on it, so that a rebuilt
+# client replaces the lost one for all of them.
+_clients: dict[str, Any] = {}
+_client_rebuilds: dict[str, int] = {}
+_client_lock = threading.RLock()
+
+T = TypeVar("T")
 
 
 # Chroma keeps one METADATA segment per collection; chunks hang off it.
@@ -178,6 +191,84 @@ def _bounded_chroma_client(persist_dir: str):
         resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
 
 
+def is_lost_index_error(error: BaseException) -> bool:
+    """Tell whether chroma failed because an index left its cache unsaved.
+
+    Chroma writes the HNSW index of a collection to disk only once
+    ``hnsw:sync_threshold`` records were added; below that it rebuilds the
+    index from its log the first time a process touches the collection, and
+    never again. When the bounded cache drops such an index, every later read
+    that needs it fails with this error until the client is rebuilt.
+
+    Args:
+        error: The exception a chroma call raised.
+
+    Returns:
+        True when the message is chroma's lost-index error.
+    """
+    return CHROMA_LOST_INDEX_ERROR in str(error)
+
+
+def _shared_chroma_client(persist_dir: str):
+    """Return the one client of a directory, building it on first use.
+
+    Args:
+        persist_dir: Normalised absolute path for persistent storage.
+
+    Returns:
+        The live chromadb client rooted at persist_dir.
+    """
+    with _client_lock:
+        if persist_dir not in _clients:
+            _clients[persist_dir] = _bounded_chroma_client(persist_dir)
+        return _clients[persist_dir]
+
+
+def rebuild_chroma_client(persist_dir: str, lost: Any = None):
+    """Replace a directory's client by a new one whose caches are empty.
+
+    A new client rebuilds each index from the log on first use, as a new
+    process does. The old client is closed first: chroma hands its cached
+    System to any client opened on the same path while one is alive.
+
+    Args:
+        persist_dir: Normalised absolute path for persistent storage.
+        lost: The client the caller saw fail. When another caller has already
+            replaced it, nothing is rebuilt.
+
+    Returns:
+        The live chromadb client rooted at persist_dir.
+    """
+    with _client_lock:
+        current = _clients.get(persist_dir)
+        if lost is not None and current is not None and current is not lost:
+            return current
+        close = getattr(current, "close", None)
+        if callable(close):
+            close()
+        _budgeted_persist_dirs.discard(persist_dir)
+        _clients[persist_dir] = _bounded_chroma_client(persist_dir)
+        _client_rebuilds[persist_dir] = client_rebuilds(persist_dir) + 1
+        logger.warning(
+            "chroma_client_rebuilt",
+            persist_dir=persist_dir,
+            rebuilds=_client_rebuilds[persist_dir],
+        )
+        return _clients[persist_dir]
+
+
+def client_rebuilds(persist_dir: str) -> int:
+    """Report how many times a directory's client was rebuilt in this process.
+
+    Args:
+        persist_dir: Normalised absolute path for persistent storage.
+
+    Returns:
+        The number of rebuilds since the process started.
+    """
+    return _client_rebuilds.get(persist_dir, 0)
+
+
 class ChromaVectorStore:
     """
     ChromaDB-backed vector store.
@@ -201,12 +292,52 @@ class ChromaVectorStore:
         # Normalised: chroma caches one System per persist-path string.
         self.persist_dir = str(Path(persist_dir).expanduser().resolve())
         self.embedding_provider = embedding_provider
-        self.client = _bounded_chroma_client(self.persist_dir)
+        # Built now so a store that cannot open fails at start-up.
+        _shared_chroma_client(self.persist_dir)
         logger.info(
             "chroma_store_initialized",
             persist_dir=self.persist_dir,
             hnsw_index_budget=_hnsw_index_budget(),
         )
+
+    @property
+    def client(self):
+        """The live chroma client of this store's directory.
+
+        Read it at each use and do not keep it, nor a collection taken from
+        it, across an ``await``: the client is replaced when chroma loses an
+        index (see ``rebuild_chroma_client``).
+        """
+        pinned = self.__dict__.get("_pinned_client")
+        return pinned if pinned is not None else _shared_chroma_client(self.persist_dir)
+
+    @client.setter
+    def client(self, value) -> None:
+        # A seam for tests: pins a client on this store alone.
+        self._pinned_client = value
+
+    def with_collection(self, collection: str, operation: Callable[[Any], T]) -> T:
+        """Run one chroma read on a collection, surviving a lost index.
+
+        When chroma reports that the collection's index left its cache, the
+        client is rebuilt and the operation is run once more.
+
+        Args:
+            collection: Collection name.
+            operation: Called with the chroma collection; may be called twice.
+
+        Returns:
+            Whatever the operation returns.
+        """
+        client = self.client
+        try:
+            return operation(client.get_collection(name=collection))
+        except Exception as error:
+            if not is_lost_index_error(error):
+                raise
+        logger.warning("chroma_index_lost", collection=collection)
+        fresh = rebuild_chroma_client(self.persist_dir, lost=client)
+        return operation(fresh.get_collection(name=collection))
 
     async def create_collection(
         self,
@@ -372,8 +503,10 @@ class ChromaVectorStore:
             )
         metadatas = [_chunk_to_metadata(chunk.metadata) for chunk in chunks]
 
-        # Add to Chroma
+        # Add to Chroma. Taken again: embedding awaited, and the client may
+        # have been rebuilt meanwhile.
         try:
+            coll = self.client.get_collection(name=collection)
             coll.add(
                 ids=ids,
                 documents=documents,
@@ -426,7 +559,7 @@ class ChromaVectorStore:
             )
 
         try:
-            coll = self.client.get_collection(name=collection)
+            self.client.get_collection(name=collection)
         except Exception as e:
             # Benign on first-run / no-KB queries — callers fall back to web
             # search. Emit at WARNING so it doesn't pollute error dashboards.
@@ -441,11 +574,14 @@ class ChromaVectorStore:
         where_clause = _filters_to_where(filters) if filters else None
 
         try:
-            results = coll.query(
-                query_embeddings=[query_embedding],
-                n_results=top_k,
-                where=where_clause,
-                include=["documents", "metadatas", "distances"],
+            results = self.with_collection(
+                collection,
+                lambda coll: coll.query(
+                    query_embeddings=[query_embedding],
+                    n_results=top_k,
+                    where=where_clause,
+                    include=["documents", "metadatas", "distances"],
+                ),
             )
 
             # Convert to RetrievedChunk

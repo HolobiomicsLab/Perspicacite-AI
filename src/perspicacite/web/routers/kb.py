@@ -964,7 +964,9 @@ async def get_kb_stats(name: str):
             limit=min(total_chunks, scan_cap) if total_chunks else 0, include=["metadatas"]
         )
         metas = got.get("metadatas") or []
-        embedding_health = _probe_embedding_health(coll, total_chunks)
+        embedding_health = app_state.vector_store.with_collection(
+            kb.collection_name, lambda c: _probe_embedding_health(c, total_chunks)
+        )
     except Exception as e:
         logger.warning(f"kb stats: collection scan failed for {name}: {e}")
         metas, total_chunks = [], 0
