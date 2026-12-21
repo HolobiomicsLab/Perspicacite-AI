@@ -8,6 +8,7 @@ import json
 from typing import TYPE_CHECKING
 
 from perspicacite.logging import get_logger
+from perspicacite.pipeline.source_binding import Passage, bind_quote
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -70,27 +71,41 @@ def anchor_claims(
         logger.warning("anchor_verifier_unavailable")
         for i, claim in enumerate(claims):
             claim["_anchor"] = {
-                "status": "unverified", "matched_index": None,
-                "quote_exact": None, "score": 0.0,
-                "positional_index": i, "divergent": False,
+                "status": "unverified",
+                "matched_index": None,
+                "quote_exact": None,
+                "score": 0.0,
+                "positional_index": i,
+                "divergent": False,
             }
         return claims
 
-    candidates = [
-        str(p.get("chunk_text", "")) if isinstance(p, dict) else "" for p in passages
-    ]
+    text_only = all(
+        isinstance(p, dict) and not {"doi", "source_doi", "source"}.intersection(p)
+        for p in passages
+    )
+    candidates = []
+    for passage in passages:
+        try:
+            candidates.append(Passage.from_mapping(passage))
+        except (ValueError, AttributeError):
+            candidates.append(Passage("", ""))
     audit_records: list[dict] = []
     kept: list[dict] = []
 
     for i, claim in enumerate(claims):
         quote = _claim_quote(claim)
         try:
-            if quote:
-                res = verify_quote(quote, candidates, near_threshold=near_threshold)
-                status, matched_index = res.status, res.matched_index
-                quote_exact, score = res.quote_exact, res.score
-            else:
-                status, matched_index, quote_exact, score = "unverified", None, None, 0.0
+            match = bind_quote(
+                verify_quote,
+                quote,
+                _claim_doi(claim),
+                candidates,
+                near_threshold=near_threshold,
+                text_only=text_only,
+            )
+            status, matched_index = match.status, match.index
+            quote_exact, score = match.exact, match.score
         except Exception as exc:  # never let verification break a build
             logger.warning("anchor_verify_error", error=str(exc))
             status, matched_index, quote_exact, score = "unverified", None, None, 0.0

@@ -129,7 +129,10 @@ _TOOL_ENTRIES: list[dict] = [
     {
         "name": "get_relevant_passages",
         "purpose": "Keyword-style passage retrieval with optional adaptive re-query.",
-        "when_to_use": "Pull passages for a search query; set adaptive on sparse KBs.",
+        "when_to_use": (
+            "Pull passages for a search query. Set paper_doi for verified article "
+            "passages from an exact DOI. Set adaptive on sparse KBs."
+        ),
         "key_knobs": ["kb_names", "k", "paper_doi", "adaptive"],
     },
     {
@@ -214,20 +217,20 @@ _TOOL_ENTRIES: list[dict] = [
             "binder slug convention. Returns immediately if the KB already has chunks."
         ),
         "when_to_use": (
-            "Before grounding questions against a single paper, to guarantee its KB "
-            "exists without re-ingesting it on every call."
+            "Create and populate the dedicated KB before grounding questions "
+            "against a paper for the first time."
         ),
         "key_knobs": ["doi (required)", "mode — reserved, currently unused"],
     },
     {
         "name": "ground_paper",
         "purpose": (
-            "Answer a research question against one paper's dedicated KB, ensuring "
-            "that KB exists first (via ensure_kb)."
+            "Answer a question using passages verified against the requested DOI "
+            "and artifact in the paper's existing dedicated KB."
         ),
         "when_to_use": (
-            "Ask a question of a specific paper by DOI in one call. Set tier='si' to "
-            "prefer evidence from the paper's supplementary information."
+            "Ask a question of an indexed article. Set tier='si' to require "
+            "indexed supplementary passages with their own artifact provenance."
         ),
         "key_knobs": ["doi (required)", "question (required)", "tier (paper|si) — default: paper"],
     },

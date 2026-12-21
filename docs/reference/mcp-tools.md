@@ -293,18 +293,18 @@ Keyword/query-style passage retrieval with an optional adaptive re-query when th
 | `kb_name` | string | `"default"` | Single-KB scope (default "default"). |
 | `kb_names` | array[string] or null | `null` | Optional multi-KB list (default None); all KBs must share the same embedding model. When len > 1 it supersedes ``kb_name``. |
 | `k` | integer | `10` | Top-k passages per attempt (default 10, max 50). |
-| `paper_doi` | string or null | `null` | Optional DOI scope-filter (default None; reserved, not yet enforced). |
+| `paper_doi` | string or null | `null` | Restrict results to article passages verified against this exact DOI. An unavailable DOI scope returns an explicit error. |
 | `adaptive` | boolean | `false` | When True (default False), retry once with a rephrased query if the first attempt returns no passages. |
 
 ### `ground_paper`
 
-Ground a research question against a specific paper's KB (ASB grounding).
+Answer a question using passages verified against one paper and artifact.
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
-| `doi` | string | required | DOI of the source paper (e.g. "10.1021/acs.jnatprod.7b00737") |
-| `question` | string | required | Research question to answer using the paper's content |
-| `tier` | string | `"paper"` | "paper" (default) or "si". When "si", adds a context hint to prefer evidence from the supplementary information / supplementary tables and figures of the source paper. |
+| `doi` | string | required | DOI of the source paper (e.g. "10.1021/acs.jnatprod.7b00737"). |
+| `question` | string | required | Research question to answer using the paper's content. |
+| `tier` | string | `"paper"` | "paper" (default) for full-text article passages or "si" for supplementary passages with artifact provenance linked to the DOI. |
 
 ### `search_by_passage`
 
@@ -571,7 +571,7 @@ Extract structured *failure modes* (symptoms, likely causes, and mitigations) fr
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
-| `passages` | array[object] | required | List of {text, source_doi, license_id?, source_url?} dicts — the shape returned by the passage-search tools. Passages with no ``text`` are skipped. |
+| `passages` | array[object] | required | List of {text, source_doi, license_id?, source_url?} or {chunk_text, chunk_id, source: {doi, license_id?}} dicts. Blank text or conflicting identities cause an input error. |
 | `context` | string or null | `null` | Optional domain/skill hint to focus extraction (default None). |
 | `model` | string or null | `null` | Optional LiteLLM-style "provider/model" override (default None uses the server's configured default model). |
 
@@ -581,7 +581,7 @@ Extract structured *numeric* parameters (thresholds, concentrations, ranges, tem
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
-| `passages` | array[object] | required | List of {text, source_doi, license_id?, source_url?} dicts — the shape returned by the passage-search tools. Passages with no ``text`` are skipped. |
+| `passages` | array[object] | required | List of {text, source_doi, license_id?, source_url?} or {chunk_text, chunk_id, source: {doi, license_id?}} dicts. Blank text or conflicting identities cause an input error. |
 | `context` | string or null | `null` | Optional domain/skill hint to focus extraction (default None). |
 | `parameter_families` | array[string] or null | `null` | Optional list of family names to bias the LLM toward (default None), e.g. ["threshold","concentration","pH", "temperature"]. |
 | `model` | string or null | `null` | Optional LiteLLM-style "provider/model" override (default None uses the server's configured default model). |

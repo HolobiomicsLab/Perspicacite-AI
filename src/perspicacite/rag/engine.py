@@ -22,6 +22,7 @@ from perspicacite.rag.modes import (
     ProfoundRAGMode,
     ReasoningRAGMode,
 )
+from perspicacite.rag.modes.asb import ASBRAGMode
 from perspicacite.rag.tools import ToolRegistry
 from perspicacite.retrieval.chroma_store import ChromaVectorStore
 
@@ -83,6 +84,7 @@ class RAGEngine:
         # PROFOUND keys point to the same instance for backward compat.
         _deep_research_mode = DeepResearchRAGMode(config)
         self._modes: dict[RAGMode, Any] = {
+            RAGMode.ASB: ASBRAGMode(config),
             RAGMode.BASIC: BasicRAGMode(config),
             RAGMode.ADVANCED: AdvancedRAGMode(config),
             RAGMode.DEEP_RESEARCH: _deep_research_mode,

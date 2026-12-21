@@ -1,6 +1,6 @@
 [project]
 name = "perspicacite"
-version = "2.1.0"
+version = "2.2.0a1"
 description = "AI-powered scientific literature research assistant"
 license = { file = "LICENSE" }
 classifiers = [

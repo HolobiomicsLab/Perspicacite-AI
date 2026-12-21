@@ -400,6 +400,8 @@ class ChromaVectorStore:
         query_embedding: list[float],
         top_k: int = 10,
         filters: SearchFilters | None = None,
+        *,
+        paper_ids: list[str] | None = None,
     ) -> list[RetrievedChunk]:
         """
         Search for similar documents.
@@ -409,6 +411,7 @@ class ChromaVectorStore:
             query_embedding: Query embedding vector
             top_k: Number of results
             filters: Optional metadata filters
+            paper_ids: Optional restriction to exact stored paper IDs
 
         Returns:
             List of retrieved chunks with scores
@@ -439,6 +442,11 @@ class ChromaVectorStore:
 
         # Convert filters to Chroma where clause
         where_clause = _filters_to_where(filters) if filters else None
+        if paper_ids is not None:
+            if not paper_ids:
+                return []
+            paper_filter = {"paper_id": {"$in": paper_ids}}
+            where_clause = {"$and": [where_clause, paper_filter]} if where_clause else paper_filter
 
         try:
             results = coll.query(

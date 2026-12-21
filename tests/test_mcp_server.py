@@ -687,128 +687,126 @@ class TestEnsureKb:
 
 
 # ---------------------------------------------------------------------------
-# Tests: ground_paper — compose ensure_kb + generate_report
+# Tests: source-bound ground_paper
 # ---------------------------------------------------------------------------
 
 
 class TestGroundPaper:
-    """ground_paper(doi, question, tier) — composes ensure_kb + generate_report."""
+    """Grounding uses an existing dedicated KB and never an unscoped report."""
 
-    @pytest.mark.asyncio
-    async def test_basic_composition(self, monkeypatch):
-        """ground_paper calls ensure_kb then generate_report with kb_names=[slug]."""
-        old = _mcp_mod.mcp_state
-        state = _make_mock_state()
-        _mcp_mod.mcp_state = state
+    @pytest.fixture
+    def grounding(self, tmp_path, monkeypatch):
+        from types import SimpleNamespace
 
-        doi = "10.1021/acs.jnatprod.7b00737"
-        slug = _mcp_mod._asb_kb_slug(doi)
-
-        ensure_calls = []
-        report_calls = []
-
-        async def _fake_ensure(doi, mode="paper"):
-            ensure_calls.append({"doi": doi})
-            return _json_ok({"kb_slug": slug, "status": "exists", "chunks": 10})
-
-        async def _fake_report(query, kb_names=None, mode="advanced", **kw):
-            report_calls.append({"query": query, "kb_names": kb_names, "mode": mode, **kw})
-            return _json_ok({
-                "report": "Answer about natural products.",
-                "sources": [{"doi": doi, "title": "Test Paper"}],
-            })
-
-        monkeypatch.setattr(_mcp_mod, "ensure_kb", _fake_ensure)
-        monkeypatch.setattr(_mcp_mod, "generate_report", _fake_report)
-
-        try:
-            fn = _tool_fn("ground_paper")
-            result = await fn(doi=doi, question="What are the main compounds?")
-            parsed = json.loads(result)
-
-            assert parsed["success"] is True
-            assert parsed["kb_slug"] == slug
-            assert "answer" in parsed
-            assert "sources" in parsed
-
-            # ensure_kb was called with the doi
-            assert len(ensure_calls) == 1
-            assert ensure_calls[0]["doi"] == doi
-
-            # generate_report got kb_names=[slug] and mode="basic"
-            assert len(report_calls) == 1
-            assert report_calls[0]["kb_names"] == [slug]
-            assert report_calls[0]["mode"] == "basic"
-        finally:
-            _mcp_mod.mcp_state = old
-
-    @pytest.mark.asyncio
-    async def test_tier_si_passes_context_hint(self, monkeypatch):
-        """When tier='si', ground_paper prepends a supplementary context hint to the query."""
-        old = _mcp_mod.mcp_state
-        state = _make_mock_state()
-        _mcp_mod.mcp_state = state
+        from perspicacite.config.schema import Config
+        from perspicacite.models.kb import KnowledgeBase, chroma_collection_name_for_kb
+        from perspicacite.retrieval.chroma_store import ChromaVectorStore
 
         doi = "10.1093/nar/gkad540"
         slug = _mcp_mod._asb_kb_slug(doi)
+        name = chroma_collection_name_for_kb(slug)
+        state = _make_mock_state()
+        state.config = Config()
+        state.embedding_provider = SimpleNamespace(
+            dimension=2, embed_query=AsyncMock(return_value=[[1.0, 0.0]])
+        )
+        state.vector_store = ChromaVectorStore(str(tmp_path), state.embedding_provider)
+        state.llm_client.complete.return_value = "Scoped answer."
+        monkeypatch.setattr(_mcp_mod, "mcp_state", state)
+        monkeypatch.setattr(_mcp_mod, "ensure_kb", AsyncMock(side_effect=AssertionError))
+        monkeypatch.setattr(_mcp_mod, "generate_report", AsyncMock(side_effect=AssertionError))
 
-        report_calls = []
+        async def seed(*, with_supplement=False):
+            await state.vector_store.create_collection(name)
+            collection = state.vector_store.client.get_collection(name=name)
+            rows = [
+                ("other", "FOREIGN_TOKEN", {"doi": doi + "-other", "paper_id": "foreign"}),
+                ("body", "BODY_TOKEN", {"doi": doi, "paper_id": "paper", "section": "methods"}),
+                (
+                    "hint",
+                    "HINT_TOKEN",
+                    {
+                        "doi": doi,
+                        "paper_id": "paper",
+                        "section": "Supporting Information",
+                    },
+                ),
+            ]
+            if with_supplement:
+                rows.append(
+                    (
+                        "si",
+                        "SI_TOKEN",
+                        {
+                            "doi": doi,
+                            "paper_id": "paper",
+                            "content_type": "supplementary",
+                            "source_file_path": "/fixture/supplement-S1.csv",
+                        },
+                    )
+                )
+            collection.add(
+                ids=[r[0] for r in rows],
+                documents=[r[1] for r in rows],
+                embeddings=[[1.0, 0.0]] * len(rows),
+                metadatas=[r[2] for r in rows],
+            )
+            state.session_store.get_kb_metadata.return_value = KnowledgeBase(
+                name=slug,
+                collection_name=name,
+                chunk_count=len(rows),
+            )
 
-        async def _fake_ensure(doi, mode="paper"):
-            return _json_ok({"kb_slug": slug, "status": "exists", "chunks": 5})
-
-        async def _fake_report(query, kb_names=None, mode="advanced", **kw):
-            report_calls.append({"query": query})
-            return _json_ok({"report": "SI answer.", "sources": []})
-
-        monkeypatch.setattr(_mcp_mod, "ensure_kb", _fake_ensure)
-        monkeypatch.setattr(_mcp_mod, "generate_report", _fake_report)
-
-        try:
-            fn = _tool_fn("ground_paper")
-            result = await fn(doi=doi, question="What do the SI tables show?", tier="si")
-            parsed = json.loads(result)
-
-            assert parsed["success"] is True
-            # The SI hint should be prepended to the query
-            effective_query = report_calls[0]["query"]
-            assert "supplementary" in effective_query.lower()
-            assert "What do the SI tables show?" in effective_query
-        finally:
-            _mcp_mod.mcp_state = old
+        return state, doi, slug, seed
 
     @pytest.mark.asyncio
-    async def test_tier_paper_passes_no_context(self, monkeypatch):
-        """When tier='paper' (default), query is passed verbatim (no prepended hint)."""
-        old = _mcp_mod.mcp_state
-        state = _make_mock_state()
-        _mcp_mod.mcp_state = state
+    async def test_basic_composition(self, grounding):
+        state, doi, slug, seed = grounding
+        await seed(with_supplement=True)
+        question = "What is the method?"
+        result = json.loads(await _tool_fn("ground_paper")(doi=doi, question=question))
+        state.session_store.get_kb_metadata.assert_awaited_once_with(slug)
+        assert result["success"] and result["access_status"] == "available"
+        assert result["kb_slug"] == slug and "Scoped answer." in result["answer"]
+        (source,) = result["sources"]
+        assert (source["doi"], source["chunk_id"]) == (doi, "body")
+        prompt = state.llm_client.complete.await_args.kwargs["messages"][-1]["content"]
+        assert question in prompt and "BODY_TOKEN" in prompt
+        assert all(t not in prompt for t in ("SI_TOKEN", "HINT_TOKEN", "FOREIGN_TOKEN"))
+        _mcp_mod.ensure_kb.assert_not_awaited()
+        _mcp_mod.generate_report.assert_not_awaited()
 
-        doi = "10.1038/nature12345"
-        slug = _mcp_mod._asb_kb_slug(doi)
+    @pytest.mark.asyncio
+    async def test_tier_si_requires_a_located_supplement(self, grounding):
+        state, doi, _, seed = grounding
+        question = "What do the SI tables show?"
+        await seed()
+        result = json.loads(await _tool_fn("ground_paper")(doi=doi, question=question, tier="si"))
+        assert not result["success"] and result["access_status"] == "no_verified_passage"
+        assert result["sources"] == []
+        state.llm_client.complete.assert_not_awaited()
+        state.embedding_provider.embed_query.assert_not_awaited()
+        _mcp_mod.ensure_kb.assert_not_awaited()
+        _mcp_mod.generate_report.assert_not_awaited()
 
-        report_calls = []
-
-        async def _fake_ensure(doi, mode="paper"):
-            return _json_ok({"kb_slug": slug, "status": "exists", "chunks": 5})
-
-        async def _fake_report(query, kb_names=None, mode="advanced", **kw):
-            report_calls.append({"query": query})
-            return _json_ok({"report": "Paper answer.", "sources": []})
-
-        monkeypatch.setattr(_mcp_mod, "ensure_kb", _fake_ensure)
-        monkeypatch.setattr(_mcp_mod, "generate_report", _fake_report)
-
-        try:
-            fn = _tool_fn("ground_paper")
-            result = await fn(doi=doi, question="What is the method?")
-            parsed = json.loads(result)
-
-            assert parsed["success"] is True
-            # With tier="paper", query should be passed verbatim (no SI hint prepended)
-            assert report_calls[0]["query"] == "What is the method?"
-        finally:
-            _mcp_mod.mcp_state = old
+    @pytest.mark.asyncio
+    async def test_paper_and_si_preserve_question_but_change_evidence(self, grounding):
+        state, doi, _, seed = grounding
+        await seed(with_supplement=True)
+        question = "What was measured?"
+        for tier, expected, excluded in (("paper", "body", "si"), ("si", "si", "body")):
+            raw = await _tool_fn("ground_paper")(doi=doi, question=question, tier=tier)
+            result = json.loads(raw)
+            assert result["success"] and result["artifact_tier"] == tier
+            (source,) = result["sources"]
+            assert source["chunk_id"] == expected and source["doi"] == doi
+            assert source["metadata"]["artifact_tier"] == tier
+            prompt = state.llm_client.complete.await_args.kwargs["messages"][-1]["content"]
+            assert prompt.endswith(question) and expected.upper() + "_TOKEN" in prompt
+            assert excluded.upper() + "_TOKEN" not in prompt
+            assert "FOREIGN_TOKEN" not in prompt and "HINT_TOKEN" not in prompt
+        _mcp_mod.ensure_kb.assert_not_awaited()
+        _mcp_mod.generate_report.assert_not_awaited()
 
     @pytest.mark.asyncio
     async def test_propagates_ensure_kb_error(self, monkeypatch):

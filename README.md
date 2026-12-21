@@ -99,6 +99,24 @@ app at `http://localhost:3000` (streaming chat, KB management, database picker).
 
 ---
 
+## Preview local ASB search
+
+Use the original question to rank local ASB v3 skills and locate their evaluation criteria.
+
+Download the [offline demonstration in French](examples/asb12/index.html) and open it locally.
+Explore 344 skills from 12 open papers and compare simulated revisions with the published passages.
+The embedded collection and paper excerpts are credited under CC BY 4.0 in the Sources panel.
+
+```bash
+python -m perspicacite.asb search /path/to/collections/metabolomics/v3 "cosine similarity threshold" --limit 3
+```
+
+[Read skills and prepare a review](docs/guides/asb-v3.md) explains the optional
+competency-question input and the distinction between an exact quotation and
+scientific support. [Review a revision](docs/guides/revisions.md) explains how
+to preserve two versions of an article with the same DOI. Editorial imports
+require separate software. No published record is changed by either command.
+
 ## What makes it different
 
 - **Answers grounded in papers.** Each answer carries its retrieval trail: the passages used, the

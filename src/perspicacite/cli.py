@@ -9,6 +9,7 @@ from typing import Any
 import click
 
 from perspicacite import __version__
+from perspicacite.asb import create_asb
 from perspicacite.config import load_config
 from perspicacite.config.credentials import (
     apply_exported_env,
@@ -162,6 +163,9 @@ def cli(ctx: click.Context, config: Path | None, verbose: bool) -> None:
     ctx.obj["config_path"] = str(config) if config else None
     # The file actually read, explicit or found on the search path.
     ctx.obj["config_file"] = resolve_config_path(str(config) if config else None)
+
+
+cli.add_command(create_asb(_DataHomeGroup))
 
 
 @cli.command()

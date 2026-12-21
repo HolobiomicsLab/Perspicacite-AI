@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### ASB preview (2.2.0a1)
+
+- Read local ASB v3 skills and retain criterion lines, source DOIs and file hashes.
+- Search a collection with one question, including optional local competency questions.
+- Link a new version of the same DOI to an explicit predecessor. Preserve old evidence,
+  flag changed observations and prepare unverified criterion reviews for an optional
+  local Indicium, Scriptorium and KGmemory workflow. No automatic approval.
+
 ### Added
 
 - `get_paper_content` can read a DOI's full-text chunks from a named knowledge base before

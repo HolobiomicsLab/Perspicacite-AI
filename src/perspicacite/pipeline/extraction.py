@@ -8,24 +8,25 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
 from perspicacite.logging import get_logger
+from perspicacite.pipeline.source_binding import Passage as Passage
+from perspicacite.pipeline.source_binding import bind_quote, source_key
 
 logger = get_logger(__name__)
 
 # Tier A — verbatim safe.
 _TIER_A_PATTERNS = (
-    r"^cc0", r"^public.?domain", r"^cc.?by(?!-)", r"^mit", r"^apache",
-    r"^bsd", r"^isc", r"^unlicense",
+    r"cc0(?:-1\.0)?", r"public-?domain", r"cc-?by(?:-[1-4]\.0)?",
+    r"mit", r"apache(?:-2\.0)?", r"bsd(?:-[23]-clause)?", r"isc", r"unlicense",
 )
 # Tier B — quote with caution (CC-BY-NC / -ND / -SA combinations).
 _TIER_B_PATTERNS = (
-    r"^cc.?by.?nc", r"^cc.?by.?nd", r"^cc.?by.?sa",
+    r"cc-?by-?(?:nc(?:-?(?:nd|sa))?|nd|sa)(?:-[1-4]\.0)?",
 )
 _TIER_B_VERBATIM_MAX_CHARS = 300
 _BATCH_SIZE = 8
@@ -37,10 +38,10 @@ def classify_license_tier(license_id: str | None) -> str:
     if not norm:
         return "C"
     for pat in _TIER_A_PATTERNS:
-        if re.match(pat, norm):
+        if re.fullmatch(pat, norm):
             return "A"
     for pat in _TIER_B_PATTERNS:
-        if re.match(pat, norm):
+        if re.fullmatch(pat, norm):
             return "B"
     return "C"
 
@@ -68,14 +69,6 @@ def handle_quote_for_license(
     if paraphraser is None:
         return None
     return paraphraser(text)
-
-
-@dataclass(frozen=True)
-class Passage:
-    text: str
-    source_doi: str
-    license_id: str | None = None
-    source_url: str | None = None
 
 
 class _LLM(Protocol):
@@ -145,6 +138,7 @@ async def extract_structured(
     context: str | None = None,
     model: str | None = None,
     provider: str | None = None,
+    bind_sources: bool = False,
 ) -> ExtractionResult:
     """Run LLM extraction across batches of passages with JSON salvage + dedup.
 
@@ -153,7 +147,7 @@ async def extract_structured(
     if not passages:
         return ExtractionResult()
 
-    seen: set[tuple] = set()
+    seen: set[str] = set()
     out = ExtractionResult()
 
     for start in range(0, len(passages), _BATCH_SIZE):
@@ -180,14 +174,18 @@ async def extract_structured(
             out.failures.append(TimeoutError())
             logger.warning(
                 "extraction_llm_call_timeout",
-                what=what, batch_start=start, timeout_s=45.0,
+                what=what,
+                batch_start=start,
+                timeout_s=45.0,
             )
             continue
         except Exception as exc:
             out.failures.append(exc)
             logger.warning(
                 "extraction_llm_call_failed",
-                what=what, batch_start=start, error=str(exc),
+                what=what,
+                batch_start=start,
+                error=str(exc),
             )
             continue
 
@@ -197,20 +195,113 @@ async def extract_structured(
         if not records:
             logger.warning(
                 "extraction_json_parse_failed",
-                what=what, batch_start=start, raw_preview=raw[:200],
+                what=what,
+                batch_start=start,
+                raw_preview=raw[:200],
             )
             continue
 
-        for r in records:
-            if not isinstance(r, dict):
-                continue
-            key = dedup_key(r)
+        rows = [r for r in records if isinstance(r, dict)]
+        if bind_sources:
+            # Release only the advertised fields. Discard apparent provenance
+            # and nested copies of verbatim text supplied by the model.
+            allowed = {
+                "parameters": {"name", "type", "typical", "value", "units", "min", "max"},
+                "failure_modes": {"symptom", "root_cause", "mitigation"},
+            }[what] | {"source_quote", "source_doi", "condition", "context", "confidence"}
+            rows = [
+                {k: v for k, v in r.items() if k in allowed and not isinstance(v, (dict, list))}
+                for r in rows
+            ]
+            annotate_anchor_status(rows, batch)
+        for r in rows:
+            # A caller's coarse key groups observations. Only collapse repeated
+            # observations, including their condition, value and bound source.
+            identity = {k: v for k, v in r.items() if k != "confidence"}
+            if "source_doi" in identity:
+                identity["source_doi"] = source_key(identity["source_doi"])
+            key = json.dumps([start, dedup_key(r), identity], sort_keys=True)
             if key in seen:
                 continue
             seen.add(key)
+            if bind_sources:
+                release_quotes(r, passages, offset=start)
             out.append(r)
 
     return out
+
+
+def allowed_quote(text: object, index: int | None, passages: list[Passage]) -> bool:
+    """Apply the strictest applicable permission for an ambiguous text span."""
+    if index is None or not isinstance(text, str) or not text:
+        return False
+    source = passages[index]
+    normalized = " ".join(text.split())
+    return all(
+        handle_quote_for_license(text, license_id=p.license_id) is not None
+        for p in passages
+        if p is source
+        or (
+            source_key(p.source_doi) == source_key(source.source_doi)
+            and normalized in " ".join(p.text.split())
+        )
+    )
+
+
+def release_quotes(row: dict, passages: list[Passage], *, offset: int) -> None:
+    """Bind within a batch. Check ambiguity and verbatim copies over the full input."""
+    local = row.pop("matched_index", None)
+    index = offset + local if local is not None else None
+    original = row.get("source_quote")
+    exact = row.get("quote_exact")
+    if index is not None and not unique_location(exact, index, passages):
+        row.pop("source_chunk_id", None)
+    if not allowed_quote(exact, index, passages) or not allowed_quote(original, index, passages):
+        row.pop("source_quote", None)
+        row.pop("quote_exact", None)
+
+    # A model sometimes repeats a quote inside free prose. This complements
+    # the quote policy; it cannot establish rights for arbitrary generated text.
+    for field, value in list(row.items()):
+        if field in {
+            "anchor_status",
+            "source_doi",
+            "source_chunk_id",
+            "source_quote",
+            "quote_exact",
+        }:
+            continue
+        if not isinstance(value, str) or not value.strip():
+            continue
+        text = " ".join(value.split())
+        copies = [
+            q
+            for q in (original, exact)
+            if isinstance(q, str)
+            and q
+            and " ".join(q.split()) in text
+            and not allowed_quote(q, index, passages)
+        ]
+        if copies or (
+            len(text.split()) >= 5
+            and any(
+                text in " ".join(p.text.split())
+                and handle_quote_for_license(value, license_id=p.license_id) is None
+                for p in passages
+            )
+        ):
+            row.pop(field, None)
+
+
+def unique_location(exact: str | None, index: int, passages: list[Passage]) -> bool:
+    source = passages[index]
+    normalized = " ".join((exact or "").split())
+    return not any(
+        i != index
+        and source_key(other.source_doi) == source_key(source.source_doi)
+        and normalized in " ".join(other.text.split())
+        for i, other in enumerate(passages)
+    )
 
 
 def annotate_anchor_status(
@@ -219,42 +310,42 @@ def annotate_anchor_status(
     *,
     quote_key: str = "source_quote",
 ) -> list[dict]:
-    """Tag each extracted record with anchor verification of its quote against
-    the source passage texts. Mutates and returns `records`.
-
-    Adds:
-        record["anchor_status"]  -> "verified" | "repaired" | "unverified" | "unchecked"
-        record["quote_exact"]    -> verbatim span (only when verified/repaired)
-
-    Verifies BEFORE any license-tier rewrite of source_quote, so the check runs
-    against the model's original quote. Degrades to "unchecked" (never raises)
-    when the indicium verifier is unavailable.
-    """
-    if not records:
-        return records
+    """Annotate raw observations within a batch. Apply release policy separately."""
     try:
         from indicium import verify_quote
-    except Exception:  # indicia extra absent
-        for r in records:
-            if isinstance(r, dict):
-                r["anchor_status"] = "unchecked"
+    except Exception:
+        verify_quote = None
         logger.warning("anchor_verifier_unavailable_extraction")
-        return records
-
-    candidates = [p.text for p in passages]
-    for r in records:
-        if not isinstance(r, dict):
+    for row in records:
+        if not isinstance(row, dict):
             continue
-        quote = r.get(quote_key)
-        if not quote:
-            r["anchor_status"] = "unverified"
+        for field in (
+            "quote_exact",
+            "matched_index",
+            "_anchor",
+            "source_chunk_id",
+            "license_id",
+            "source_url",
+            "chunk_id",
+            "anchor_status",
+        ):
+            row.pop(field, None)
+        row["anchor_status"] = "unchecked"
+        if verify_quote is None:
             continue
         try:
-            res = verify_quote(str(quote), candidates)
+            match = bind_quote(verify_quote, row.get(quote_key), row.get("source_doi"), passages)
         except Exception:
-            r["anchor_status"] = "unchecked"
+            logger.warning("anchor_verification_error")
             continue
-        r["anchor_status"] = res.status
-        if res.status in ("verified", "repaired") and res.quote_exact:
-            r["quote_exact"] = res.quote_exact
+        row["anchor_status"] = match.status
+        if match.index is not None:
+            passage = passages[match.index]
+            row["matched_index"] = match.index
+            row["source_doi"] = passage.source_doi
+            row["quote_exact"] = match.exact
+            # Overlapping windows can include the same quote. In that case
+            # retain the document-level match without asserting a unique chunk.
+            if passage.chunk_id and unique_location(match.exact, match.index, passages):
+                row["source_chunk_id"] = passage.chunk_id
     return records

@@ -3151,68 +3151,140 @@ async def ensure_kb(doi: str, mode: str = "paper") -> str:
 
 @mcp.tool()
 async def ground_paper(doi: str, question: str, tier: str = "paper") -> str:
-    """Ground a research question against a specific paper's KB (ASB grounding).
+    """Answer a question using passages verified against one paper and artifact.
 
-    Idempotently ensures the paper has a dedicated KB (via ensure_kb), then
-    runs a RAG query against that KB to answer the question.
+    Reads the DOI's existing dedicated KB and checks each source before
+    synthesis. Returns an error when the KB or requested artifact is missing.
 
     Args:
-        doi: DOI of the source paper (e.g. "10.1021/acs.jnatprod.7b00737")
-        question: Research question to answer using the paper's content
-        tier: "paper" (default) or "si". When "si", adds a context hint to
-            prefer evidence from the supplementary information / supplementary
-            tables and figures of the source paper.
+        doi: DOI of the source paper (e.g. "10.1021/acs.jnatprod.7b00737").
+        question: Research question to answer using the paper's content.
+        tier: "paper" (default) for full-text article passages or "si" for
+            supplementary passages with artifact provenance linked to the DOI.
 
     Returns:
-        JSON with:
-          - kb_slug (str): the KB name used
-          - answer (str): synthesized answer from the paper's content
-          - sources (list): cited chunks/papers from the KB
+        JSON with kb_slug, answer, and sources identifying the KB chunks
+        supplied to synthesis. Absent KBs and missing evidence return
+        access_status=kb_not_found or no_verified_passage, respectively.
     """
+    from perspicacite.models.rag import SourceReference
+    from perspicacite.rag.utils import (
+        format_paper_results_for_prompt,
+        format_references,
+        get_system_prompt,
+    )
+    from perspicacite.retrieval.passage_search import normalize_source_doi, search_scoped_passages
+
     state = _require_state()
     if isinstance(state, str):
         return state
+    if tier not in {"paper", "si"}:
+        return _json_error("tier must be 'paper' or 'si'")
+    normalized_doi = normalize_source_doi(doi)
+    if normalized_doi is None:
+        return _json_error("doi must identify a paper by DOI")
+    if not question.strip():
+        return _json_error("question must not be empty")
 
-    slug = _asb_kb_slug(doi)
-
+    slug = _asb_kb_slug(normalized_doi)
     try:
-        # Step 1: ensure the KB exists and has content
-        ensure_result = json.loads(await ensure_kb(doi=doi, mode=tier))
-        if not ensure_result.get("success"):
-            return _json_error(ensure_result.get("error", "ensure_kb failed"))
-
-        # Step 2: context hint for SI tier — prepend to query (generate_report has no context param)
-        context: str | None = None
-        if tier == "si":
-            context = (
-                "Prefer evidence from the supplementary information / supplementary "
-                "tables and figures of the source paper."
-            )
-        effective_query = f"{context}\n\n{question}" if context else question
-
-        # Step 3: run RAG query against the per-paper KB
-        report_result = json.loads(
-            await generate_report(
-                query=effective_query,
-                kb_names=[slug],
-                mode="basic",
-            )
-        )
-        if not report_result.get("success"):
+        meta = await state.session_store.get_kb_metadata(slug)
+        if meta is None:
             return _json_error(
-                f"ground_paper: generate_report failed: {report_result.get('error', 'unknown')}"
+                f"Knowledge base '{slug}' not found. Ingest the requested document first.",
+                access_status="kb_not_found",
+                artifact_tier=tier,
+                sources=[],
+                kb_slug=slug,
             )
+        collections = [(slug, meta.collection_name)]
+        matches = await search_scoped_passages(
+            state.vector_store,
+            state.embedding_provider,
+            collections,
+            text=question,
+            doi=normalized_doi,
+            k=5,
+            tier="si" if tier == "si" else "paper",
+        )
+        artifact = "supplementary" if tier == "si" else "article"
+        if not matches:
+            return _json_error(
+                f"No verified {artifact} passages for DOI {normalized_doi} in KB '{slug}'",
+                access_status="no_verified_passage",
+                artifact_tier=tier,
+                sources=[],
+                kb_slug=slug,
+            )
+
+        primary = matches[0].source
+        citation = SourceReference(
+            doi=normalized_doi,
+            title=primary.title or "Untitled",
+            authors=primary.authors or [],
+            year=primary.year,
+            kb_name=slug,
+        )
+        passages = "\n\n".join(match.chunk_text[:1000] for match in matches)
+        documents = format_paper_results_for_prompt(
+            [{**citation.model_dump(), "full_text": passages, "paper_score": matches[0].score}],
+            max_chars_per_paper=len(passages),
+        )
+        messages = [
+            {"role": "system", "content": get_system_prompt()},
+            {
+                "role": "user",
+                "content": (
+                    f"Use only the supplied {artifact} passages for DOI {normalized_doi}. "
+                    "Say when the passages provide insufficient evidence.\n\n"
+                    f"Documents:\n{documents}\n\nQuestion: {question}"
+                ),
+            },
+        ]
+        try:
+            async with asyncio.timeout(_report_timeout_seconds("basic", None)):
+                answer = await state.llm_client.complete(
+                    messages=messages,
+                    model=state.config.llm.default_model,
+                    provider=state.config.llm.default_provider,
+                    max_tokens=state.config.rag_modes.final_answer_max_tokens,
+                    temperature=0.15,
+                    stage="basic.answer",
+                )
+        except Exception as exc:
+            return _llm_error("ground_paper synthesis failed", exc)
+        if not answer or not answer.strip():
+            return _json_error("ground_paper synthesis returned an empty answer", llm_failed=True)
 
         return _json_ok(
             {
                 "kb_slug": slug,
-                "answer": report_result.get("report", ""),
-                "sources": report_result.get("sources", []),
+                "access_status": "available",
+                "artifact_tier": tier,
+                "answer": answer + "\n\n" + format_references([citation]),
+                "sources": [
+                    {
+                        "doi": normalized_doi,
+                        "title": match.source.title,
+                        "authors": citation.authors,
+                        "year": match.source.year,
+                        "relevance_score": match.score,
+                        "section": match.source.section,
+                        "kb_name": match.kb_name,
+                        "chunk_id": match.chunk_id,
+                        "source_url": match.source.source_url,
+                        "metadata": {
+                            "content_type": match.source.content_type,
+                            "artifact_tier": tier,
+                        },
+                    }
+                    for match in matches
+                ],
             }
         )
 
     except Exception as e:
-        logger.error("mcp_ground_paper_error", doi=doi, slug=slug, error=str(e))
+        logger.error("mcp_ground_paper_error", doi=normalized_doi, slug=slug, error=str(e))
         return _json_error(f"ground_paper failed: {e}")
 
 
@@ -6434,14 +6506,14 @@ async def get_relevant_passages(
         kb_names: Optional multi-KB list (default None); all KBs must share the
             same embedding model. When len > 1 it supersedes ``kb_name``.
         k: Top-k passages per attempt (default 10, max 50).
-        paper_doi: Optional DOI scope-filter (default None; reserved, not yet
-            enforced).
+        paper_doi: Restrict results to article passages verified against this
+            exact DOI. An unavailable DOI scope returns an explicit error.
         adaptive: When True (default False), retry once with a rephrased query
             if the first attempt returns no passages.
 
     Returns:
         A JSON string. On success: {"success": True, "passages": [{text,
-        source_doi, source_url, license_id, score, kb_name}, ...], "attempts":
+        source_doi, source_url, license_id, score, kb_name, chunk_id}, ...], "attempts":
         [{query, hit_count}, ...], "refined_query": "..." | None}. On failure:
         {"success": False, "error": "..."}.
     """
@@ -6450,27 +6522,42 @@ async def get_relevant_passages(
         return state
 
     try:
-        from perspicacite.retrieval.passage_search import search_passages
+        from functools import partial
 
-        # Build retriever (same pattern as search_by_passage).
-        if kb_names and len(kb_names) > 1:
-            from perspicacite.retrieval.multi_kb import (
-                MultiKBRetriever,
-                check_embedding_compat,
+        from perspicacite.retrieval.multi_kb import MultiKBRetriever, check_embedding_compat
+        from perspicacite.retrieval.passage_search import (
+            normalize_source_doi,
+            search_passages,
+            search_scoped_passages,
+        )
+
+        scoped_doi = normalize_source_doi(paper_doi)
+        if paper_doi is not None and scoped_doi is None:
+            return _json_error("paper_doi must identify a paper by DOI")
+
+        names = list(dict.fromkeys(kb_names or [kb_name]))
+        metas = [await state.session_store.get_kb_metadata(name) for name in names]
+        for name, meta in zip(names, metas, strict=True):
+            if meta is None:
+                return _json_error(f"Knowledge base '{name}' not found")
+        if len(names) > 1 and (compat_msg := check_embedding_compat(metas)):
+            return _json_error(compat_msg)
+
+        if scoped_doi:
+            retrieve = partial(
+                search_scoped_passages,
+                state.vector_store,
+                state.embedding_provider,
+                [(name, meta.collection_name) for name, meta in zip(names, metas, strict=True)],
+                doi=scoped_doi,
             )
-
-            metas = [await state.session_store.get_kb_metadata(n) for n in kb_names]
-            for i, meta in enumerate(metas):
-                if meta is None:
-                    return _json_error(f"Knowledge base not found: {kb_names[i]}")
-            compat_msg = check_embedding_compat(metas)
-            if compat_msg:
-                return _json_error(compat_msg)
+        elif len(names) > 1:
             retriever = MultiKBRetriever(
                 vector_store=state.vector_store,
                 embedding_service=state.embedding_provider,
                 kb_metas=metas,
             )
+            retrieve = partial(search_passages, retriever)
         else:
             from perspicacite.models.kb import chroma_collection_name_for_kb
             from perspicacite.rag.dynamic_kb import (
@@ -6478,10 +6565,6 @@ async def get_relevant_passages(
                 KnowledgeBaseConfig,
             )
 
-            effective_kb = kb_names[0] if (kb_names and len(kb_names) == 1) else kb_name
-            kb_meta = await state.session_store.get_kb_metadata(effective_kb)
-            if not kb_meta:
-                return _json_error(f"Knowledge base '{effective_kb}' not found")
             retriever = DynamicKnowledgeBase(
                 state.vector_store,
                 state.embedding_provider,
@@ -6489,19 +6572,30 @@ async def get_relevant_passages(
                     vector_size=state.embedding_provider.dimension,
                 ),
             )
-            retriever.collection_name = chroma_collection_name_for_kb(effective_kb)
+            retriever.collection_name = chroma_collection_name_for_kb(names[0])
+            retriever.kb_name = names[0]
             retriever._initialized = True
+            retrieve = partial(search_passages, retriever)
 
-        attempts: list[dict] = []
-        matches = await search_passages(retriever, text=query, k=k)
-        attempts.append({"query": query, "hit_count": len(matches)})
+        matches = await retrieve(text=query, k=k)
+        attempts = [{"query": query, "hit_count": len(matches)}]
         refined: str | None = None
 
         if adaptive and not matches:
             refined = await _rephrase_query(query)
             if refined:
-                matches = await search_passages(retriever, text=refined, k=k)
+                matches = await retrieve(text=refined, k=k)
                 attempts.append({"query": refined, "hit_count": len(matches)})
+
+        if scoped_doi and not matches:
+            return _json_error(
+                f"No eligible passages for DOI {scoped_doi} in the selected KBs",
+                access_status="no_verified_passage",
+                passage_count=0,
+                passages=[],
+                attempts=attempts,
+                refined_query=refined,
+            )
 
         return _json_ok(
             {
@@ -6514,6 +6608,7 @@ async def get_relevant_passages(
                         "license_id": m.source.license_id,
                         "score": m.score,
                         "kb_name": m.kb_name,
+                        "chunk_id": m.chunk_id,
                     }
                     for m in matches
                 ],
@@ -6809,9 +6904,10 @@ async def search_fused_passages(
 _PARAM_EXTRACTION_PROMPT = """\
 You are extracting numeric experimental or methodological parameters from
 scientific passages. Return a JSON array of objects with keys:
-  name, type ("numeric"|"categorical"), typical, units, min, max,
+  name, type ("numeric"|"categorical"), typical, units, min, max, condition,
   source_doi, source_quote, confidence (0..1)
 
+Use a separate item per source, value and condition. Copy source_quote verbatim.
 Only include parameters explicitly stated in the passages. If a value is
 absent, omit that key. Skip parameters not relevant to {context}.
 """
@@ -6852,9 +6948,9 @@ async def extract_parameters_from_passages(
     controls how quotes are handled.
 
     Args:
-        passages: List of {text, source_doi, license_id?, source_url?} dicts —
-            the shape returned by the passage-search tools. Passages with no
-            ``text`` are skipped.
+        passages: List of {text, source_doi, license_id?, source_url?} or
+            {chunk_text, chunk_id, source: {doi, license_id?}} dicts. Blank
+            text or conflicting identities cause an input error.
         context: Optional domain/skill hint to focus extraction (default None).
         parameter_families: Optional list of family names to bias the LLM
             toward (default None), e.g. ["threshold","concentration","pH",
@@ -6877,21 +6973,10 @@ async def extract_parameters_from_passages(
     try:
         from perspicacite.pipeline.extraction import (
             Passage,
-            annotate_anchor_status,
             extract_structured,
-            handle_quote_for_license,
         )
 
-        passage_objs = [
-            Passage(
-                text=str(p.get("text", "")),
-                source_doi=str(p.get("source_doi", "")),
-                license_id=p.get("license_id"),
-                source_url=p.get("source_url"),
-            )
-            for p in passages
-            if p.get("text")
-        ]
+        passage_objs = [Passage.from_mapping(p) for p in passages]
 
         families = parameter_families or [
             "threshold",
@@ -6916,6 +7001,7 @@ async def extract_parameters_from_passages(
                     prompt_template=prompt,
                     schema={},
                     what="parameters",
+                    bind_sources=True,
                     context=context,
                     dedup_key=lambda r: (r.get("name"), r.get("units")),
                     model=resolved_model,
@@ -6942,28 +7028,7 @@ async def extract_parameters_from_passages(
             )
         warnings = _extraction_warnings(records)
 
-        # R3 — verify each record's quote against the source passages BEFORE the
-        # license-tier rewrite, so verification sees the model's original quote.
-        records = annotate_anchor_status(records, passage_objs)
-
-        # Apply license-tier policy to source_quote on each record.
-        doi_to_license = {p.source_doi: p.license_id for p in passage_objs}
-        cleaned: list[dict] = []
-        for r in records:
-            quote = r.get("source_quote")
-            if quote:
-                tier_quote = handle_quote_for_license(
-                    str(quote),
-                    license_id=doi_to_license.get(r.get("source_doi", "")),
-                    paraphraser=None,  # MVP: drop when paraphraser is unavailable
-                )
-                if tier_quote is None:
-                    r = {k: v for k, v in r.items() if k != "source_quote"}
-                else:
-                    r = {**r, "source_quote": tier_quote}
-            cleaned.append(r)
-
-        payload: dict[str, Any] = {"parameters": cleaned}
+        payload: dict[str, Any] = {"parameters": records}
         if warnings:
             payload["warnings"] = warnings
         return _json_ok(payload)
@@ -6983,6 +7048,7 @@ scientific passages. Return a JSON array of objects with keys:
   symptom (one sentence), root_cause, mitigation, source_doi,
   source_quote, confidence (0..1)
 
+Use a separate item per source. Copy source_quote verbatim.
 Only include failure modes explicitly stated. Skip generic disclaimers.
 Domain context: {context}.
 """
@@ -7008,9 +7074,9 @@ async def extract_failure_modes_from_passages(
     governs how its source quote is handled.
 
     Args:
-        passages: List of {text, source_doi, license_id?, source_url?} dicts —
-            the shape returned by the passage-search tools. Passages with no
-            ``text`` are skipped.
+        passages: List of {text, source_doi, license_id?, source_url?} or
+            {chunk_text, chunk_id, source: {doi, license_id?}} dicts. Blank
+            text or conflicting identities cause an input error.
         context: Optional domain/skill hint to focus extraction (default None).
         model: Optional LiteLLM-style "provider/model" override (default None
             uses the server's configured default model).
@@ -7030,21 +7096,10 @@ async def extract_failure_modes_from_passages(
     try:
         from perspicacite.pipeline.extraction import (
             Passage,
-            annotate_anchor_status,
             extract_structured,
-            handle_quote_for_license,
         )
 
-        passage_objs = [
-            Passage(
-                text=str(p.get("text", "")),
-                source_doi=str(p.get("source_doi", "")),
-                license_id=p.get("license_id"),
-                source_url=p.get("source_url"),
-            )
-            for p in passages
-            if p.get("text")
-        ]
+        passage_objs = [Passage.from_mapping(p) for p in passages]
 
         prompt = _FAILURE_EXTRACTION_PROMPT.format(context=context or "general")
         provider, resolved_model = (
@@ -7062,6 +7117,7 @@ async def extract_failure_modes_from_passages(
                     prompt_template=prompt,
                     schema={},
                     what="failure_modes",
+                    bind_sources=True,
                     context=context,
                     dedup_key=lambda r: (str(r.get("symptom", "")).strip().lower(),),
                     model=resolved_model,
@@ -7088,26 +7144,7 @@ async def extract_failure_modes_from_passages(
             )
         warnings = _extraction_warnings(records)
 
-        # R3 — verify quotes before the license-tier rewrite.
-        records = annotate_anchor_status(records, passage_objs)
-
-        doi_to_license = {p.source_doi: p.license_id for p in passage_objs}
-        cleaned: list[dict] = []
-        for r in records:
-            quote = r.get("source_quote")
-            if quote:
-                tier_quote = handle_quote_for_license(
-                    str(quote),
-                    license_id=doi_to_license.get(r.get("source_doi", "")),
-                    paraphraser=None,
-                )
-                if tier_quote is None:
-                    r = {k: v for k, v in r.items() if k != "source_quote"}
-                else:
-                    r = {**r, "source_quote": tier_quote}
-            cleaned.append(r)
-
-        payload: dict[str, Any] = {"failure_modes": cleaned}
+        payload: dict[str, Any] = {"failure_modes": records}
         if warnings:
             payload["warnings"] = warnings
         return _json_ok(payload)
@@ -7173,13 +7210,14 @@ async def extract_claims_from_passages(
     # actually sees passage text AND the anchor verifier has real candidates —
     # without this, anchoring would silently see empty text and tag everything
     # unverified.
+    from perspicacite.pipeline.extraction import Passage, allowed_quote
+
+    try:
+        inputs = [Passage.from_mapping(p) for p in passages]
+    except (ValueError, AttributeError) as exc:
+        return _json_error(str(exc))
     norm_passages = [
-        {
-            "chunk_text": p.get("chunk_text") or p.get("text", ""),
-            "source": {"doi": p.get("source_doi") or (p.get("source") or {}).get("doi")},
-        }
-        for p in passages
-        if isinstance(p, dict)
+        {"chunk_text": p.text, "source": {"doi": p.source_doi}} for p in inputs
     ]
 
     provider, resolved_model = (
@@ -7207,6 +7245,14 @@ async def extract_claims_from_passages(
     claims = anchor_claims(claims, norm_passages)
 
     conforms, report = validate_claims(claims, domain_adapter=adapter) if claims else (True, "")
+    for claim in claims:
+        anchor = claim["_anchor"]
+        idx = anchor["matched_index"]
+        for evidence in claim.get("evidence", []):
+            if not (allowed_quote(anchor["quote_exact"], idx, inputs)
+                    and allowed_quote(evidence.get("quote"), idx, inputs)):
+                evidence.pop("quote", None)
+                anchor["quote_exact"] = None
     out: dict = {"claims": claims, "claims_valid": conforms}
     if not conforms:
         out["validation_report"] = report

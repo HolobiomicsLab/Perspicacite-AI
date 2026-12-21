@@ -11,6 +11,7 @@ from perspicacite.models.search import SearchFilters
 class RAGMode(str, Enum):
     """RAG modes for benchmark comparison.
 
+    ASB: Offline BM25 search over a pinned ASB v3 collection
     BASIC: Simple retrieval + generation (single query, no refinement)
     ADVANCED: Query rephrasing + hybrid retrieval + WRRF scoring + optional refinement
     DEEP_RESEARCH: Multi-cycle research with planning, web search, reflection (canonical name)
@@ -29,6 +30,7 @@ class RAGMode(str, Enum):
     LITERATURE_SURVEY = "literature_survey"
     CONTRADICTION = "contradiction"
     REASONING = "reasoning"
+    ASB = "asb"
 
 
 class SourceReference(BaseModel):

@@ -16,6 +16,8 @@ from __future__ import annotations
 import datetime as _dt
 import json
 import pathlib
+import re
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -34,6 +36,7 @@ from perspicacite.indicium_layer.queries import (
     IRI_CLAIM,
     IRI_CONTEXT,
     IRI_CREATED,
+    IRI_DERIVED_FROM_PASSAGE,
     IRI_EVIDENCE,
     IRI_EVIDENCE_PROP,
     IRI_OBJECT,
@@ -145,39 +148,84 @@ def _render_tiers_markdown(tiers: list[dict]) -> str:
     return "\n\n".join(out)
 
 
-def _chunk_meta(ch: Any) -> dict:
-    """Extract metadata dict from a chunk (supports dict or Pydantic model)."""
-    if isinstance(ch, dict):
-        meta = ch.get("metadata") or {}
-        if isinstance(meta, dict):
-            return meta
-        # Pydantic model stored in "metadata" key
-        return {
-            k: getattr(meta, k, None)
-            for k in ("paper_id", "doi", "title", "year", "char_span", "chunk_index")
-        }
-    # Chunk is itself a Pydantic model
-    raw_meta = getattr(ch, "metadata", None)
-    if raw_meta is None:
-        return {}
-    if isinstance(raw_meta, dict):
-        return raw_meta
-    return {
-        k: getattr(raw_meta, k, None)
-        for k in ("paper_id", "doi", "title", "year", "char_span", "chunk_index")
-    }
+@dataclass(frozen=True)
+class _Passage:
+    text: str
+    kb_name: str
+    paper_id: str | None
+    doi: str | None
+    title: str | None
+    year: int | None
+    chunk_index: int | None
 
 
-def _chunk_text(ch: Any) -> str:
-    if isinstance(ch, dict):
-        return ch.get("text", "") or ""
-    return getattr(ch, "text", "") or ""
+def _chunk_field(record: Any, name: str) -> Any:
+    """Read a field from a retrieval dict or Pydantic model."""
+    return record.get(name) if isinstance(record, dict) else getattr(record, name, None)
 
 
-def _chunk_idx(ch: Any) -> int:
-    if isinstance(ch, dict):
-        return ch.get("chunk_idx", 0) or 0
-    return getattr(ch, "chunk_idx", 0) or 0
+def _retrieved_passage(ch: Any, kb_name: str) -> _Passage:
+    meta = _chunk_field(ch, "metadata")
+    text = _chunk_field(ch, "text")
+    source_kb = _chunk_field(ch, "kb_name")
+    doi = _chunk_field(meta, "doi")
+    paper_id = _chunk_field(meta, "paper_id") or _chunk_field(ch, "paper_id") or doi
+    chunk_index = _chunk_field(meta, "chunk_index")
+    if chunk_index is None:
+        chunk_index = _chunk_field(ch, "chunk_idx")
+    return _Passage(
+        text=text if isinstance(text, str) else "",
+        kb_name=source_kb if isinstance(source_kb, str) and source_kb else kb_name,
+        paper_id=paper_id if isinstance(paper_id, str) and paper_id.strip() else None,
+        doi=doi if isinstance(doi, str) and doi.strip() else None,
+        title=_chunk_field(meta, "title"),
+        year=_chunk_field(meta, "year"),
+        chunk_index=chunk_index if type(chunk_index) is int and chunk_index >= 0 else None,
+    )
+
+
+def _doi_key(doi: Any) -> str:
+    if not isinstance(doi, str):
+        return ""
+    return re.sub(r"^(?:https?://(?:dx\.)?doi\.org/|doi:)\s*", "", doi.strip().casefold())
+
+
+def _bound_passage(evidence: dict, by_text: dict[str, list[_Passage]]) -> _Passage | None:
+    quote = evidence.get("quote")
+    if not isinstance(quote, str) or not any(char.isalnum() for char in quote):
+        return None
+
+    # Indicium returns the first verified candidate. Check the remaining texts
+    # separately so duplicate quotations cannot silently pick one source.
+    texts = list(by_text)
+    try:
+        from indicium import verify_quote
+
+        result = verify_quote(quote, texts, near_threshold=1.0)
+        index = result.matched_index
+        if result.status != "verified" or index is None or not 0 <= index < len(texts):
+            return None
+        original = texts.pop(index)
+        if not result.quote_exact or result.quote_exact not in original:
+            return None
+        if texts and verify_quote(quote, texts, near_threshold=1.0).status == "verified":
+            return None
+    except Exception as exc:
+        logger.warning("evidence_graded_quote_verification_failed", error_type=type(exc).__name__)
+        return None
+
+    matches = by_text[original]
+    identities = {(p.kb_name, p.paper_id, p.chunk_index, _doi_key(p.doi)) for p in matches}
+    if len(identities) != 1:
+        return None
+    passage = matches[0]
+    claimed_doi = evidence.get("doi")
+    claimed_doi_key = _doi_key(claimed_doi)
+    if claimed_doi is not None and (
+        not claimed_doi_key or claimed_doi_key != _doi_key(passage.doi)
+    ):
+        return None
+    return passage
 
 
 async def run_evidence_graded_stream(
@@ -213,15 +261,8 @@ async def run_evidence_graded_stream(
     yield StreamEvent.status(
         f"Reasoning (evidence_graded): extracting claims from {len(chunks)} passage(s)…"
     )
-    passages_for_extract: list[dict] = []
-    for ch in chunks:
-        meta = _chunk_meta(ch)
-        passages_for_extract.append(
-            {
-                "chunk_text": _chunk_text(ch),
-                "source": {"doi": meta.get("doi") or meta.get("paper_id")},
-            }
-        )
+    passages = [_retrieved_passage(ch, kb_name) for ch in chunks]
+    passages_for_extract = [{"chunk_text": p.text, "source": {"doi": p.doi}} for p in passages]
     extracted = await extract_claims(
         llm_client=llm,
         passages=passages_for_extract,
@@ -235,32 +276,42 @@ async def run_evidence_graded_stream(
         yield StreamEvent.done(conversation_id="", tokens_used=0, mode="reasoning", iterations=1)
         return
 
-    store = _open_store(kb_name)
+    by_text: dict[str, list[_Passage]] = {}
+    for passage in passages:
+        by_text.setdefault(passage.text, []).append(passage)
+
+    store = None
     now = _dt.datetime.now(_dt.UTC)
     run = run_iri(kb_name, now.strftime("%Y%m%dT%H%M%SZ"), getattr(request, "model", None))
     valid_claims: list[dict] = []
-    for ci, claim in enumerate(extracted):
+    for claim in extracted:
+        evidence_items = claim.get("evidence")
+        if not isinstance(evidence_items, list) or not evidence_items:
+            continue
+        evidence = evidence_items[0]
+        if not isinstance(evidence, dict):
+            continue
+        passage = _bound_passage(evidence, by_text)
+        if passage is None or passage.paper_id is None or passage.chunk_index is None:
+            continue
         if _HAS_INDICIUM_VALIDATE and _validate_graph is not None:
             conforms, report = _validate_graph(claims_to_graph([claim]))
             if not conforms:
                 logger.warning("evidence_graded_shacl_invalid", preview=str(report)[:160])
                 continue
-        ch = chunks[ci] if ci < len(chunks) else chunks[0]
-        meta = _chunk_meta(ch)
-        paper_meta = {
-            "doi": meta.get("doi"),
-            "title": meta.get("title"),
-            "year": meta.get("year"),
-            "paper_id": meta.get("paper_id") or meta.get("doi"),
-        }
-        p_iri = paper_iri(kb_name, paper_meta)
-        paper_id_str = paper_meta["paper_id"] or "unknown"
-        ps_iri = passage_iri(kb_name, paper_id_str, _chunk_idx(ch))
-        ev_grade = (claim.get("evidence") or [{}])[0].get("evidence_type") or "knowledge"
+        if store is None:
+            store = _open_store(kb_name)
+        p_iri = paper_iri(
+            passage.kb_name,
+            {"doi": passage.doi, "title": passage.title or passage.paper_id, "year": passage.year},
+        )
+        ps_iri = passage_iri(passage.kb_name, passage.paper_id, passage.chunk_index)
+        ev_grade = evidence.get("evidence_type") or "knowledge"
         e_iri = evidence_iri(kb_name, ps_iri, ev_grade)
         c_iri = claim_iri(kb_name, claim)
         store.add(ps_iri, IRI_RDF_TYPE, IRI_TEXT_CHUNK)
         store.add(e_iri, IRI_RDF_TYPE, IRI_EVIDENCE)
+        store.add(e_iri, IRI_DERIVED_FROM_PASSAGE, ps_iri)
         store.add(c_iri, IRI_RDF_TYPE, IRI_CLAIM)
         for slot, iri in (
             ("context", IRI_CONTEXT),
@@ -283,61 +334,64 @@ async def run_evidence_graded_stream(
         )
         rec = dict(claim)
         rec["_iri"] = c_iri
-        rec["_paper_id"] = paper_id_str
-        rec["_paper_doi"] = paper_meta.get("doi")
-        rec["_paper_title"] = paper_meta.get("title")
-        rec["_paper_year"] = paper_meta.get("year")
+        rec["_paper_id"] = passage.paper_id
+        rec["_paper_doi"] = passage.doi
+        rec["_paper_title"] = passage.title
+        rec["_paper_year"] = passage.year
+        rec["_paper_kb"] = passage.kb_name
         rec["_evidence_grade"] = ev_grade
         rec["id"] = c_iri.rsplit("/", 1)[-1]
         valid_claims.append(rec)
 
-    if not valid_claims:
-        store.close()
-        yield StreamEvent.content("No SHACL-valid claims for evidence-graded analysis.")
-        yield StreamEvent.done(conversation_id="", tokens_used=0, mode="reasoning", iterations=1)
-        return
-
-    # Hybrid expansion: pull supporting claims + neighbours for each seed
-    yield StreamEvent.status(
-        f"Reasoning (evidence_graded): expanding via graph ({len(valid_claims)} seed claims)…"
-    )
     expanded_iris: set[str] = {c["_iri"] for c in valid_claims}
-    try:
-        for c in valid_claims:
-            for n in indicium_queries.neighbors(store, kb_name, c["_iri"]):
-                if n.get("neighbor"):
-                    expanded_iris.add(n["neighbor"])
-    except Exception as exc:
-        logger.warning("evidence_graded_graph_expand_failed", error=str(exc))
+    if store is None:
+        checked_dois = sorted({p.doi for p in passages if p.doi})
+        checked = f" from {', '.join(checked_dois)}" if checked_dois else ""
+        markdown = f"No extracted claim could be grounded in the retrieved passages{checked}.\n\n"
+        markdown += _render_tiers_markdown([{"eco": tier} for tier in _TIER_ORDER])
+    else:
+        # Hybrid expansion: pull supporting claims + neighbours for each seed.
+        try:
+            yield StreamEvent.status(
+                "Reasoning (evidence_graded): expanding via graph "
+                f"({len(valid_claims)} seed claims)…"
+            )
+            for c in valid_claims:
+                for n in indicium_queries.neighbors(store, kb_name, c["_iri"]):
+                    if n.get("neighbor"):
+                        expanded_iris.add(n["neighbor"])
+        except Exception as exc:
+            logger.warning("evidence_graded_graph_expand_failed", error=str(exc))
+        finally:
+            store.close()
 
-    # Build the prompt input
-    rendered = "\n".join(
-        f"[{c['_evidence_grade']}] "
-        f"{c.get('subject', '')} {c.get('qualifier', '')} {c.get('object', '')}"
-        f" — paper: {c['_paper_doi'] or c['_paper_id']}"
-        for c in valid_claims
-    )
-    try:
-        raw = await llm.complete(
-            messages=[
-                {
-                    "role": "user",
-                    "content": _COMPOSE_PROMPT.format(query=request.query, claims=rendered),
-                }
-            ],
-            stage="reasoning.evidence_graded.compose",
+        rendered = "\n".join(
+            f"[{c['_evidence_grade']}] "
+            f"{c.get('subject', '')} {c.get('qualifier', '')} {c.get('object', '')}"
+            f" — paper: {c['_paper_doi'] or c['_paper_id']}"
+            for c in valid_claims
         )
-    except Exception as exc:
-        logger.warning("evidence_graded_compose_failed", error=str(exc))
-        raw = "{}"
-    composed = _parse_json(raw, {"tiers": []})
-    markdown = _render_tiers_markdown(composed.get("tiers", []))
-    if not markdown.strip():
-        markdown = (
-            "(Evidence-graded composition produced no tiered output. "
-            f"Seeded with {len(valid_claims)} claims; "
-            f"expanded to {len(expanded_iris)} via the claim graph.)"
-        )
+        try:
+            raw = await llm.complete(
+                messages=[
+                    {
+                        "role": "user",
+                        "content": _COMPOSE_PROMPT.format(query=request.query, claims=rendered),
+                    }
+                ],
+                stage="reasoning.evidence_graded.compose",
+            )
+        except Exception as exc:
+            logger.warning("evidence_graded_compose_failed", error=str(exc))
+            raw = "{}"
+        composed = _parse_json(raw, {"tiers": []})
+        markdown = _render_tiers_markdown(composed.get("tiers", []))
+        if not markdown.strip():
+            markdown = (
+                "(Evidence-graded composition produced no tiered output. "
+                f"Seeded with {len(valid_claims)} claims and "
+                f"expanded to {len(expanded_iris)} via the claim graph.)"
+            )
     yield StreamEvent.content(markdown)
 
     if _HAS_INDICIUM_VALIDATE and _claim_jsonld is not None:
@@ -357,23 +411,23 @@ async def run_evidence_graded_stream(
         expanded_claim_count=len(expanded_iris),
     )
 
-    seen: set[str] = set()
+    seen: set[tuple[str, str]] = set()
     for c in valid_claims:
         pid = c["_paper_id"]
-        if pid in seen:
+        source_key = (c["_paper_kb"], pid)
+        if source_key in seen:
             continue
-        seen.add(pid)
+        seen.add(source_key)
         yield StreamEvent.source(
             SourceReference(
                 title=c.get("_paper_title") or pid,
                 doi=c.get("_paper_doi"),
                 year=c.get("_paper_year"),
                 relevance_score=0.75,
-                kb_name=kb_name,
+                kb_name=c["_paper_kb"],
             )
         )
 
-    store.close()
     yield StreamEvent.done(
         conversation_id="",
         tokens_used=0,
