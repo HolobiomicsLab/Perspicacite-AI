@@ -18,6 +18,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   lengths, `sections=["Results"]` gives only these sections.
 - `search.default_databases` sets the databases of a search that names none, and
   `GET /api/databases` tells the web page which ones to preselect and which ones lack a key.
+- `ingest_github_repo(background=True)` returns a job id at once, and the new MCP tool
+  `get_job_status` follows it, so an MCP client can ingest a repository that outlasts its
+  timeout (#44). Without the option the tool answers as before.
+- `GET /api/kb/{name}/stats` has a `scan_error` field: null when the collection was read, the
+  error text when it was not (#43).
 - `get_paper_content` can read a DOI's full-text chunks from a named knowledge base before
   falling back to the network; ordered `kb_names` return the first full-text copy.
 - MCP tool `search_fused_passages`: the passage selection of the `advanced` mode for a question
@@ -106,6 +111,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Elsevier full texts are read whole. Each paragraph used to stop at its first citation,
+  italic or subscript, which lost half to four fifths of the text of the articles measured.
+  Knowledge bases that already hold such papers keep the cut text until those papers are
+  ingested again (#51).
+- `/api/kb/{name}/stats` no longer reports an unreadable collection as an empty, healthy one,
+  and keeps the metadata counts when only the vectors cannot be read (#43).
+- A knowledge base keeps its creation date: reads made one up on each call, and each save
+  reset the stored one (#43).
 - Reports now stop at their wall-clock budget when a model or embedding provider does not
   answer. Cancellation is not retried, provider calls and threaded embeddings are bounded,
   and a timeout returns `success: false` while retaining sources already retrieved.
