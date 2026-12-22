@@ -47,6 +47,11 @@ function renderKbStats(data) {
     }
     html += '</div>';
 
+    if (data.scan_error) {
+        html += '<p class="kb-stats-error">This knowledge base could not be fully read: ' +
+                escapeHtml(data.scan_error) + '</p>';
+    }
+
     // By-year bar chart
     const years = Object.keys(byYear).sort();
     if (years.length > 0) {
