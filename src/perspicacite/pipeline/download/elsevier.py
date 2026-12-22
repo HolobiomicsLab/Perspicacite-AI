@@ -13,6 +13,7 @@ Optional headers (not set here) from the same spec: ``Authorization`` (OAuth),
 ``Accept: application/pdf`` is also supported by Elsevier for direct PDF bytes.
 """
 
+from xml.etree.ElementTree import Element
 
 import httpx
 
@@ -26,6 +27,12 @@ ERROR_NO_CONTENT = "No content extracted from XML"
 ELSEVIER_REFUSALS = frozenset({ERROR_NOT_ENTITLED, ERROR_INVALID_DOI, ERROR_NO_CONTENT})
 # Start of the error text of any other 4xx answer ("HTTP 404").
 HTTP_CLIENT_ERROR_PREFIX = "HTTP 4"
+# Below this many body paragraphs the whole document is read instead.
+MIN_BODY_PARAGRAPHS = 3
+# Shorter paragraphs hold a lone figure or table reference.
+MIN_PARAGRAPH_CHARS = 10
+# Elements inside a paragraph that start a new block of text.
+BLOCK_TAGS = frozenset({"display", "label", "list-item"})
 
 
 def is_elsevier_refusal(result: ContentResult) -> bool:
@@ -121,38 +128,58 @@ async def get_content_from_elsevier(
             await client.aclose()
 
 
+def _local_name(elem: Element) -> str:
+    """Return an element's tag without its XML namespace."""
+    return elem.tag.rsplit("}", 1)[-1]
+
+
+def _is_paragraph(elem: Element) -> bool:
+    """Tell whether an element is a paragraph (``ce:para``, ``ce:simple-para``...)."""
+    return "para" in _local_name(elem).lower()
+
+
+def _spaced_text(elem: Element) -> str:
+    """Return all the text under an element, inline tags included.
+
+    Inline tags (italics, citations, subscripts) join the surrounding text as
+    they are; nested blocks (list items, their labels, inner paragraphs) are
+    set apart by spaces, since the XML puts none between them.
+    """
+    parts = [elem.text or ""]
+    for child in elem:
+        text = _spaced_text(child)
+        is_block = _is_paragraph(child) or _local_name(child) in BLOCK_TAGS
+        parts += [f" {text} " if is_block else text, child.tail or ""]
+    return "".join(parts)
+
+
+def _outermost_paragraphs(parent: Element) -> list[str]:
+    """Return the text of each paragraph under an element, in reading order.
+
+    A paragraph nested in another one (a list item) is part of the outer
+    paragraph's text and is not returned a second time.
+    """
+    paragraphs: list[str] = []
+    for child in parent:
+        if not _is_paragraph(child):
+            paragraphs += _outermost_paragraphs(child)
+            continue
+        text = " ".join(_spaced_text(child).split())
+        if len(text) > MIN_PARAGRAPH_CHARS:
+            paragraphs.append(text)
+    return paragraphs
+
+
 async def _parse_elsevier_xml(xml_text: str, doi: str) -> ContentResult:
     """Parse Elsevier XML response and extract text content."""
     try:
         import xml.etree.ElementTree as ET
 
         root = ET.fromstring(xml_text)
-
-        extracted_text = []
-        body_found = False
-
-        # Try to find body and extract paragraphs
-        for elem in root.iter():
-            tag = elem.tag.split('}')[-1] if '}' in elem.tag else elem.tag
-
-            if tag == 'body':
-                body_found = True
-                for para_elem in elem.iter():
-                    para_tag = para_elem.tag.split('}')[-1] if '}' in para_elem.tag else para_elem.tag
-                    if 'para' in para_tag.lower() and para_elem.text:
-                        text = para_elem.text.strip()
-                        if text and len(text) > 10:
-                            extracted_text.append(text)
-                break
-
-        # Fallback: if no body found, look for paragraphs anywhere
-        if not body_found or len(extracted_text) < 3:
-            for elem in root.iter():
-                tag = elem.tag.split('}')[-1] if '}' in elem.tag else elem.tag
-                if 'para' in tag.lower() and elem.text:
-                    text = elem.text.strip()
-                    if text and len(text) > 10:
-                        extracted_text.append(text)
+        body = next((elem for elem in root.iter() if _local_name(elem) == "body"), None)
+        extracted_text = _outermost_paragraphs(body) if body is not None else []
+        if len(extracted_text) < MIN_BODY_PARAGRAPHS:
+            extracted_text = _outermost_paragraphs(root)
 
         if extracted_text:
             content_text = " ".join(extracted_text)
