@@ -2,7 +2,7 @@
 
 # MCP tools
 
-The Perspicacité MCP server registers **58 tools**, 5 resources and 6 prompts. This page is generated from the live FastMCP registry, so the list and the parameter schemas match the code of this release. The server answers on `/mcp` when started with `perspicacite serve`; the `get_usage_guide` tool returns guidance on choosing tools and modes.
+The Perspicacité MCP server registers **59 tools**, 5 resources and 6 prompts. This page is generated from the live FastMCP registry, so the list and the parameter schemas match the code of this release. The server answers on `/mcp` when started with `perspicacite serve`; the `get_usage_guide` tool returns guidance on choosing tools and modes.
 
 | Family | Tools |
 |---|---|
@@ -15,7 +15,7 @@ The Perspicacité MCP server registers **58 tools**, 5 resources and 6 prompts. 
 | [Repositories, skills and ASB runs](#repositories-skills-and-asb-runs) | 3 |
 | [Structured extraction](#structured-extraction) | 4 |
 | [Claim graph](#claim-graph) | 6 |
-| [Operations](#operations) | 2 |
+| [Operations](#operations) | 3 |
 | [Other tools](#other-tools) | 3 |
 
 ## Literature search and discovery
@@ -534,6 +534,7 @@ Ingest a GitHub repository into a Perspicacité KB.
 | `kb_name` | string | required | Target KB name (created if missing). |
 | `include` | array[string] or null | `null` | Optional list of include globs (gitwildmatch). |
 | `exclude` | array[string] or null | `null` | Optional list of exclude globs. |
+| `background` | boolean | `false` | Return a job id at once and ingest in the background; follow it with ``get_job_status``. Without a job registry (MCP running outside ``perspicacite serve``) the ingest runs inline. |
 
 ### `ingest_skill_bundle`
 
@@ -655,6 +656,14 @@ Mark a running MCP task as cancelled.
 | Parameter | Type | Default | Description |
 |---|---|---|---|
 | `task_id` | string | required |  |
+
+### `get_job_status`
+
+Report how a background job is doing.
+
+| Parameter | Type | Default | Description |
+|---|---|---|---|
+| `job_id` | string | required | The job id the tool returned. |
 
 ### `get_usage_guide`
 

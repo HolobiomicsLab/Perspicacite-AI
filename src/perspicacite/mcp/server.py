@@ -30,6 +30,7 @@ import asyncio
 import json
 import re
 import uuid
+from collections.abc import Awaitable
 from pathlib import Path
 from typing import Any
 
@@ -5349,12 +5350,80 @@ def _summary_to_dict(summary: IngestSummary) -> dict[str, Any]:
     return dataclasses.asdict(summary)
 
 
+# Strong references to background ingests (prevent GC before completion)
+_github_ingest_tasks: set = set()
+
+
+def _web_job_registry() -> Any:
+    """Return the job registry of the web server in this process, or None.
+
+    The web server's own instance is needed: ``/api/jobs/<id>/events`` streams
+    from its in-memory queues.
+    """
+    from perspicacite.web import state as web_state
+
+    return web_state.app_state.job_registry
+
+
+async def _start_github_ingest_job(registry: Any, url: str, ingest: Awaitable[Any]) -> str:
+    """Run an ingest in the background and report its outcome as a job.
+
+    Args:
+        registry: The job registry that records the outcome.
+        url: Repository URL, for the log.
+        ingest: The pending ingest, which yields an ``IngestSummary``.
+
+    Returns:
+        The job id.
+    """
+    job_id = await registry.create("github_ingest", total=0)
+
+    async def _run() -> None:
+        try:
+            await registry.finish(job_id, _summary_to_dict(await ingest))
+        except Exception as e:
+            logger.error("mcp_ingest_github_repo_error", url=url, job_id=job_id, error=str(e))
+            await registry.fail(job_id, str(e))
+
+    task = asyncio.create_task(_run())
+    _github_ingest_tasks.add(task)
+    task.add_done_callback(_github_ingest_tasks.discard)
+    return job_id
+
+
+@mcp.tool()
+async def get_job_status(job_id: str) -> str:
+    """Report how a background job is doing.
+
+    For a job id returned by a tool that ran in the background, such as
+    ``ingest_github_repo(background=True)``.
+
+    **Latency:** <1s. Poll every 10-30s.
+
+    Args:
+        job_id: The job id the tool returned.
+
+    Returns:
+        JSON envelope with id, kind, status ("running", "done" or "error"),
+        result (when done), error (when failed), created_at, updated_at.
+        ``success`` says the job was found, not that it succeeded.
+    """
+    registry = _web_job_registry()
+    if registry is None:
+        return _json_error("No job registry: background jobs need `perspicacite serve`")
+    job = await registry.get(job_id)
+    if job is None:
+        return _json_error(f"Job '{job_id}' not found")
+    return _json_ok(job)
+
+
 @mcp.tool()
 async def ingest_github_repo(
     url: str,
     kb_name: str,
     include: list[str] | None = None,
     exclude: list[str] | None = None,
+    background: bool = False,
 ) -> str:
     """Ingest a GitHub repository into a Perspicacité KB.
 
@@ -5364,17 +5433,22 @@ async def ingest_github_repo(
     contains a ``bundle.yml`` you want parsed for paper refs.
 
     **Latency:** 30-180s depending on repo size. Tarball is cached by
-    commit SHA so re-ingest is fast. Use >=240s HTTP timeout.
+    commit SHA so re-ingest is fast. Use >=240s HTTP timeout, or
+    ``background=True`` for a repository that may take longer.
 
     Args:
         url: GitHub URL (https://github.com/<org>/<repo>[@ref]).
         kb_name: Target KB name (created if missing).
         include: Optional list of include globs (gitwildmatch).
         exclude: Optional list of exclude globs.
+        background: Return a job id at once and ingest in the background;
+            follow it with ``get_job_status``. Without a job registry (MCP
+            running outside ``perspicacite serve``) the ingest runs inline.
 
     Returns:
         JSON envelope with kb_name, repo_org, repo_name, commit_sha,
-        files_added, chunks_added, mode.
+        files_added, chunks_added, mode. With ``background=True``:
+        job_id, kb_name, status ("running"), poll_url.
     """
     state = _require_state()
     if isinstance(state, str):
@@ -5392,16 +5466,27 @@ async def ingest_github_repo(
             exclude=list(exclude) if exclude else list(defaults.exclude),
         )
 
+    ingest = ingest_github_repo_pipeline(
+        url=url,
+        kb_name=kb_name,
+        config=state.config,
+        vector_store=state.vector_store,
+        embedding_service=state.embedding_provider,
+        session_store=state.session_store,
+        content=content,
+    )
+    registry = _web_job_registry() if background else None
+    if registry is not None:
+        job_id = await _start_github_ingest_job(registry, url, ingest)
+        return _json_ok({
+            "job_id": job_id,
+            "kb_name": kb_name,
+            "status": "running",
+            "poll_url": f"/api/jobs/{job_id}",
+        })
+
     try:
-        summary = await ingest_github_repo_pipeline(
-            url=url,
-            kb_name=kb_name,
-            config=state.config,
-            vector_store=state.vector_store,
-            embedding_service=state.embedding_provider,
-            session_store=state.session_store,
-            content=content,
-        )
+        summary = await ingest
     except Exception as e:
         logger.error("mcp_ingest_github_repo_error", url=url, error=str(e))
         return _json_error(f"GitHub repo ingest failed: {e}")
@@ -7960,6 +8045,7 @@ _TOOL_NAMES: list[str] = [
     "zotero_ingest_collection_to_kb",
     "ingest_asb_run",
     "ingest_github_repo",
+    "get_job_status",
     "ingest_skill_bundle",
     "web_search",
     "cancel_task",

@@ -83,7 +83,9 @@ ingest_github_repo(
 Latency (from the tool docstrings in `src/perspicacite/mcp/server.py`):
 
 - `ingest_github_repo`: 30–180s; tarball cache makes re-ingest fast.
-  Client HTTP timeout >=240s.
+  Client HTTP timeout >=240s. For a larger repository pass
+  `background=True`: the call returns a `job_id` at once, and
+  `get_job_status(job_id)` reports `running`, `done` or `error`.
 - `ingest_skill_bundle`: 60–600s; each linked DOI runs the full
   PDF-resolve + embed pipeline. Client timeout >=600s.
 
