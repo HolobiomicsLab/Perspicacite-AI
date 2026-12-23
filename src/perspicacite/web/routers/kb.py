@@ -538,7 +538,7 @@ async def _augment_with_pmc_supplementary(paper, app_state) -> dict:
     for papers without full text. Fully fail-soft — never raises into the
     ingest path. Returns a small stats dict for logging.
     """
-    stats = {"si_files": 0, "si_chars": 0, "si_skipped": 0}
+    stats = {"si_files": 0, "si_chars": 0, "si_skipped": 0, "si_peer_review": 0}
     doi = (getattr(paper, "doi", None) or getattr(paper, "id", None) or "").strip()
     if not doi or not getattr(paper, "full_text", None):
         return stats
@@ -552,7 +552,10 @@ async def _augment_with_pmc_supplementary(paper, app_state) -> dict:
         return stats
     try:
         from perspicacite.pipeline.download.pmc import get_supplementary_from_pmc
-        from perspicacite.pipeline.download.supplementary import fetch_supplementary_file
+        from perspicacite.pipeline.download.supplementary import (
+            fetch_supplementary_file,
+            is_peer_review,
+        )
         items = await get_supplementary_from_pmc(doi)
     except Exception as e:  # noqa: BLE001
         logger.info(f"pmc_si_discover_failed doi={doi} error={e}")
@@ -579,6 +582,9 @@ async def _augment_with_pmc_supplementary(paper, app_state) -> dict:
         if not text:
             stats["si_skipped"] += 1
             continue
+        if is_peer_review(text, label):
+            stats["si_peer_review"] += 1
+            continue
         caption = (it.get("caption") or "").strip()
         head = f"\n\n## Supplementary information: {label}\n"
         if caption:
@@ -590,7 +596,8 @@ async def _augment_with_pmc_supplementary(paper, app_state) -> dict:
         paper.full_text = (paper.full_text or "") + "\n\n# Supplementary Information (PMC-OA)\n" + "".join(blocks)
         logger.info(
             f"pmc_si_appended doi={doi} files={stats['si_files']} "
-            f"chars={stats['si_chars']} skipped={stats['si_skipped']}")
+            f"chars={stats['si_chars']} skipped={stats['si_skipped']} "
+            f"peer_review={stats['si_peer_review']}")
     return stats
 
 
@@ -1733,7 +1740,10 @@ async def add_pmc_supplementary(name: str, doi: str = Query(...)) -> dict:
         return {"error": f"Knowledge base '{name}' not found"}
     from perspicacite.models.papers import Paper, PaperSource
     from perspicacite.pipeline.download.pmc import get_supplementary_from_pmc
-    from perspicacite.pipeline.download.supplementary import fetch_supplementary_file
+    from perspicacite.pipeline.download.supplementary import (
+        fetch_supplementary_file,
+        is_peer_review,
+    )
     from perspicacite.rag.dynamic_kb import DynamicKnowledgeBase
 
     cfg = getattr(app_state.config, "pdf_download", None) if app_state.config else None
@@ -1765,7 +1775,7 @@ async def add_pmc_supplementary(name: str, doi: str = Query(...)) -> dict:
         if not data:
             continue
         text = await _si_bytes_to_text(data, url, mime, app_state.pdf_parser, max_chars)
-        if not text:
+        if not text or is_peer_review(text, label):
             continue
         papers.append(Paper(
             id=pid, title=f"Supplementary information: {label}", doi=None,
