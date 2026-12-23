@@ -22,6 +22,7 @@ from perspicacite.logging import get_logger
 from perspicacite.models.kb import chroma_collection_name_for_kb
 from perspicacite.models.rag import RAGMode, RAGRequest, RAGResponse, SourceReference, StreamEvent
 from perspicacite.provenance.context import get_collector
+from perspicacite.rag.citation_links import CitationLinks
 from perspicacite.rag.code_excerpts import collect_code_excerpts
 from perspicacite.rag.conversation_helpers import compute_retrieval_query, format_conversation_block
 from perspicacite.rag.figure_refs import collect_figure_refs
@@ -518,6 +519,9 @@ EVIDENCE EPISTEMICS: Only conclude a claim is REFUTED when a retrieved paper EXP
         else:
             sources = prepare_sources(selected_documents, max_docs=cap)  # was self._prepare_sources (always 5)
 
+        shown = [*paper_results, *selected_documents, *sources]
+        answer = CitationLinks(shown, request, mode="advanced").resolve(answer)
+
         # Step 6: Append references section to answer
         if sources:
             references = self._format_references(sources)
@@ -914,6 +918,8 @@ Sources:
             is_o_series = model.startswith("o") or "gpt-5" in model
 
         # Stream the LLM response (v1 get_response structure; no refinement when streaming)
+        shown = [*paper_results, *selected_documents, *sources]
+        links = CitationLinks(shown, request, mode="advanced")
         full_response = ""
         answer_call = LLMCallResult()
         try:
@@ -927,7 +933,7 @@ Sources:
             if not is_o_series:
                 stream_kwargs["temperature"] = temperature
             stream_kwargs["call_result"] = answer_call
-            async for chunk in llm.stream(**stream_kwargs):
+            async for chunk in links.stream(llm.stream(**stream_kwargs)):
                 full_response += chunk
                 yield StreamEvent.content(chunk)
             answer_truncated = answer_call.truncated
@@ -960,6 +966,7 @@ Sources:
             except Exception as fallback_exc:
                 yield StreamEvent.llm_error(fallback_exc)
                 return
+            answer = links.resolve(answer)
             yield StreamEvent.content(answer)
             full_response = answer
             answer_truncated = answer_call.truncated

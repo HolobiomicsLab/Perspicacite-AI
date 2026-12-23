@@ -1,0 +1,356 @@
+"""Check every inline citation link of an answer against the retrieved sources.
+
+The modes ask the model to write Markdown links with an author, a year and a DOI. Those can be
+wrong. Here the address and the hover title come from the server's metadata, a wrong author or
+year is corrected, and a DOI that was never retrieved loses its link and says so.
+
+This checks the identity of a reference. It does not check that the paper supports the sentence.
+Links to other web pages and bare DOIs outside a link are left as they are.
+"""
+
+import re
+import unicodedata
+from collections.abc import AsyncIterable, AsyncIterator, Iterable
+from dataclasses import asdict, dataclass, field
+from typing import Any
+from urllib.parse import unquote
+
+from perspicacite.logging import get_logger
+from perspicacite.rag.utils import clean_scholar_author_blob, strip_bibtex_braces
+
+logger = get_logger(__name__)
+
+MAX_LINK_CHARS = 4000
+NOT_FOUND = " [reference not found in the retrieved sources]"
+AMBIGUOUS = " [reference unclear: the text and the link name different sources]"
+
+_DOI = re.compile(r"\b10\.\d{4,9}/[^\s\"'<>\]}]+", re.I)
+_DOI_ADDRESS = re.compile(r"(?:https?://(?:dx\.)?doi\.org/|doi:)?(10\.\d{4,9}/\S+)", re.I)
+_CITATION_LABEL = re.compile(r"\b(?:1[89]|20)\d\d\b|\bet al\b", re.I)
+_LABEL = r"\[((?:\\.|[^\[\]\\]|\[(?:\\.|[^\[\]\\])*\])*)\]"
+_URL = r"<[^<>\n]*>|(?:\\.|[^\s()\\]|\((?:\\.|[^\s()\\]|\([^\s()]*\))*\))*"
+_LINK = re.compile(rf"{_LABEL}\([ \t]*({_URL})(?:\s+(?:\"[^\n]*\"|'[^\n]*'))?\s*\)", re.S)
+_CLOSED_LABEL = re.compile(_LABEL, re.S)
+
+
+@dataclass
+class LinkReport:
+    """What happened to the links of one answer."""
+
+    resolved: int = 0
+    relabeled: int = 0
+    unresolved: int = 0
+    given: int = 0
+    external: int = 0
+    unresolved_urls: list[str] = field(default_factory=list)
+
+
+@dataclass
+class Reference:
+    """Metadata of one retrieved source. Missing fields stay empty."""
+
+    title: str = ""
+    author: str = ""
+    several_authors: bool = False
+    year: str = ""
+    journal: str = ""
+    doi: str = ""
+    url: str = ""
+
+    def complete_with(self, other: "Reference") -> None:
+        """Fill the empty fields from another record of the same paper."""
+        if not self.author:
+            self.author, self.several_authors = other.author, other.several_authors
+        for name in ("title", "year", "journal", "url"):
+            setattr(self, name, getattr(self, name) or getattr(other, name))
+
+    def named_in(self, label: str) -> bool:
+        """The label carries a name of the first author and the year, as far as they are known."""
+        words = set(re.findall(r"\w+", _plain(label)))
+        names = _name_words(self.author)
+        return (not names or bool(names & words)) and (not self.year or self.year in words)
+
+    @property
+    def label(self) -> str:
+        """`(Author et al., Year)`. A name without a comma is shown whole, never guessed."""
+        name = self.author.split(",")[0].strip() or "Author unknown"
+        return f"({name}{' et al.' if self.several_authors else ''}, {self.year or 'n.d.'})"
+
+    def link(self, label: str) -> str:
+        """Markdown link with the address and the hover title of the index."""
+        parts = [p.rstrip(". ") for p in (self.title, self.year, self.journal) if p]
+        hover = ". ".join(parts).replace("\\", "").replace('"', "'")
+        address = f"https://doi.org/{self.doi}" if self.doi else self.url
+        return f'[{label}]({address} "{hover}.")' if hover else f"[{label}]({address})"
+
+
+def _plain(text: str) -> str:
+    letters = unicodedata.normalize("NFD", text)
+    return "".join(c for c in letters if not unicodedata.combining(c)).casefold()
+
+
+def _name_words(author: str) -> set[str]:
+    """Words of a name, without initials unless there is nothing else."""
+    words = re.findall(r"\w+", author)
+    return {_plain(w) for w in words if len(w) > 1 and not w.isupper()} or set(map(_plain, words))
+
+
+def _first_author(authors: Any) -> tuple[str, bool]:
+    """First author as written in the metadata, and whether others follow."""
+    items = [authors] if isinstance(authors, str) else list(authors or [])
+    items = [strip_bibtex_braces(clean_scholar_author_blob(str(a))) for a in items if a]
+    if not items:
+        return "", False
+    first, *others = re.split(r"\s+and\s+|;", items[0])
+    parts = [p.strip() for p in first.split(",") if p.strip()]
+    # "Lowry, Oliver" is one person. "R Tautenhahn, C Bottcher" is a list.
+    if len(parts) == 2 and min(len(p.split()) for p in parts) == 1:
+        return ", ".join(parts), bool(others or items[1:])
+    return parts[0] if parts else "", bool(others or items[1:] or parts[1:])
+
+
+def _doi_of(address: str) -> str:
+    """The DOI of a doi.org address or of a bare DOI, lower case, else an empty string."""
+    found = _DOI_ADDRESS.fullmatch(unquote(address.strip()))
+    if not found:
+        return ""
+    doi = found[1].split("?")[0].split("#")[0].rstrip(".,;:")
+    return doi.rstrip(")").lower() if doi.count(")") > doi.count("(") else doi.lower()
+
+
+def _same_page(url: str) -> str:
+    return re.sub(r"^https?://(www\.)?", "", url.strip()).rstrip("/")
+
+
+def _reference(document: Any) -> Reference:
+    """Read a source object, a paper dict or a retrieved chunk."""
+    record = getattr(getattr(document, "chunk", None), "metadata", None) or document
+
+    def get(name: str) -> Any:
+        return record.get(name) if isinstance(record, dict) else getattr(record, name, None)
+
+    author, several = _first_author(get("authors"))
+    year = re.search(r"\d{4}", str(get("year") or ""))
+    url = str(get("url") or "")
+    return Reference(
+        title=" ".join(strip_bibtex_braces(str(get("title") or "")).split()),
+        author=author,
+        several_authors=several,
+        year=year[0] if year else "",
+        journal=" ".join(strip_bibtex_braces(str(get("journal") or "")).split()),
+        doi=_doi_of(str(get("doi") or "")) or _doi_of(url),
+        url=url,
+    )
+
+
+class LinkIndex:
+    """Every source shown to the model, by DOI and by address.
+
+    `given` is text the model received from the user or from earlier turns. A DOI found there was
+    not invented by the model, even if this search did not retrieve it.
+    """
+
+    def __init__(self, documents: Iterable[Any], given: str = "") -> None:
+        self.references: list[Reference] = []
+        self._known: dict[str, Reference] = {}
+        self._given = {_doi_of(m) for m in _DOI.findall(given)}
+        for reference in map(_reference, documents):
+            keys = [k for k in (reference.doi, _same_page(reference.url)) if k]
+            known = next((self._known[k] for k in keys if k in self._known), None)
+            if known:
+                known.complete_with(reference)
+            else:
+                self.references.append(reference)
+            for key in keys:
+                self._known.setdefault(key, known or reference)
+
+    def resolve(self, label: str, address: str, original: str, report: LinkReport) -> str:
+        """The text to show for one link."""
+        address = re.sub(r"\\(.)", r"\1", address.strip("<>"))
+        doi = _doi_of(address)
+        reference = self._known.get(doi or _same_page(address)) if address else None
+        if reference:
+            return self._show(label, reference, address, report)
+        if doi in self._given and doi:
+            report.given += 1
+            return original
+        if not doi and address not in ("", "#"):
+            report.external += 1
+            return original
+        without_doi = [r for r in self.references if not r.doi and r.author and r.named_in(label)]
+        if not doi and len(without_doi) == 1:
+            report.resolved += 1
+            return label
+        return self._refuse(label, address, NOT_FOUND, report)
+
+    def _show(self, label: str, reference: Reference, address: str, report: LinkReport) -> str:
+        if not _CITATION_LABEL.search(label) or reference.named_in(label):
+            report.resolved += 1
+            return reference.link(label)
+        others = (r for r in self.references if r is not reference and r.author and r.year)
+        if any(other.named_in(label) for other in others):
+            return self._refuse(label, address, AMBIGUOUS, report)
+        report.relabeled += 1
+        return reference.link(reference.label)
+
+    @staticmethod
+    def _refuse(label: str, address: str, reason: str, report: LinkReport) -> str:
+        report.unresolved += 1
+        report.unresolved_urls.append(address)
+        return label + reason
+
+
+class LinkStream:
+    """Resolve links in a text that arrives in pieces.
+
+    One character at a time, so the way the text is cut never changes the result. Only an open
+    link or an open inline code is held back. Code and images pass unchanged.
+    """
+
+    def __init__(self, index: LinkIndex) -> None:
+        self.report = LinkReport()
+        self._index = index
+        self._held = ""
+        self._out: list[str] = []
+        self._line = ""
+        self._fence = ""
+        self._is_escaped = False
+        self._is_image = False
+
+    def feed(self, chunk: str) -> str:
+        """Add a piece of text and return what can be shown now."""
+        waiting = list(reversed(chunk))
+        while waiting:
+            self._read(waiting.pop(), waiting)
+        return self._flush()
+
+    def close(self) -> str:
+        """Return what was still held back."""
+        while self._held:
+            if self._is_code_closed(self._held):
+                self._emit(self._held)
+                self._held = ""
+            else:
+                waiting: list[str] = []
+                self._release(waiting)
+                while waiting:
+                    self._read(waiting.pop(), waiting)
+        return self._flush()
+
+    def _flush(self) -> str:
+        text = "".join(self._out)
+        self._out.clear()
+        return text
+
+    def _emit(self, text: str) -> None:
+        self._out.append(text)
+        self._line = (self._line + text).rsplit("\n", 1)[-1]
+
+    def _read(self, char: str, waiting: list[str]) -> None:
+        if self._fence:
+            self._read_fenced(char)
+        elif not self._held:
+            self._read_plain(char)
+        elif self._held[0] == "[":
+            self._read_link(char, waiting)
+        else:
+            self._read_code(char, waiting)
+
+    def _read_plain(self, char: str) -> None:
+        if not self._is_escaped and (char in "[`" or (char == "~" and not self._line.strip())):
+            self._held = char
+            return
+        self._is_image = char == "!" and not self._is_escaped
+        self._is_escaped = char == "\\" and not self._is_escaped
+        self._emit(char)
+
+    def _read_fenced(self, char: str) -> None:
+        line = self._line.strip()
+        self._emit(char)
+        if char == "\n" and set(line) == {self._fence[0]} and len(line) >= len(self._fence):
+            self._fence = ""
+
+    def _read_code(self, char: str, waiting: list[str]) -> None:
+        """Inline code, or the first line of a fenced block, held until its kind is known."""
+        held = self._held
+        is_plain_tilde = set(held) == {"~"} and len(held) < 3
+        if char != held[-1] and (is_plain_tilde or self._is_code_closed(held)):
+            self._emit(held)
+            self._held = ""
+            self._is_image = False
+            waiting.append(char)
+            return
+        self._held += char
+        if char == "\n" and self._is_fence_opening(self._held):
+            self._fence = self._held[: self._opening_size(self._held)]
+            self._emit(self._held)
+            self._held = ""
+        elif char == "\n" or len(self._held) > MAX_LINK_CHARS:
+            self._release(waiting)
+
+    @staticmethod
+    def _opening_size(held: str) -> int:
+        return len(held) - len(held.lstrip(held[0]))
+
+    def _is_fence_opening(self, held: str) -> bool:
+        """Three marks at the start of a line, without a backtick later on that line."""
+        size = self._opening_size(held)
+        return size >= 3 and not self._line.strip() and "`" not in held[size:]
+
+    @staticmethod
+    def _is_code_closed(held: str) -> bool:
+        opening = LinkStream._opening_size(held)
+        closing = len(held) - len(held.rstrip("`"))
+        return held[0] == "`" and opening < len(held) and opening == closing
+
+    def _read_link(self, char: str, waiting: list[str]) -> None:
+        self._held += char
+        held = self._held
+        if char == ")" and (link := _LINK.fullmatch(held)) and "](" not in link[1]:
+            self._held = ""
+            is_image, self._is_image = self._is_image, False
+            shown = held if is_image else self._index.resolve(link[1], link[2], held, self.report)
+            self._emit(shown)
+            return
+        closed = _CLOSED_LABEL.match(held) if held[-2] == "]" else None
+        is_text = closed and closed.end() == len(held) - 1 and char != "("
+        if is_text or held.endswith("\n\n") or len(held) > MAX_LINK_CHARS:
+            self._release(waiting)
+
+    def _release(self, waiting: list[str]) -> None:
+        """The held text was not a link or a code. Show its opening and read the rest again."""
+        held, self._held = self._held, ""
+        size = 1 if held[0] == "[" else self._opening_size(held)
+        self._is_image = False
+        self._emit(held[:size])
+        waiting.extend(reversed(held[size:]))
+
+
+class CitationLinks:
+    """The link check of one answer, whole or streamed."""
+
+    def __init__(self, documents: Iterable[Any], request: Any, *, mode: str) -> None:
+        turns = getattr(request, "conversation_history", None) or []
+        given = [request.query, *(str(turn.get("content", "")) for turn in turns)]
+        self._index = LinkIndex(documents, "\n".join(given))
+        self._mode = mode
+
+    def resolve(self, text: str) -> str:
+        """Check a complete answer."""
+        stream = LinkStream(self._index)
+        shown = stream.feed(text) + stream.close()
+        self._log(stream.report)
+        return shown
+
+    async def stream(self, chunks: AsyncIterable[str]) -> AsyncIterator[str]:
+        """Check an answer while it arrives. Never yields an empty piece."""
+        stream = LinkStream(self._index)
+        async for chunk in chunks:
+            if shown := stream.feed(chunk):
+                yield shown
+        if shown := stream.close():
+            yield shown
+        self._log(stream.report)
+
+    def _log(self, report: LinkReport) -> None:
+        logger.info("citation_links", mode=self._mode, **asdict(report))

@@ -17,6 +17,7 @@ from perspicacite.llm.client import LLMCallResult
 from perspicacite.logging import get_logger
 from perspicacite.models.rag import RAGMode, RAGRequest, RAGResponse, SourceReference, StreamEvent
 from perspicacite.provenance.context import get_collector
+from perspicacite.rag.citation_links import CitationLinks
 from perspicacite.rag.code_excerpts import collect_code_excerpts
 from perspicacite.rag.conversation_helpers import (
     build_user_message_with_history,
@@ -516,6 +517,9 @@ class BasicRAGMode(BaseRAGMode):
             config=self.config,
         )
 
+        links = CitationLinks([*paper_results, *sources], request, mode="basic")
+        answer = links.resolve(answer)
+
         # Step 6: Append references section to answer using utility function
         if sources:
             references = format_references(sources)
@@ -888,9 +892,10 @@ class BasicRAGMode(BaseRAGMode):
         ]
 
         # Stream the LLM response
+        links = CitationLinks([*paper_results, *sources], request, mode="basic")
         answer_call = LLMCallResult()
         try:
-            async for chunk in llm.stream(
+            chunks = llm.stream(
                 messages=messages,
                 model=request.model,
                 provider=request.provider,
@@ -898,7 +903,8 @@ class BasicRAGMode(BaseRAGMode):
                 temperature=0.3,
                 stage="basic.answer",
                 call_result=answer_call,
-            ):
+            )
+            async for chunk in links.stream(chunks):
                 yield StreamEvent.content(chunk)
             answer_truncated = answer_call.truncated
         except Exception as e:
@@ -918,7 +924,7 @@ class BasicRAGMode(BaseRAGMode):
             except Exception as fallback_exc:
                 yield StreamEvent.llm_error(fallback_exc)
                 return
-            yield StreamEvent.content(answer)
+            yield StreamEvent.content(links.resolve(answer))
             answer_truncated = answer_call.truncated
 
         # The synchronous copyright-detection pass is intentionally NOT run on
