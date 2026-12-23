@@ -13,12 +13,12 @@ from perspicacite.config.schema import Config
 from perspicacite.models.rag import RAGMode, RAGRequest, SourceReference
 from perspicacite.rag import citation_links
 from perspicacite.rag.citation_links import NOT_FOUND
-from perspicacite.rag.modes import advanced, basic, deep_research
+from perspicacite.rag.modes import advanced, basic, contradiction, deep_research
 
 RIGHT, HIDDEN = "10.1234/right", "10.1234/hidden"
 ANSWER = (
     "Known [(Alpha, 2024)](https://doi.org/10.1234/right), "
-    "misnamed [(Wrong, 1999)](https://doi.org/10.1234/hidden) "
+    "misnamed [(Wrong, 2020)](https://doi.org/10.1234/hidden) "
     "and invented [(Ghost, 2018)](https://doi.org/10.1234/ghost)."
 )
 SHOWN = (
@@ -158,3 +158,22 @@ async def test_reference_of_an_earlier_turn_keeps_its_link(monkeypatch, reports)
     response = await mode.execute(request, FakeModel(), MagicMock(), MagicMock(), MagicMock())
     assert "[(Ghost, 2018)](https://doi.org/10.1234/ghost)" in response.answer
     assert reports[0].kwargs["given"] == 1
+
+
+@pytest.mark.parametrize("streams", [True, False])
+@pytest.mark.parametrize("few_papers", [True, False])
+async def test_contradiction_brief_names_a_doi_it_never_read(
+    streams, few_papers, monkeypatch, reports
+):
+    mode = contradiction.ContradictionRAGMode(Config())
+    request = RAGRequest(query="q", mode=RAGMode.CONTRADICTION, kb_name="kb")
+    hits = [dict(text="passage", score=1.0, metadata=SimpleNamespace(**p)) for p in PAPERS]
+    model = FakeModel(streams)
+    if few_papers:
+        stream = mode._fallback_answer_stream(request, hits, model)
+    else:
+        summaries = [dict(title=p["title"], doi=p["doi"], claims="claim") for p in PAPERS]
+        stream = mode._synthesize_stream(request, "q", {}, summaries, hits, model)
+    events = [event async for event in stream]
+    shown = "".join(json.loads(e.data)["delta"] for e in events if e.event == "content")
+    assert shown == SHOWN and [r.kwargs["mode"] for r in reports] == ["contradiction"]

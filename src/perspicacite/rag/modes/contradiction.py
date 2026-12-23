@@ -29,6 +29,7 @@ from perspicacite.models.rag import (
     StreamEvent,
 )
 from perspicacite.rag import prompts as _prompts
+from perspicacite.rag.citation_links import CitationLinks
 from perspicacite.rag.modes.base import BaseRAGMode
 from perspicacite.rag.telemetry import emit_phase
 from perspicacite.rag.multimodal import wrap_messages_for_chunks
@@ -231,8 +232,9 @@ class ContradictionRAGMode(BaseRAGMode):
             model=getattr(request, "model", None),
             config=self.config,
         )
+        links = CitationLinks([*documents, *paper_summaries], request, mode="contradiction")
         try:
-            async for chunk in llm.stream(
+            chunks = llm.stream(
                 messages=messages,
                 model=getattr(request, "model", None) or "",
                 provider=getattr(request, "provider", None),
@@ -240,7 +242,8 @@ class ContradictionRAGMode(BaseRAGMode):
                 # before the missing-model bug was fixed. 0.3 was too conservative and
                 # produced INSUFFICIENT EVIDENCE for almost every claim.
                 max_tokens=2000, temperature=0.7, stage="contradiction.synthesis",
-            ):
+            )
+            async for chunk in links.stream(chunks):
                 yield StreamEvent.content(chunk)
         except AttributeError:
             # LLM has no stream() method; fall back to one-shot complete()
@@ -248,7 +251,7 @@ class ContradictionRAGMode(BaseRAGMode):
                 answer = await llm.complete(messages=messages, stage="contradiction.synthesis")
                 if not isinstance(answer, str):
                     answer = str(answer)
-                yield StreamEvent.content(answer)
+                yield StreamEvent.content(links.resolve(answer))
             except Exception as exc:
                 logger.error("synthesis_failed", error=str(exc))
                 yield StreamEvent.llm_error(exc)
@@ -259,7 +262,7 @@ class ContradictionRAGMode(BaseRAGMode):
                 answer = await llm.complete(messages=messages, stage="contradiction.synthesis")
                 if not isinstance(answer, str):
                     answer = str(answer)
-                yield StreamEvent.content(answer)
+                yield StreamEvent.content(links.resolve(answer))
             except Exception as exc2:
                 logger.error("synthesis_fallback_failed", error=str(exc2))
                 yield StreamEvent.llm_error(exc2)
@@ -289,20 +292,22 @@ class ContradictionRAGMode(BaseRAGMode):
             model=getattr(request, "model", None),
             config=self.config,
         )
+        links = CitationLinks(chunks, request, mode="contradiction")
         try:
-            async for chunk in llm.stream(
+            pieces = llm.stream(
                 messages=messages,
                 model=getattr(request, "model", None) or "",
                 provider=getattr(request, "provider", None),
                 max_tokens=1500, temperature=0.3, stage="contradiction.fallback",
-            ):
+            )
+            async for chunk in links.stream(pieces):
                 yield StreamEvent.content(chunk)
         except AttributeError:
             try:
                 answer = await llm.complete(messages=messages, stage="contradiction.fallback")
                 if not isinstance(answer, str):
                     answer = str(answer)
-                yield StreamEvent.content(answer)
+                yield StreamEvent.content(links.resolve(answer))
             except Exception as exc:
                 yield StreamEvent.content(f"(Answer generation failed: {exc})")
         except Exception:
@@ -310,7 +315,7 @@ class ContradictionRAGMode(BaseRAGMode):
                 answer = await llm.complete(messages=messages, stage="contradiction.fallback")
                 if not isinstance(answer, str):
                     answer = str(answer)
-                yield StreamEvent.content(answer)
+                yield StreamEvent.content(links.resolve(answer))
             except Exception as exc2:
                 yield StreamEvent.content(f"(Answer generation failed: {exc2})")
 

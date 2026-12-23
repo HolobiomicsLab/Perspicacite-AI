@@ -5,7 +5,8 @@ wrong. Here the address and the hover title come from the server's metadata, a w
 year is corrected, and a DOI that was never retrieved loses its link and says so.
 
 This checks the identity of a reference. It does not check that the paper supports the sentence.
-Links to other web pages and bare DOIs outside a link are left as they are.
+Links to other web pages are left as they are. A DOI written outside a link is left in the text,
+and named in a closing note when the model read it nowhere.
 """
 
 import re
@@ -21,11 +22,15 @@ from perspicacite.rag.utils import clean_scholar_author_blob, strip_bibtex_brace
 logger = get_logger(__name__)
 
 MAX_LINK_CHARS = 4000
+MIN_TITLE_WORDS = 2
+PLACEHOLDERS = {"author", "authors", "unknown", "surname", "year", "et", "al", "n", "d", "nd"}
 NOT_FOUND = " [reference not found in the retrieved sources]"
+UNREAD = "\n\n*DOI not found in the retrieved sources: {}.*"
 AMBIGUOUS = " [reference unclear: the text and the link name different sources]"
 
 _DOI = re.compile(r"\b10\.\d{4,9}/[^\s\"'<>\]}]+", re.I)
 _DOI_ADDRESS = re.compile(r"(?:https?://(?:dx\.)?doi\.org/|doi:)?(10\.\d{4,9}/\S+)", re.I)
+_DOI_SITE = re.compile(r"(?:https?://(?:dx\.)?doi\.org/?|doi:)", re.I)
 _CITATION_LABEL = re.compile(r"\b(?:1[89]|20)\d\d\b|\bet al\b", re.I)
 _LABEL = r"\[((?:\\.|[^\[\]\\]|\[(?:\\.|[^\[\]\\])*\])*)\]"
 _URL = r"<[^<>\n]*>|(?:\\.|[^\s()\\]|\((?:\\.|[^\s()\\]|\([^\s()]*\))*\))*"
@@ -56,6 +61,7 @@ class Reference:
     journal: str = ""
     doi: str = ""
     url: str = ""
+    identifiers: tuple[str, ...] = ()
 
     def complete_with(self, other: "Reference") -> None:
         """Fill the empty fields from another record of the same paper."""
@@ -66,9 +72,23 @@ class Reference:
 
     def named_in(self, label: str) -> bool:
         """The label carries a name of the first author and the year, as far as they are known."""
-        words = set(re.findall(r"\w+", _plain(label)))
+        return all(self._matches(label))
+
+    def partly_named_in(self, label: str) -> bool:
+        """One of the two is right, so the other one can be corrected."""
+        known = (bool(self.author), bool(self.year))
+        return any(k and m for k, m in zip(known, self._matches(label), strict=True))
+
+    def _matches(self, label: str) -> tuple[bool, bool]:
+        words = set(_words(label))
         names = _name_words(self.author)
-        return (not names or bool(names & words)) and (not self.year or self.year in words)
+        return not names or bool(names & words), not self.year or self.year in words
+
+    def titled_in(self, label: str) -> bool:
+        """The label opens with the title, or with the first words of it."""
+        named, title = [w for w in _words(label) if not w.isdigit()], _words(self.title)
+        size = min(len(named), len(title))
+        return size >= MIN_TITLE_WORDS and named[:size] == title[:size]
 
     @property
     def label(self) -> str:
@@ -77,16 +97,25 @@ class Reference:
         return f"({name}{' et al.' if self.several_authors else ''}, {self.year or 'n.d.'})"
 
     def link(self, label: str) -> str:
-        """Markdown link with the address and the hover title of the index."""
+        """Markdown link with the address and the hover title of the index.
+
+        A source known only by an internal identifier has no address, so its label stays plain.
+        """
+        address = f"https://doi.org/{self.doi}" if self.doi else self.url
+        if not address:
+            return label
         parts = [p.rstrip(". ") for p in (self.title, self.year, self.journal) if p]
         hover = ". ".join(parts).replace("\\", "").replace('"', "'")
-        address = f"https://doi.org/{self.doi}" if self.doi else self.url
         return f'[{label}]({address} "{hover}.")' if hover else f"[{label}]({address})"
 
 
 def _plain(text: str) -> str:
     letters = unicodedata.normalize("NFD", text)
     return "".join(c for c in letters if not unicodedata.combining(c)).casefold()
+
+
+def _words(text: str) -> list[str]:
+    return re.findall(r"\w+", _plain(text))
 
 
 def _name_words(author: str) -> set[str]:
@@ -118,16 +147,33 @@ def _doi_of(address: str) -> str:
     return doi.rstrip(")").lower() if doi.count(")") > doi.count("(") else doi.lower()
 
 
+def _dois_in(text: str) -> set[str]:
+    return {doi for match in _DOI.findall(text) if (doi := _doi_of(match))}
+
+
+def _passage(document: Any) -> str:
+    """The text of a document as the model could read it."""
+    record = getattr(document, "chunk", document)
+    fields = ("full_text", "text", "chunk_text", "abstract", "claims")
+    return "\n".join(str(_field(record, name) or "") for name in fields)
+
+
 def _same_page(url: str) -> str:
     return re.sub(r"^https?://(www\.)?", "", url.strip()).rstrip("/")
 
 
+def _field(record: Any, name: str) -> Any:
+    return record.get(name) if isinstance(record, dict) else getattr(record, name, None)
+
+
 def _reference(document: Any) -> Reference:
     """Read a source object, a paper dict or a retrieved chunk."""
-    record = getattr(getattr(document, "chunk", None), "metadata", None) or document
+    record = getattr(document, "chunk", document)
+    if not (_field(record, "title") or _field(record, "doi")):
+        record = _field(record, "metadata") or record
 
     def get(name: str) -> Any:
-        return record.get(name) if isinstance(record, dict) else getattr(record, name, None)
+        return _field(record, name)
 
     author, several = _first_author(get("authors"))
     year = re.search(r"\d{4}", str(get("year") or ""))
@@ -140,6 +186,7 @@ def _reference(document: Any) -> Reference:
         journal=" ".join(strip_bibtex_braces(str(get("journal") or "")).split()),
         doi=_doi_of(str(get("doi") or "")) or _doi_of(url),
         url=url,
+        identifiers=tuple(str(get(name)).lower() for name in ("doi", "paper_id") if get(name)),
     )
 
 
@@ -153,9 +200,13 @@ class LinkIndex:
     def __init__(self, documents: Iterable[Any], given: str = "") -> None:
         self.references: list[Reference] = []
         self._known: dict[str, Reference] = {}
-        self._given = {_doi_of(m) for m in _DOI.findall(given)}
-        for reference in map(_reference, documents):
-            keys = [k for k in (reference.doi, _same_page(reference.url)) if k]
+        self._given = _dois_in(given)
+        self._quoted: set[str] = set()
+        for document in documents:
+            reference = _reference(document)
+            self._quoted |= _dois_in(_passage(document))
+            keys = [reference.doi, _same_page(reference.url), *reference.identifiers]
+            keys = [k for k in keys if k]
             known = next((self._known[k] for k in keys if k in self._known), None)
             if known:
                 known.complete_with(reference)
@@ -164,31 +215,44 @@ class LinkIndex:
             for key in keys:
                 self._known.setdefault(key, known or reference)
 
+    def unread_dois(self, text: str) -> list[str]:
+        """DOIs of an answer that no source, passage or earlier turn contains."""
+        read = self._given | self._quoted | self._known.keys()
+        return sorted(_dois_in(text) - read)
+
     def resolve(self, label: str, address: str, original: str, report: LinkReport) -> str:
         """The text to show for one link."""
         address = re.sub(r"\\(.)", r"\1", address.strip("<>"))
         doi = _doi_of(address)
-        reference = self._known.get(doi or _same_page(address)) if address else None
+        site = _DOI_SITE.match(address)
+        target = unquote(address[site.end() :]).lower() if site else _same_page(address)
+        reference = self._known.get(doi or target)
         if reference:
             return self._show(label, reference, address, report)
         if doi in self._given and doi:
             report.given += 1
             return original
-        if not doi and address not in ("", "#"):
+        if not site and address not in ("", "#"):
             report.external += 1
             return original
         without_doi = [r for r in self.references if not r.doi and r.author and r.named_in(label)]
-        if not doi and len(without_doi) == 1:
+        if not site and len(without_doi) == 1:
             report.resolved += 1
             return label
         return self._refuse(label, address, NOT_FOUND, report)
 
     def _show(self, label: str, reference: Reference, address: str, report: LinkReport) -> str:
-        if not _CITATION_LABEL.search(label) or reference.named_in(label):
+        """Keep a right label, complete or correct one, and refuse to choose between two sources."""
+        is_citation = _CITATION_LABEL.search(label)
+        if not is_citation or reference.named_in(label) or reference.titled_in(label):
             report.resolved += 1
             return reference.link(label)
-        others = (r for r in self.references if r is not reference and r.author and r.year)
-        if any(other.named_in(label) for other in others):
+        is_empty = all(w in PLACEHOLDERS or w.isdigit() for w in _words(label))
+        others = [r for r in self.references if r is not reference]
+        names_another = any(
+            (r.author and r.year and r.named_in(label)) or r.titled_in(label) for r in others
+        )
+        if not is_empty and (names_another or not reference.partly_named_in(label)):
             return self._refuse(label, address, AMBIGUOUS, report)
         report.relabeled += 1
         return reference.link(reference.label)
@@ -340,17 +404,23 @@ class CitationLinks:
         stream = LinkStream(self._index)
         shown = stream.feed(text) + stream.close()
         self._log(stream.report)
-        return shown
+        return shown + self._note(shown)
 
     async def stream(self, chunks: AsyncIterable[str]) -> AsyncIterator[str]:
         """Check an answer while it arrives. Never yields an empty piece."""
-        stream = LinkStream(self._index)
+        stream, body = LinkStream(self._index), ""
         async for chunk in chunks:
             if shown := stream.feed(chunk):
+                body += shown
                 yield shown
-        if shown := stream.close():
-            yield shown
+        tail = stream.close()
+        if tail := tail + self._note(body + tail):
+            yield tail
         self._log(stream.report)
+
+    def _note(self, shown: str) -> str:
+        unread = self._index.unread_dois(shown)
+        return UNREAD.format(", ".join(unread)) if unread else ""
 
     def _log(self, report: LinkReport) -> None:
         logger.info("citation_links", mode=self._mode, **asdict(report))

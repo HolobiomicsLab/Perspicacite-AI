@@ -8,7 +8,13 @@ import pytest
 
 from perspicacite.models.rag import SourceReference
 from perspicacite.rag import citation_links
-from perspicacite.rag.citation_links import AMBIGUOUS, NOT_FOUND, LinkIndex, LinkStream
+from perspicacite.rag.citation_links import (
+    AMBIGUOUS,
+    NOT_FOUND,
+    CitationLinks,
+    LinkIndex,
+    LinkStream,
+)
 
 LOWRY = "10.1016/S0021-9258(19)52451-6"
 FBMN = "10.1038/s41592-020-0933-6"
@@ -62,14 +68,27 @@ def test_right_label_is_kept_with_the_address_and_hover_of_the_index(label, doi,
 def test_wrong_author_or_year_is_corrected_without_guessing_the_family_name():
     assert check(cite("(Jones et al., 1951)", LOWRY))[0] == f"[(Lowry, 1951)]{LOWRY_LINK}"
     assert check(cite("(Lowry, 1999)", LOWRY))[0] == f"[(Lowry, 1951)]{LOWRY_LINK}"
+    assert check(cite("(Authors, 1900)", LOWRY))[0] == f"[(Lowry, 1951)]{LOWRY_LINK}"
+    assert check(cite("(Author unknown, 1951)", LOWRY))[0] == f"[(Lowry, 1951)]{LOWRY_LINK}"
     shown, report = check(cite("(Jones, 2020)", FBMN))
     assert shown == f"[(Nothias Louis-Félix et al., 2020)]{FBMN_LINK}" and report.relabeled == 1
 
 
-def test_label_of_another_source_is_never_decided():
-    shown, report = check(cite("(Lowry, 1951)", FBMN))
-    assert shown == "(Lowry, 1951)" + AMBIGUOUS
+@pytest.mark.parametrize(
+    "label", ["(Lowry, 1951)", "(Protein measurement, 1951)", "3, Agarwal et al., 2024"]
+)
+def test_label_and_link_that_disagree_are_never_decided(label):
+    shown, report = check(cite(label, FBMN))
+    assert shown == label + AMBIGUOUS
     assert report.unresolved == 1 and report.unresolved_urls == [f"https://doi.org/{FBMN}"]
+
+
+@pytest.mark.parametrize(
+    "label", ["(Feature-based networking, 2020)", "(Feature-Based Networking: a guide, 2021)"]
+)
+def test_source_named_by_its_title_keeps_its_label(label):
+    shown, report = check(cite(label, FBMN))
+    assert shown == f"[{label}]{FBMN_LINK}" and report.resolved == 1
 
 
 def test_reference_never_retrieved_loses_its_link_and_says_so():
@@ -107,6 +126,23 @@ def test_every_spelling_of_a_doi_finds_its_source(address):
     assert check(f"[(Lowry, 1951)]({address})")[0] == f"[(Lowry, 1951)]{LOWRY_LINK}"
 
 
+@pytest.mark.parametrize("target", ["", "NA", "10.xxxx/example", "scifact:404"])
+def test_doi_address_without_a_real_doi_is_never_an_ordinary_page(target):
+    shown, report = check(f"[(Ghost, 2018)](https://doi.org/{target})")
+    assert shown == "(Ghost, 2018)" + NOT_FOUND
+    assert (report.unresolved, report.external) == (1, 0)
+
+
+def test_internal_identifier_of_a_source_keeps_the_text_without_a_dead_link():
+    paper = dict(
+        title="T", authors=["Ann Lee"], year=2000, doi="scifact:213", paper_id="scifact:213"
+    )
+    link = "[(Author unknown, 2000)](https://doi.org/scifact:213)"
+    shown, report = check(link, [paper])
+    assert shown == "(Ann Lee, 2000)" and report.relabeled == 1
+    assert check("[(Lee, 2000)](https://doi.org/SciFact:213)", [paper])[0] == "(Lee, 2000)"
+
+
 def test_source_known_by_its_page_and_other_pages():
     shown, report = check("[(Li, 2015)](http://lab.org/page) and [docs](https://example.org/a_(b))")
     assert shown.startswith('[(Li, 2015)](https://www.lab.org/page/ "A page. 2015.")')
@@ -117,7 +153,7 @@ def test_source_known_by_its_page_and_other_pages():
 def test_records_of_one_paper_complete_each_other():
     chunk = SimpleNamespace(chunk=SimpleNamespace(metadata=SimpleNamespace(doi=LOWRY, title="P")))
     source = SourceReference(title="P", authors=["Oliver Lowry"], year=1951, doi=LOWRY)
-    shown, report = check(cite("(Wrong, 1999)", LOWRY), [chunk, source])
+    shown, report = check(cite("(Wrong, 1951)", LOWRY), [chunk, source])
     assert shown.startswith("[(Oliver Lowry, 1951)]") and report.relabeled == 1
 
 
@@ -129,13 +165,20 @@ def test_records_of_one_paper_complete_each_other():
         ("Lowry, Oliver and Farr, A.", "(Lowry et al., 2000)"),
         (["O Lowry, A Farr - JBC, 1951"], "(O Lowry et al., 2000)"),
         (["{UniProt} Consortium"], "(UniProt Consortium, 2000)"),
-        (None, "(Author unknown, 2000)"),
     ],
 )
 def test_corrected_label_for_each_shape_of_author(authors, label):
     document = dict(title="T", authors=authors, year=2000, doi=UNKNOWN)
-    wrong = "(Zzz, 1900)"
-    assert check(cite(wrong, UNKNOWN), [document])[0].startswith(f"[{label}](")
+    assert check(cite("(Zzz, 2000)", UNKNOWN), [document])[0].startswith(f"[{label}](")
+
+
+def test_author_missing_from_the_metadata_cannot_be_checked():
+    """Known limit. Only the year and the address are certain here."""
+    document = dict(title="T", year=2000, doi=UNKNOWN)
+    assert check(cite("(Zzz, 2000)", UNKNOWN), [document])[0].startswith("[(Zzz, 2000)](")
+    assert check(cite("(Authors, 1999)", UNKNOWN), [document])[0].startswith(
+        "[(Author unknown, 2000)]("
+    )
 
 
 def test_quotes_of_a_title_never_break_the_link():
@@ -246,3 +289,48 @@ def test_text_without_a_link_is_shown_at_once():
     assert stream.feed(".org/" + LOWRY) == "" and stream.feed(") next") == (
         f"[(Lowry, 1951)]{LOWRY_LINK} next"
     )
+
+
+# DOIs written outside a link
+
+
+def answer(text, documents=SOURCES, history=()):
+    request = SimpleNamespace(query="q", conversation_history=list(history))
+    return CitationLinks(documents, request, mode="test").resolve(text)
+
+
+def test_bare_doi_read_nowhere_is_named_once_at_the_end():
+    shown = answer(f"One claims it ({UNKNOWN}). Again {UNKNOWN}, not {LOWRY}.")
+    assert (
+        shown.startswith(f"One claims it ({UNKNOWN}). Again") and shown.count("DOI not found") == 1
+    )
+    assert shown.endswith(f"*DOI not found in the retrieved sources: {UNKNOWN}.*")
+
+
+@pytest.mark.parametrize("shape", ["dict", "chunk", "hit"])
+def test_doi_quoted_by_a_passage_or_an_earlier_turn_raises_no_note(shape):
+    text = f"Data are at {UNKNOWN}."
+    meta = SimpleNamespace(title="T", doi=FBMN, authors="Ann Lee", year=2000)
+    document = dict(
+        dict=dict(title="T", doi=FBMN, full_text=text),
+        chunk=SimpleNamespace(chunk=SimpleNamespace(text=text, metadata=meta)),
+        hit=dict(text=text, metadata=meta),
+    )[shape]
+    assert answer(text, [document]) == text
+    assert answer(f"See {FBMN}.", [document]) == f"See {FBMN}."
+    assert answer(text, [], [dict(role="user", content=text)]) == text
+
+
+def test_refused_link_is_not_reported_twice():
+    assert answer(GHOST) == "(Ghost, 2018)" + NOT_FOUND
+
+
+async def test_streamed_note_equals_the_note_of_the_whole_answer():
+    async def pieces():
+        for start in range(0, len(text), 5):
+            yield text[start : start + 5]
+
+    text = f"Known {PIECES[0]}, bare {UNKNOWN}, invented {GHOST}"
+    links = CitationLinks(SOURCES, SimpleNamespace(query="q"), mode="test")
+    shown = [piece async for piece in links.stream(pieces())]
+    assert "".join(shown) == answer(text) and "" not in shown
