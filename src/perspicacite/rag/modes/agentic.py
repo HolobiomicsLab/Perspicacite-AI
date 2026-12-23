@@ -24,6 +24,7 @@ from typing import Any
 
 from perspicacite.logging import get_logger
 from perspicacite.models.rag import RAGMode, RAGRequest, RAGResponse, SourceReference, StreamEvent
+from perspicacite.models.source_status import text_tier
 from perspicacite.rag.agentic.context import agentic_request_overrides
 from perspicacite.rag.modes.base import BaseRAGMode
 from perspicacite.rag.telemetry import emit_phase
@@ -54,6 +55,7 @@ def _source_reference(paper: dict) -> SourceReference:
             url=paper.get("url"),
             source=paper.get("source"),
             relevance_score=score,
+            content_type=text_tier(paper),
         )
     except (ValueError, TypeError, OverflowError):
         logger.debug("agentic_source_optional_metadata_invalid", paper_keys=list(paper))

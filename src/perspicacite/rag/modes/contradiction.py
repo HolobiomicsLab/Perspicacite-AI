@@ -28,6 +28,7 @@ from perspicacite.models.rag import (
     SourceReference,
     StreamEvent,
 )
+from perspicacite.models.source_status import text_tier
 from perspicacite.rag import prompts as _prompts
 from perspicacite.rag.citation_links import CitationLinks
 from perspicacite.rag.modes.base import BaseRAGMode
@@ -343,6 +344,7 @@ class ContradictionRAGMode(BaseRAGMode):
                     kb_name=kb_name,
                     paper_id=meta.get("paper_id"),
                     metadata=decode_paper_metadata_json(meta),
+                    content_type=meta.get("content_type"),
                 )
             )
         return sources
@@ -520,6 +522,7 @@ class ContradictionRAGMode(BaseRAGMode):
                                 sources_all=p.get("sources_all"),
                                 enrichment_sources=p.get("enrichment_sources"),
                                 relevance_score=p.get("paper_score", 0.5),
+                                content_type=text_tier(p),
                             )
                         )
                     yield StreamEvent.done(
@@ -556,6 +559,7 @@ class ContradictionRAGMode(BaseRAGMode):
                             ),
                             kb_name=kb_name,
                             metadata=decode_paper_metadata_json(meta),
+                            content_type=meta.get("content_type"),
                         )
                     )
                 yield StreamEvent.done(

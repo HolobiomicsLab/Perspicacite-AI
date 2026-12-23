@@ -21,6 +21,7 @@ from perspicacite.llm.embeddings import EmbeddingFailedError
 from perspicacite.logging import get_logger
 from perspicacite.models.kb import chroma_collection_name_for_kb
 from perspicacite.models.rag import RAGMode, RAGRequest, RAGResponse, SourceReference, StreamEvent
+from perspicacite.models.source_status import text_tier
 from perspicacite.provenance.context import get_collector
 from perspicacite.rag.citation_links import CitationLinks
 from perspicacite.rag.code_excerpts import collect_code_excerpts
@@ -175,6 +176,7 @@ async def assemble_advanced_paper_results(
             "authors": getattr(paper_meta.get(paper_id), "authors", None),
             "year": getattr(paper_meta.get(paper_id), "year", None),
             "doi": getattr(paper_meta.get(paper_id), "doi", None),
+            "content_type": getattr(paper_meta.get(paper_id), "content_type", None),
             "chunks": assembled.get(paper_id, {}).get("chunks", []),
             "full_text": assembled.get(paper_id, {}).get("full_text", ""),
             "kb_name": paper_kb.get(paper_id),
@@ -514,6 +516,7 @@ EVIDENCE EPISTEMICS: Only conclude a claim is REFUTED when a retrieved paper EXP
                         kb_name=p.get("kb_name") or request.kb_name,
                         paper_id=p.get("paper_id"),
                         metadata=p.get("paper_metadata"),
+                        content_type=text_tier(p),
                     )
                 )
         else:
@@ -878,6 +881,7 @@ Sources:
                         kb_name=p.get("kb_name") or request.kb_name,
                         paper_id=p.get("paper_id"),
                         metadata=p.get("paper_metadata"),
+                        content_type=text_tier(p),
                     )
                 )
         else:

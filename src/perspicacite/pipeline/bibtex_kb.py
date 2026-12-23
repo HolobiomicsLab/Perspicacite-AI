@@ -65,6 +65,8 @@ def bibtexparser_entry_to_paper_dict(entry: dict[str, Any]) -> dict[str, Any]:
             continue
         flat[k.lower()] = v if isinstance(v, str) else str(v)
 
+    if entry.get("ENTRYTYPE"):
+        flat["entry_type"] = str(entry["ENTRYTYPE"]).lower()
     if "journaltitle" in flat and "journal" not in flat:
         flat["journal"] = flat["journaltitle"]
     if "date" in flat and "year" not in flat:

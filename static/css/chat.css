@@ -684,6 +684,20 @@ body.chat-active .thinking-message:last-of-type .thinking-dots {
     color: #64748b;
 }
 
+/* Kind of publication, next to the text badge */
+.publication-badge {
+    display: inline-block;
+    padding: 1px 6px;
+    border: 1px solid currentColor;
+    border-radius: 99px;
+    font-size: 10px;
+    font-weight: 600;
+    vertical-align: middle;
+    white-space: nowrap;
+    opacity: 0.75;
+}
+.publication-preprint { opacity: 1; }
+
 /* KB tag shown on multi-KB source cards */
 .source-kb-tag {
     display: inline-block;

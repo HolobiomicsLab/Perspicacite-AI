@@ -1665,6 +1665,9 @@ class AgenticOrchestrator:
                                                     if meta_obj
                                                     else None,
                                                     "full_text": full_text,
+                                                    "content_type": getattr(
+                                                        meta_obj, "content_type", None
+                                                    ),
                                                     "source": "kb_search",
                                                 }
                                             )
@@ -1690,6 +1693,7 @@ class AgenticOrchestrator:
                                 doi = item.get("doi") or ""
                                 score = item.get("paper_score", 0)
                                 joined_full = item.get("full_text") or ""
+                                tier = item.get("content_type")
                                 fmt_cap = _kb_format_cap
                                 text_content = joined_full[:fmt_cap]
                                 pid = item.get("paper_id")
@@ -1703,6 +1707,7 @@ class AgenticOrchestrator:
                                 doi = getattr(meta, "doi", None) or "" if meta else ""
                                 score = item.get("score", 0)
                                 joined_full = item.get("text", "") or ""
+                                tier = getattr(meta, "content_type", None)
                                 fmt_cap = 1500
                                 text_content = joined_full[:fmt_cap]
                                 pid = (
@@ -1748,6 +1753,7 @@ class AgenticOrchestrator:
                                                 text_content[:4000] if text_content else ""
                                             ),
                                             "full_text": joined_full,
+                                            "content_type": tier,
                                             "source": "kb_search",
                                             "relevance_score": 4,
                                             "_step_id": step.id,
@@ -3600,6 +3606,7 @@ Generate your answer:"""
 
         if result and result.success and result.full_text:
             paper["full_text"] = result.full_text
+            paper["content_type"] = result.content_type
             paper["pdf_downloaded"] = True
         else:
             paper["pdf_downloaded"] = False

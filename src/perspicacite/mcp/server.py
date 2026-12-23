@@ -2453,6 +2453,8 @@ async def generate_report(
                                 "relevance_score": src.get("relevance_score"),
                                 "section": src.get("section"),
                                 "kb_name": src.get("kb_name"),
+                                "content_type": src.get("content_type"),
+                                "publication_type": src.get("publication_type"),
                                 "metadata": src.get("metadata"),
                             }
                         )

@@ -25,6 +25,7 @@ from perspicacite.llm.embeddings import EmbeddingFailedError
 from perspicacite.logging import get_logger
 from perspicacite.models.kb import chroma_collection_name_for_kb
 from perspicacite.models.rag import RAGMode, RAGRequest, RAGResponse, SourceReference, StreamEvent
+from perspicacite.models.source_status import text_tier
 from perspicacite.provenance.context import get_collector
 from perspicacite.rag.citation_links import CitationLinks
 from perspicacite.rag.code_excerpts import collect_code_excerpts
@@ -2813,6 +2814,7 @@ Follow the system instructions for this situation."""
                         kb_name=doc.get("kb_name"),
                         paper_id=doc.get("paper_id"),
                         metadata=doc.get("paper_metadata"),
+                        content_type=text_tier(doc),
                     )
                 )
                 continue
@@ -2851,6 +2853,7 @@ Follow the system instructions for this situation."""
                         source=doc.get("source_provider") or None,
                         relevance_score=0.5,
                         metadata=None,
+                        content_type=text_tier(doc),
                     )
                 )
                 continue
@@ -2892,6 +2895,7 @@ Follow the system instructions for this situation."""
                     kb_name=getattr(doc, "kb_name", None),
                     paper_id=getattr(meta, "paper_id", None),
                     metadata=_pm_dict,
+                    content_type=getattr(meta, "content_type", None),
                 )
             )
 

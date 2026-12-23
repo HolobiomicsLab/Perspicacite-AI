@@ -1625,6 +1625,8 @@ Respond with theme names separated by commas, or "None" if no match."""
                 year=p.year,
                 doi=p.doi,
                 relevance_score=_normalize(p.relevance_score),
+                # A survey reads abstracts only.
+                content_type="abstract" if p.abstract else None,
                 # Include the KB paper_id (e.g. "scifact:N") so downstream
                 # clients (eval harness, UI) can match KB papers that have no
                 # DOI.  Web-sourced papers carry a UUID or external ID here;

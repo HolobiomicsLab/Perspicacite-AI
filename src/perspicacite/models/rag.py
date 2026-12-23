@@ -3,9 +3,10 @@
 from enum import Enum
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from perspicacite.models.search import SearchFilters
+from perspicacite.models.source_status import publication_type
 
 
 class RAGMode(str, Enum):
@@ -90,6 +91,22 @@ class SourceReference(BaseModel):
     # metadata) as a free-form mapping. Surfaces ASB skill / workflow-card
     # fields to the response builders (build_asb_response_metadata).
     metadata: dict[str, Any] | None = None
+    content_type: str | None = Field(
+        default=None,
+        description="Text held for this paper: structured, full_text, abstract. None if unknown.",
+    )
+    publication_type: str | None = Field(
+        default=None,
+        description="Kind of publication, such as preprint or journal_article. None if unknown.",
+    )
+
+    @model_validator(mode="after")
+    def _state_publication_type(self):
+        if self.publication_type is None:
+            self.publication_type = publication_type(
+                self.doi, self.url, self.metadata, self.journal
+            )
+        return self
 
     @field_validator("authors", mode="before")
     @classmethod

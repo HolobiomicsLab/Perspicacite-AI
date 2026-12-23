@@ -16,6 +16,7 @@ from perspicacite.config.schema import MultimodalMode
 from perspicacite.llm.client import LLMCallResult
 from perspicacite.logging import get_logger
 from perspicacite.models.rag import RAGMode, RAGRequest, RAGResponse, SourceReference, StreamEvent
+from perspicacite.models.source_status import text_tier
 from perspicacite.provenance.context import get_collector
 from perspicacite.rag.citation_links import CitationLinks
 from perspicacite.rag.code_excerpts import collect_code_excerpts
@@ -404,6 +405,7 @@ class BasicRAGMode(BaseRAGMode):
                         "year": getattr(meta, "year", None) if meta else None,
                         "doi": getattr(meta, "doi", None) if meta else None,
                         "full_text": r.get("text", ""),
+                        "content_type": getattr(meta, "content_type", None) if meta else None,
                         "kb_name": r.get("kb_name"),
                     }
                 )
@@ -486,6 +488,7 @@ class BasicRAGMode(BaseRAGMode):
                     chunk_text=p.get("chunk_text"),
                     abstract=p.get("abstract") or p.get("chunk_text"),
                     metadata=p.get("paper_metadata"),
+                    content_type=text_tier(p),
                 )
             )
 
@@ -627,6 +630,7 @@ class BasicRAGMode(BaseRAGMode):
                         "year": getattr(meta, "year", None) if meta else None,
                         "doi": getattr(meta, "doi", None) if meta else None,
                         "full_text": r.get("text", ""),
+                        "content_type": getattr(meta, "content_type", None) if meta else None,
                         "kb_name": r.get("kb_name"),
                     }
                 )
@@ -848,6 +852,7 @@ class BasicRAGMode(BaseRAGMode):
                     chunk_text=p.get("chunk_text"),
                     abstract=p.get("abstract") or p.get("chunk_text"),
                     metadata=p.get("paper_metadata"),
+                    content_type=text_tier(p),
                 )
             )
         for source in sources:

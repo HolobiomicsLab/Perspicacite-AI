@@ -7,6 +7,7 @@ import re
 from typing import Any, List
 
 from perspicacite.models.rag import SourceReference
+from perspicacite.models.source_status import text_tier
 from perspicacite.rag.prompts import (
     UNTRUSTED_CONTENT_CLAUSE,
     UNTRUSTED_DOCUMENT_CLOSE,
@@ -98,6 +99,7 @@ def prepare_sources(
         source_str: str | None = None
         sources_all: list[str] | None = None
         url: str | None = None
+        content_type: str | None = None
         if hasattr(doc, "chunk") and hasattr(doc.chunk, "metadata"):
             meta = doc.chunk.metadata
             title = getattr(meta, "title", "Untitled")
@@ -105,6 +107,7 @@ def prepare_sources(
             year = getattr(meta, "year", None)
             doi = getattr(meta, "doi", None)
             url = getattr(meta, "url", None)
+            content_type = getattr(meta, "content_type", None)
             # ChunkMetadata.source is a PaperSource enum (PaperSource.BIBTEX
             # by default). Convert to lowercase string for UI provenance.
             _src = getattr(meta, "source", None)
@@ -121,6 +124,7 @@ def prepare_sources(
             year = doc.get("year")
             doi = doc.get("doi")
             url = doc.get("url") or doc.get("pdf_url")
+            content_type = text_tier(doc)
             source_str = doc.get("source")
             sources_all = doc.get("sources_all")
             kb_name = doc.get("kb_name")
@@ -159,6 +163,7 @@ def prepare_sources(
                 sources_all=sources_all,
                 kb_name=kb_name,
                 relevance_score=relevance_score,
+                content_type=content_type,
             )
         )
 

@@ -507,6 +507,7 @@ DOI: {paper.doi or 'Unknown'}"""
                         "year": getattr(hit["metadata"], "year", None),
                         "doi": getattr(hit["metadata"], "doi", None),
                         "paper_metadata": decode_paper_metadata_json(hit["metadata"]),
+                        "content_type": getattr(hit["metadata"], "content_type", None),
                         "chunks": [{"chunk_index": 0, "text": hit["text"]}],
                         "full_text": hit["text"],
                         "kb_name": getattr(self, "kb_name", None),
@@ -543,6 +544,7 @@ DOI: {paper.doi or 'Unknown'}"""
                 "year": getattr(meta, "year", None),
                 "doi": getattr(meta, "doi", None),
                 "paper_metadata": decode_paper_metadata_json(meta),
+                "content_type": getattr(meta, "content_type", None),
                 "chunks": chunks_list,
                 "full_text": full_text,
                 # F-15: tag with the KB this retriever wraps so SourceReference
