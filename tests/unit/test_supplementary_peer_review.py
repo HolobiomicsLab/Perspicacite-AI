@@ -20,6 +20,7 @@ from perspicacite.web.routers import kb
         "1 Peer Review Information Journal: Invented",
         "Review History\nFirst round of review",
         "Author's Response To Reviewer Comments",
+        "Submitted filename: reply_to_reviewers_2021.pdf Dear editor",
     ],
 )
 def test_exchange_is_recognised_from_its_opening(text):
@@ -33,6 +34,8 @@ def test_exchange_is_recognised_from_its_opening(text):
         "Description of Additional Supplementary Files",
         "Software must be made available to editors and reviewers.",
         "Opposed Reviewers: none",
+        "An invented title --Manuscript Draft-- Response to Reviewers: Reviewer #1: weak.",
+        "x" * 400 + " a response to reviewers",
         "x" * 3000 + " Reviewer #1",
     ],
 )
