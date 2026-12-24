@@ -7,9 +7,12 @@ from typing import TYPE_CHECKING, Any
 
 from perspicacite.llm.embeddings import EmbeddingFailedError
 from perspicacite.logging import get_logger
+from perspicacite.retrieval.passage_search import best_passages, candidates_for
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
+
+    from perspicacite.models.search import SearchFilters
 
 logger = get_logger("perspicacite.retrieval.multi_kb")
 
@@ -87,13 +90,14 @@ class MultiKBRetriever:
         query: str,
         top_k: int | None = None,
         min_score: float | None = None,
+        filters: SearchFilters | None = None,
+        max_per_paper: int = 1,
     ) -> list[dict[str, Any]]:
         top_k = top_k or self.default_top_k
         min_score = self.default_min_score if min_score is None else min_score
         query_embeddings = await self.embedding_service.embed_query([query])
         query_embedding = query_embeddings[0]
-        merged: dict[str, dict[str, Any]] = {}  # paper_id -> best dict
-        orderless: list[dict[str, Any]] = []
+        hits: list[dict[str, Any]] = []
         for meta in self.kb_metas:
             coll = getattr(meta, "collection_name", None)
             if not coll:
@@ -102,7 +106,8 @@ class MultiKBRetriever:
                 results = await self.vector_store.search(
                     collection=coll,
                     query_embedding=query_embedding,
-                    top_k=top_k * 2,
+                    top_k=candidates_for(top_k, max_per_paper),
+                    filters=filters,
                 )
             except EmbeddingFailedError:
                 # A degenerate query fails against every collection, so skipping
@@ -126,15 +131,9 @@ class MultiKBRetriever:
                     "metadata": meta_obj,
                     "kb_name": kb_display,
                 }
-                if pid:
-                    prev = merged.get(pid)
-                    if prev is None or score > prev["score"]:
-                        merged[pid] = d
-                else:
-                    orderless.append(d)
-        combined = list(merged.values()) + orderless
-        combined.sort(key=lambda x: x["score"], reverse=True)
-        result = combined[:top_k]
+                hits.append(d)
+        hits.sort(key=lambda x: x["score"], reverse=True)
+        result = best_passages(hits, top_k, max_per_paper)
         logger.info(
             "multi_kb_search",
             kbs=[getattr(m, "name", "?") for m in self.kb_metas],

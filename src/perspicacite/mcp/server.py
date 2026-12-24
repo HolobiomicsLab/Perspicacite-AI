@@ -31,6 +31,7 @@ import json
 import re
 import uuid
 from collections.abc import Awaitable
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -1095,6 +1096,67 @@ def _paper_id_for_doi(rows: list[dict[str, Any]], doi: str) -> str | None:
     return None
 
 
+@lru_cache(maxsize=2)
+def _other_embedding_provider(model_name: str) -> Any:
+    """Load an embedding model that is not the server's own, and keep it loaded."""
+    from perspicacite.llm.embeddings import create_embedding_provider
+
+    return create_embedding_provider(model_name, use_local_fallback=False)
+
+
+def _kb_embedding_provider(state: Any, kb_meta: Any) -> Any:
+    """Return the provider of the model a KB was indexed with.
+
+    A query embedded with another model is refused by Chroma when the dimensions
+    differ. The server's own provider is reused when it matches. A legacy
+    composite name ("text-embedding-3-small|all-MiniLM-L6-v2") counts as its first model.
+    """
+    model_name = kb_meta.embedding_model.split("|")[0].strip()
+    if model_name.removeprefix("st:") == str(state.embedding_provider.model_name).removeprefix("st:"):
+        return state.embedding_provider
+    return _other_embedding_provider(model_name)
+
+
+async def _passage_retriever(state: Any, names: list[str]) -> Any:
+    """Return a retriever over the named KBs. Raises ``ValueError`` when one is unknown."""
+    from perspicacite.models.kb import chroma_collection_name_for_kb
+    from perspicacite.rag.dynamic_kb import DynamicKnowledgeBase, KnowledgeBaseConfig
+    from perspicacite.retrieval.multi_kb import MultiKBRetriever, check_embedding_compat
+
+    metas = [await state.session_store.get_kb_metadata(name) for name in names]
+    for name, meta in zip(names, metas, strict=True):
+        if meta is None:
+            raise ValueError(f"Knowledge base '{name}' not found")
+    if len(names) > 1 and (problem := check_embedding_compat(metas)):
+        raise ValueError(problem)
+    embedding = _kb_embedding_provider(state, metas[0])
+    if len(names) > 1:
+        return MultiKBRetriever(state.vector_store, embedding, metas)
+    kb = DynamicKnowledgeBase(
+        state.vector_store, embedding, config=KnowledgeBaseConfig(vector_size=embedding.dimension)
+    )
+    kb.collection_name = chroma_collection_name_for_kb(names[0])
+    kb._initialized = True
+    return kb
+
+
+async def _only_paper(state: Any, names: list[str], doi: str) -> Any:
+    """Return the filter that keeps one paper. Raises ``ValueError`` when no KB holds it."""
+    from perspicacite.models.kb import chroma_collection_name_for_kb
+    from perspicacite.models.search import SearchFilters
+
+    found = [
+        _paper_id_for_doi(
+            await state.vector_store.list_paper_metadata(chroma_collection_name_for_kb(name)), doi
+        )
+        for name in names
+    ]
+    paper_ids = sorted({paper_id for paper_id in found if paper_id})
+    if not paper_ids:
+        raise ValueError(f"No paper {doi} in {', '.join(names)}")
+    return SearchFilters(paper_ids=paper_ids)
+
+
 async def _resolve_paper_content_kbs(
     state: Any,
     kb_name: str | None,
@@ -1648,6 +1710,9 @@ async def search_knowledge_base(
     """
     Search within a specific knowledge base (or multiple KBs) using semantic similarity.
 
+    Each paper is returned once, with its best passage: use this to find papers.
+    To read several passages of a paper, use ``get_relevant_passages``.
+
     Args:
         query: Search query
         kb_name: Knowledge base name (single-KB path)
@@ -1689,7 +1754,7 @@ async def search_knowledge_base(
 
             retr = MultiKBRetriever(
                 vector_store=state.vector_store,
-                embedding_service=state.embedding_provider,
+                embedding_service=_kb_embedding_provider(state, metas[0]),
                 kb_metas=metas,
             )
             results = await retr.search(query, top_k=top_k)
@@ -1739,27 +1804,7 @@ async def search_knowledge_base(
         if not kb_meta:
             return _json_error(f"Knowledge base '{effective_kb_name}' not found")
 
-        # Use the embedding model the KB was indexed with.  If the server's
-        # current default has a different dimension (e.g. after switching from
-        # text-embedding-3-small to all-MiniLM) ChromaDB rejects the query
-        # with a dimension-mismatch error.  Matching on kb_meta.embedding_model
-        # means old 1536-dim KBs automatically use OpenAI for the query vector.
-        # Split on "|" in case the stored name is a legacy composite like
-        # "text-embedding-3-small|all-MiniLM-L6-v2"; use the first entry.
-        #
-        # IMPORTANT: reuse the server's pre-loaded embedding_provider when the
-        # KB model matches — avoids reloading large sentence-transformer models
-        # (e.g. stella 1.5B, BGE-M3) from disk on every search_knowledge_base
-        # call, which caused OOM crashes with concurrent eval requests.
-        from perspicacite.llm.embeddings import create_embedding_provider
-
-        _kb_model_name = kb_meta.embedding_model.split("|")[0].strip()
-        # Normalise: strip the "st:" routing prefix before comparing names.
-        _norm = lambda s: s.removeprefix("st:").strip()
-        if _norm(_kb_model_name) == _norm(state.embedding_provider.model_name):
-            _kb_embedding = state.embedding_provider
-        else:
-            _kb_embedding = create_embedding_provider(_kb_model_name, use_local_fallback=False)
+        _kb_embedding = _kb_embedding_provider(state, kb_meta)
         dkb = DynamicKnowledgeBase(
             state.vector_store,
             _kb_embedding,
@@ -6501,6 +6546,7 @@ async def search_by_passage(
     kb_names: list[str] | None = None,
     k: int = 5,
     min_score: float | None = None,
+    max_per_paper: int = 3,
 ) -> str:
     """
     Retrieve KB passages semantically similar to an arbitrary input text
@@ -6527,6 +6573,7 @@ async def search_by_passage(
         k: Top-k matches to return (default 5, max 50).
         min_score: Optional similarity floor in [0, 1] (default None); matches
             scoring below it are dropped.
+        max_per_paper: Passages of one paper to return at most (default 3).
 
     Returns:
         A JSON string. On success: {"success": True, "results": [{chunk_id,
@@ -6541,48 +6588,10 @@ async def search_by_passage(
     try:
         from perspicacite.retrieval.passage_search import search_passages
 
-        # Multi-KB path
-        if kb_names and len(kb_names) > 1:
-            from perspicacite.retrieval.multi_kb import (
-                MultiKBRetriever,
-                check_embedding_compat,
-            )
-
-            metas = [await state.session_store.get_kb_metadata(n) for n in kb_names]
-            for i, meta in enumerate(metas):
-                if meta is None:
-                    return _json_error(f"Knowledge base not found: {kb_names[i]}")
-            compat_msg = check_embedding_compat(metas)
-            if compat_msg:
-                return _json_error(compat_msg)
-
-            retriever = MultiKBRetriever(
-                vector_store=state.vector_store,
-                embedding_service=state.embedding_provider,
-                kb_metas=metas,
-            )
-        else:
-            from perspicacite.models.kb import chroma_collection_name_for_kb
-            from perspicacite.rag.dynamic_kb import (
-                DynamicKnowledgeBase,
-                KnowledgeBaseConfig,
-            )
-
-            effective_kb = kb_names[0] if (kb_names and len(kb_names) == 1) else kb_name
-            kb_meta = await state.session_store.get_kb_metadata(effective_kb)
-            if not kb_meta:
-                return _json_error(f"Knowledge base '{effective_kb}' not found")
-            retriever = DynamicKnowledgeBase(
-                state.vector_store,
-                state.embedding_provider,
-                config=KnowledgeBaseConfig(
-                    vector_size=state.embedding_provider.dimension,
-                ),
-            )
-            retriever.collection_name = chroma_collection_name_for_kb(effective_kb)
-            retriever._initialized = True
-
-        matches = await search_passages(retriever, text=text, k=k, min_score=min_score)
+        retriever = await _passage_retriever(state, list(kb_names) if kb_names else [kb_name])
+        matches = await search_passages(
+            retriever, text=text, k=k, min_score=min_score, max_per_paper=max_per_paper
+        )
         results = [
             {
                 "chunk_id": m.chunk_id,
@@ -6658,6 +6667,7 @@ async def get_relevant_passages(
     k: int = 10,
     paper_doi: str | None = None,
     adaptive: bool = False,
+    max_per_paper: int = 3,
 ) -> str:
     """
     Keyword/query-style passage retrieval with an optional adaptive re-query
@@ -6680,13 +6690,14 @@ async def get_relevant_passages(
         kb_names: Optional multi-KB list (default None); all KBs must share the
             same embedding model. When len > 1 it supersedes ``kb_name``.
         k: Top-k passages per attempt (default 10, max 50).
-        paper_doi: Optional DOI scope-filter (default None; reserved, not yet
-            enforced).
+        paper_doi: Search this paper only (default None). ``max_per_paper``
+            then does not apply. An error says when the KB does not hold it.
         adaptive: When True (default False), retry once with a rephrased query
             if the first attempt returns no passages.
+        max_per_paper: Passages of one paper to return at most (default 3).
 
     Returns:
-        A JSON string. On success: {"success": True, "passages": [{text,
+        A JSON string. On success: {"success": True, "passages": [{text, title,
         source_doi, source_url, license_id, score, kb_name}, ...], "attempts":
         [{query, hit_count}, ...], "refined_query": "..." | None}. On failure:
         {"success": False, "error": "..."}.
@@ -6698,60 +6709,34 @@ async def get_relevant_passages(
     try:
         from perspicacite.retrieval.passage_search import search_passages
 
-        # Build retriever (same pattern as search_by_passage).
-        if kb_names and len(kb_names) > 1:
-            from perspicacite.retrieval.multi_kb import (
-                MultiKBRetriever,
-                check_embedding_compat,
-            )
+        names = list(kb_names) if kb_names else [kb_name]
+        retriever = await _passage_retriever(state, names)
+        filters = await _only_paper(state, names, paper_doi) if paper_doi else None
 
-            metas = [await state.session_store.get_kb_metadata(n) for n in kb_names]
-            for i, meta in enumerate(metas):
-                if meta is None:
-                    return _json_error(f"Knowledge base not found: {kb_names[i]}")
-            compat_msg = check_embedding_compat(metas)
-            if compat_msg:
-                return _json_error(compat_msg)
-            retriever = MultiKBRetriever(
-                vector_store=state.vector_store,
-                embedding_service=state.embedding_provider,
-                kb_metas=metas,
+        async def find(text: str) -> list[Any]:
+            return await search_passages(
+                retriever,
+                text=text,
+                k=k,
+                filters=filters,
+                max_per_paper=max(k, 1) if paper_doi else max_per_paper,
             )
-        else:
-            from perspicacite.models.kb import chroma_collection_name_for_kb
-            from perspicacite.rag.dynamic_kb import (
-                DynamicKnowledgeBase,
-                KnowledgeBaseConfig,
-            )
-
-            effective_kb = kb_names[0] if (kb_names and len(kb_names) == 1) else kb_name
-            kb_meta = await state.session_store.get_kb_metadata(effective_kb)
-            if not kb_meta:
-                return _json_error(f"Knowledge base '{effective_kb}' not found")
-            retriever = DynamicKnowledgeBase(
-                state.vector_store,
-                state.embedding_provider,
-                config=KnowledgeBaseConfig(
-                    vector_size=state.embedding_provider.dimension,
-                ),
-            )
-            retriever.collection_name = chroma_collection_name_for_kb(effective_kb)
-            retriever._initialized = True
 
         attempts: list[dict] = []
-        matches = await search_passages(retriever, text=query, k=k)
+        matches = await find(query)
         attempts.append({"query": query, "hit_count": len(matches)})
         refined: str | None = None
 
         if adaptive and not matches:
             refined = await _rephrase_query(query)
             if refined:
-                matches = await search_passages(retriever, text=refined, k=k)
+                matches = await find(refined)
                 attempts.append({"query": refined, "hit_count": len(matches)})
 
         passages = [
             {
                 "text": m.chunk_text,
+                "title": m.source.title,
                 "source_doi": m.source.doi,
                 "source_url": m.source.source_url,
                 "license_id": m.source.license_id,
@@ -6996,7 +6981,9 @@ async def search_fused_passages(
         documents = await mode._wrrf_retrieval(
             queries=queries,
             vector_store=state.vector_store,
-            embedding_provider=state.embedding_provider,
+            embedding_provider=_kb_embedding_provider(
+                state, await state.session_store.get_kb_metadata(names[0])
+            ),
             kb_name=collections[0],
             collection_names=collections,
             llm=None,

@@ -56,6 +56,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `get_relevant_passages` and `search_by_passage` return up to three passages of each paper instead
+  of one, and as many passages as asked; `max_per_paper` sets the limit. The passage that holds only
+  a paper's title and authors gives way to its text, and each passage of `get_relevant_passages`
+  names its paper in `title`. `search_knowledge_base` still returns each paper once, and now says so.
 - Valency is the first default database when its key is set, on the web page, in every mode, in the
   knowledge base builder and in the MCP tools. Without a key, Europe PMC takes its place. OpenAlex
   and PubMed stay; Semantic Scholar and Google Scholar are searched only when named. Each query is
@@ -120,6 +124,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `get_relevant_passages(paper_doi=...)` searches that paper only. The argument was accepted and
+  ignored.
+- `get_relevant_passages` and `search_by_passage` failed on every call that named several knowledge
+  bases.
+- These two tools, `search_fused_passages`, and `search_knowledge_base` over several knowledge
+  bases, embed the query with the model the knowledge base was indexed with. They failed on a
+  knowledge base made with another model than the server's.
 - Elsevier full texts are read whole. Each paragraph used to stop at its first citation,
   italic or subscript, which lost half to four fifths of the text of the articles measured.
   Knowledge bases that already hold such papers keep the cut text until those papers are

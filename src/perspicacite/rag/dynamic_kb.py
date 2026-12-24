@@ -14,6 +14,7 @@ from perspicacite.logging import get_logger
 from perspicacite.rag.paper_metadata_codec import decode_paper_metadata_json
 from perspicacite.rag.query_scope import PaperScopeResult, merge_scope_with_candidates
 from perspicacite.retrieval.chroma_store import _metadata_to_chunk
+from perspicacite.retrieval.passage_search import best_passages, candidates_for
 
 if TYPE_CHECKING:
     from perspicacite.models.papers import Paper
@@ -353,6 +354,7 @@ DOI: {paper.doi or 'Unknown'}"""
         top_k: int | None = None,
         min_score: float | None = None,
         filters: "SearchFilters | None" = None,
+        max_per_paper: int = 1,
     ) -> list[dict[str, Any]]:
         """
         Search the knowledge base.
@@ -364,6 +366,8 @@ DOI: {paper.doi or 'Unknown'}"""
             filters: Optional ``SearchFilters`` (year_min/year_max/...).
                 Translated to Chroma where-clauses inside the vector
                 store. See Wave 4.2.
+            max_per_paper: Passages of one paper to return at most. The RAG
+                modes look for papers and keep 1.
 
         Returns:
             List of search results with text and metadata
@@ -384,13 +388,12 @@ DOI: {paper.doi or 'Unknown'}"""
         results = await self.vector_store.search(
             collection=self.collection_name,
             query_embedding=query_embedding,
-            top_k=top_k * 2,  # Get extra for filtering
+            top_k=candidates_for(top_k, max_per_paper),
             filters=filters,
         )
 
-        # Filter by score and deduplicate by paper
-        filtered = []
-        seen_papers = set()
+        # Filter by score, then keep the best passages of each paper
+        hits = []
 
         for r in results:
             # Handle RetrievedChunk objects
@@ -400,11 +403,10 @@ DOI: {paper.doi or 'Unknown'}"""
             if score < min_score:
                 continue
 
-            if not paper_id or paper_id in seen_papers:
+            if not paper_id:
                 continue
 
-            seen_papers.add(paper_id)
-            filtered.append({
+            hits.append({
                 "text": r.chunk.text,
                 "score": score,
                 "paper_id": paper_id,
@@ -415,10 +417,7 @@ DOI: {paper.doi or 'Unknown'}"""
                 "kb_name": getattr(self, "kb_name", None),
             })
 
-            if len(filtered) >= top_k:
-                break
-
-        return filtered
+        return best_passages(hits, top_k, max_per_paper)
 
     async def search_two_pass(
         self,

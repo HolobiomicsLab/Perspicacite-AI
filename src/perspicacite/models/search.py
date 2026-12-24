@@ -22,6 +22,8 @@ class SearchFilters(BaseModel):
     # one skill inside a composite KB. See
     # docs/superpowers/specs/2026-05-15-github-skill-bundle-ingest-design.md.
     source_skill: str | None = None
+    # Keep only these papers, by the ``paper_id`` stored with their passages.
+    paper_ids: list[str] | None = None
 
     def __repr__(self) -> str:
         filters = []
@@ -35,6 +37,8 @@ class SearchFilters(BaseModel):
             filters.append(f"journals={self.journals}")
         if self.source_skill:
             filters.append(f"source_skill={self.source_skill}")
+        if self.paper_ids:
+            filters.append(f"paper_ids={self.paper_ids}")
         return f"SearchFilters({', '.join(filters)})"
 
     def is_empty(self) -> bool:
@@ -47,6 +51,7 @@ class SearchFilters(BaseModel):
             self.sources is None,
             self.has_full_text is None,
             self.source_skill is None,
+            self.paper_ids is None,
         ])
 
 

@@ -58,7 +58,9 @@ Known databases: `valency`, `openalex`, `pubmed`, `europepmc`, `pubchem`,
 | A synthesized, cited answer | the search tools, then your own synthesis (§10); `generate_report` in the cases §10 lists |
 | A raw list of candidate papers | `search_literature` |
 | Passages similar to a sentence/paragraph you hold | `search_by_passage` |
-| Keyword passages from a KB | `get_relevant_passages(adaptive=True)` |
+| Which papers of a KB matter for a question | `search_knowledge_base`: each paper once, with its best passage |
+| Keyword passages from a KB | `get_relevant_passages(adaptive=True)`: up to `max_per_paper` passages of each paper, 3 by default |
+| What one paper of a KB says on a point | `get_relevant_passages(query, kb_name, paper_doi=...)`; for a table or a whole section, `get_paper_content` |
 | What the `advanced` mode retrieves, without its synthesis | `search_fused_passages` (newer servers; `get_usage_guide` lists it) |
 | Structured numeric parameters from passages | `extract_parameters_from_passages` |
 | Documented failure modes / limitations from passages | `extract_failure_modes_from_passages` |

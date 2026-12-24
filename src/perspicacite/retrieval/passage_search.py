@@ -8,18 +8,70 @@ This module is the shared core behind two MCP tools — ``search_by_passage``
 from __future__ import annotations
 
 import hashlib
+from collections import Counter
 from dataclasses import dataclass
 from typing import Any, Protocol
 
 MAX_TEXT_CHARS = 4000
 MAX_K = 50
+# Passages of one paper a passage tool returns when the caller sets no limit.
+DEFAULT_MAX_PER_PAPER = 3
+# A cap per paper needs more candidates than passages to return.
+_CANDIDATES_PER_PASSAGE = 10
+_MAX_CANDIDATES = 100
+# ``section`` of the passage that holds only the title, authors, year and DOI.
+_RECORD_SECTION = "metadata"
 
 
 class _AsyncRetriever(Protocol):
     async def search(
-        self, query: str, top_k: int = 10, filters: Any | None = None
+        self,
+        query: str,
+        top_k: int = 10,
+        filters: Any | None = None,
+        max_per_paper: int = 1,
     ) -> list[dict[str, Any]]:
         ...
+
+
+def candidates_for(top_k: int, max_per_paper: int) -> int:
+    """Return how many candidates to rank before :func:`best_passages`."""
+    if max_per_paper == 1:
+        return top_k * 2
+    return max(top_k * 2, min(top_k * _CANDIDATES_PER_PASSAGE, _MAX_CANDIDATES))
+
+
+def best_passages(
+    hits: list[dict[str, Any]], top_k: int, max_per_paper: int
+) -> list[dict[str, Any]]:
+    """Keep the ``top_k`` best of the ranked ``hits``, ``max_per_paper`` at most of a paper.
+
+    When several are allowed, the record of a paper (title, authors, year, DOI)
+    gives way to its text. A paper held by several KBs is read in the first one only.
+    """
+    with_text = (
+        {hit["paper_id"] for hit in hits if not _is_record(hit)} if max_per_paper > 1 else set()
+    )
+    home: dict[Any, Any] = {}
+    taken: Counter[Any] = Counter()
+    kept: list[dict[str, Any]] = []
+    for hit in hits:
+        paper = hit["paper_id"]
+        if paper and (
+            taken[paper] >= max_per_paper
+            or home.setdefault(paper, hit.get("kb_name")) != hit.get("kb_name")
+            or (_is_record(hit) and paper in with_text)
+        ):
+            continue
+        taken[paper] += 1
+        kept.append(hit)
+        if len(kept) == top_k:
+            break
+    return kept
+
+
+def _is_record(hit: dict[str, Any]) -> bool:
+    return _coerce_metadata(hit.get("metadata")).get("section") == _RECORD_SECTION
 
 
 @dataclass(frozen=True)
@@ -94,6 +146,8 @@ async def search_passages(
     text: str,
     k: int = 5,
     min_score: float | None = None,
+    filters: Any | None = None,
+    max_per_paper: int = DEFAULT_MAX_PER_PAPER,
 ) -> list[PassageMatch]:
     """Run a passage-level search against an already-constructed retriever.
 
@@ -106,8 +160,12 @@ async def search_passages(
     after retrieval.
     """
     _validate_text(text)
+    if max_per_paper < 1:
+        raise ValueError("max_per_paper must be at least 1")
     capped_k = min(max(k, 1), MAX_K)
-    raw_results = await retriever.search(text, top_k=capped_k, filters=None)
+    raw_results = await retriever.search(
+        text, top_k=capped_k, filters=filters, max_per_paper=max_per_paper
+    )
     matches = [_to_match(r) for r in raw_results]
     if min_score is not None:
         matches = [m for m in matches if m.score >= min_score]
