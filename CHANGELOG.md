@@ -70,9 +70,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - arXiv papers found by Valency carry the DOI that arXiv registers, so that they can be merged with
   the same paper from another database, opened, and added to a knowledge base.
 - Tables are read whole and in place, from PMC, Europe PMC, bioRxiv and Elsevier. "12" and "34" in
-  two cells no longer read "1234", each value stays under its heading when cells span, and the
-  tables, captions and appendices that the XML keeps outside the body are read too. Sections
-  include their tables, and two sections with the same title no longer replace each other.
+  two cells no longer read "1234", each value stays under its heading when cells span, a row ends
+  with "||" so that rows stay apart in the passages of a knowledge base, and the tables, captions
+  and appendices that the XML keeps outside the body are read too. Sections include their tables,
+  and two sections with the same title no longer replace each other.
 - The PMC cache keeps the article's XML (`data/papers/PMC….xml.gz`), not the text read from it, so
   a correction of the reader reaches the articles already downloaded. The `PMC….txt` files of
   earlier versions are no longer read, and are not deleted. A knowledge base keeps its former text

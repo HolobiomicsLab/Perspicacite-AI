@@ -29,7 +29,7 @@ TABLE = (
     "<row><entry>low</entry><entry>high</entry></row></thead>"
     "<tbody><row><entry>A</entry><entry>12</entry><entry>34</entry></row></tbody></tgroup></ce:table>"
 )
-TABLE_TEXT = "Table 1 Yields\n\nSample | Dose\n| low | high\nA | 12 | 34"
+TABLE_TEXT = "Table 1 Yields\n\nSample | Dose ||\n| low | high ||\nA | 12 | 34 ||"
 
 
 async def _content(body: str, floats: str = "") -> str | None:

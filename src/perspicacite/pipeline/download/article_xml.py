@@ -2,8 +2,8 @@
 
 One renderer serves JATS (PMC, Europe PMC, bioRxiv) and Elsevier's own format.
 Blocks are set apart by a blank line, a table keeps one line per row with its
-cells separated by " | ", and what the source holds only as a picture leaves a
-note in the text (see :func:`find_gaps`).
+cells separated by " | " and "||" at its end, and what the source holds only as
+a picture leaves a note in the text (see :func:`find_gaps`).
 
 A JATS article is more than its ``body``: its tables and figures may sit in
 ``floats-group`` and its appendices in ``back``. A ``sub-article`` or a
@@ -25,6 +25,8 @@ FLOATS_TITLE = "Tables and figures"
 OPENING_TITLE = "Opening text"
 UNTITLED_SECTION = "Unknown Section"
 CELL_SEPARATOR = " | "
+# The passages of a knowledge base lose their line breaks: a row says where it ends.
+ROW_END = " ||"
 # Below this share of the source's characters, the text is reported incomplete.
 MIN_KEPT_SHARE = 0.9
 
@@ -99,7 +101,8 @@ def with_coverage_note(text: str, sources: list[Element]) -> str:
 
 
 def _visible_chars(text: str) -> int:
-    return len("".join(text.split()))
+    """Count the characters of ``text`` without spaces nor the bars that tables add."""
+    return len(re.sub(r"[\s|]", "", text))
 
 
 # ── rendering ─────────────────────────────────────────────────────────────
@@ -204,7 +207,7 @@ def _aligned_rows(rows: list[Element], columns: list[str]) -> Iterator[str]:
         while line and not line[-1]:
             line.pop()
         if line:
-            yield CELL_SEPARATOR.join(line)
+            yield CELL_SEPARATOR.join(line) + ROW_END
 
 
 def _skip_covered(line: list[str], covered: dict[int, int]) -> None:

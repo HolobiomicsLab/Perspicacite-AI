@@ -222,5 +222,5 @@ def test_titles_and_table_cells_are_not_glued_to_what_follows():
     text = pmc._extract_text_from_xml(xml.encode())
     assert "Annotation\n\nThe number of analytes" in text
     assert "Rates\n\nBy lab." in text
-    assert "Lab | Found | Missed\nA | 12 | 34" in text
+    assert "Lab | Found | Missed ||\nA | 12 | 34 ||" in text
     assert "1234" not in text and "2 Annotation" in text

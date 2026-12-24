@@ -7,6 +7,7 @@ from xml.etree import ElementTree
 import pytest
 
 from perspicacite.pipeline.download import article_xml
+from perspicacite.rag.chunking import SimpleChunker
 
 PROSE = "<p>" + "Plain sentence of the article. " * 12 + "</p>"
 TABLE = (
@@ -37,14 +38,20 @@ def test_a_label_joins_its_title_and_the_title_leaves_the_text():
 
 def test_a_table_keeps_one_line_per_row_and_no_identifier():
     assert article_xml.render(ElementTree.fromstring(TABLE)) == (
-        "Table 1 Yields.\n\nSample | Yield | Error\nA | 12 | 34"
+        "Table 1 Yields.\n\nSample | Yield | Error ||\nA | 12 | 34 ||"
     )
+
+
+def test_rows_stay_apart_in_a_passage_where_line_breaks_are_gone():
+    rows = "<tr><td>A</td><td>low</td></tr><tr><td>B</td><td/></tr><tr><td>C</td><td>3</td></tr>"
+
+    assert SimpleChunker().chunk_text(_grid(rows)) == ["A | low || B || C | 3 ||"]
 
 
 def test_paragraphs_and_line_breaks_inside_a_cell_stay_on_its_row():
     rows = "<tr><td><p>0.29</p><p>(49)</p></td><td>H<sub>2</sub>O<break/>pure</td></tr>"
 
-    assert _grid(rows) == "0.29 (49) | H2O pure"
+    assert _grid(rows) == "0.29 (49) | H2O pure ||"
 
 
 def test_values_stay_under_their_heading_when_cells_span():
@@ -55,18 +62,18 @@ def test_values_stay_under_their_heading_when_cells_span():
     )
 
     assert _grid(rows).splitlines() == [
-        "Steatosis | Dose | | n",
-        "| low | high | 6",
-        "Control | | 3 | 5",
+        "Steatosis | Dose | | n ||",
+        "| low | high | 6 ||",
+        "Control | | 3 | 5 ||",
     ]
 
 
 def test_a_row_loses_its_empty_end_but_no_bar_of_its_own():
-    assert _grid("<tr><td>1</td><td>|x - 1|</td><td/></tr><tr><td/><td/></tr>") == "1 | |x - 1|"
+    assert _grid("<tr><td>1</td><td>|x - 1|</td><td/></tr><tr><td/><td/></tr>") == "1 | |x - 1| ||"
 
 
 def test_a_malformed_span_counts_for_one():
-    assert _grid('<tr><td colspan="x">a</td><td rowspan="0">b</td></tr>') == "a | b"
+    assert _grid('<tr><td colspan="x">a</td><td rowspan="0">b</td></tr>') == "a | b ||"
 
 
 def test_the_latex_of_a_formula_loses_its_preamble():
