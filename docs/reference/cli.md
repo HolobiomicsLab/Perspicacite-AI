@@ -2,7 +2,7 @@
 
 # Command-line interface
 
-The `perspicacite` command has 28 subcommands. This page is generated from the click command group, so every command, option and default matches the code of this release. `perspicacite <command> --help` prints the same text.
+The `perspicacite` command has 27 subcommands. This page is generated from the click command group, so every command, option and default matches the code of this release. `perspicacite <command> --help` prints the same text.
 
 ```text
 perspicacite [OPTIONS] COMMAND [ARGS]...
@@ -22,7 +22,6 @@ Global options go before the subcommand:
 | Command | Summary |
 |---|---|
 | [`add-to-kb`](#add-to-kb) | Add papers from a BibTeX file to an existing knowledge base. |
-| [`asb`](#asb) | Search a local ASB v3 release or review a criterion after a source revision. |
 | [`build-capsule`](#build-capsule) | Build (or rebuild) a per-paper capsule. |
 | [`build-capsules`](#build-capsules) | Build capsules for every paper in a KB. |
 | [`check-cookies`](#check-cookies) | Inspect cookies.txt freshness for institutional PDF access. |
@@ -68,55 +67,6 @@ Add papers from a BibTeX file to an existing knowledge base.
 | `--session-db` | path | — | SQLite DB for KB metadata (default: config database.path, else data/perspicacite.db) |
 | `--chroma-dir` | path | — | Chroma persist directory (default: from config database.chroma_path) |
 | `--ingest-mode` | auto or full_text or abstract_only | — | Override knowledge_base.ingest_mode for this run. 'abstract_only' skips PDF download (~80% faster for large corpora). |
-
-## `asb`
-
-```text
-perspicacite asb [OPTIONS] COMMAND [ARGS]...
-```
-
-Search a local ASB v3 release or review a criterion after a source revision.
-
-### `asb review`
-
-```text
-perspicacite asb review [OPTIONS] COLLECTION SLUG LINE
-```
-
-Make an unverified criterion draft for two pinned Article JSON files.
-
-| Argument | Type | Required |
-|---|---|---|
-| `COLLECTION` | directory | yes |
-| `SLUG` | text | yes |
-| `LINE` | integer range | yes |
-
-| Option | Type | Default | Description |
-|---|---|---|---|
-| `--before` | file | required |  |
-| `--after` | file | required |  |
-| `--output` | path | required | New private result directory. |
-| `--kg-python` | file | — | Trusted KGmemory interpreter for local protected reminders. |
-
-### `asb search`
-
-```text
-perspicacite asb search [OPTIONS] COLLECTION [QUESTION]
-```
-
-Rank the original QUESTION or read a question from an adjudication file.
-
-| Argument | Type | Required |
-|---|---|---|
-| `COLLECTION` | directory | yes |
-| `QUESTION` | text | no |
-
-| Option | Type | Default | Description |
-|---|---|---|---|
-| `--questions` | file | — |  |
-| `--id` | text | — | Local competency question ID. No DOI hints. |
-| `--doi` | text | — | Restrict a free-text query to a source DOI. |
-| `--limit` | integer range | `5` |  |
 
 ## `build-capsule`
 

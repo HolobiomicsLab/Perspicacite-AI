@@ -41,6 +41,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A PMC record that holds only the abstract is no longer taken for the full text. PMC archives
+  only the abstract of many bioRxiv and medRxiv preprints. The next sources are now tried, then the
+  paper is labelled as abstract only. Plain-text records kept in `data/papers` by an earlier
+  version are checked again. Knowledge bases already built are not changed.
+- bioRxiv and medRxiv preprints with the newer DOI prefix `10.64898` are recognised.
+- Citation links are checked against the retrieved sources in the basic, advanced, contradiction
+  and deep research modes. A wrong author or year is corrected, and a DOI that was not retrieved
+  loses its link and says so. A literature survey now lists its numbered papers in order.
+- Each source shows the text available (full text or abstract) and whether it is a preprint.
+- Sources retracted or under an expression of concern are flagged at import and in the answer,
+  never removed. The public Retraction Watch list is downloaded on first start (about 70 MB);
+  `retraction_watch.enabled: false` turns this off.
+- Published peer review files are no longer appended to the text of an article.
 - Deep research runs in the caller's agent. The server mode `deep_research` (alias `profound`) is
   off by default and leaves the web menu; `rag_modes.deep_research_enabled: true` turns it on
   again, for example to reproduce earlier results. The recipe is in the `perspicacite-mcp` skill
