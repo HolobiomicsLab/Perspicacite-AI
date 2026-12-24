@@ -1,0 +1,137 @@
+"""Check that quoted words are really in a paper. No model is involved.
+
+Two texts match when they hold the same words, numbers and comparison signs in
+the same order. Case, punctuation, line breaks, hyphenation, typographic
+variants, reference numbers and words added in square brackets are ignored. A quote with one word changed is found next to the
+authors' own sentence, and the difference is shown.
+"""
+
+from __future__ import annotations
+
+import html
+import re
+import unicodedata
+from collections import Counter
+from dataclasses import dataclass, field
+from difflib import SequenceMatcher
+from typing import Any
+
+MIN_WORDS = 4
+# Below this similarity, the closest passage is another sentence.
+_ALTERED_FROM = 0.75
+_ELLIPSIS = re.compile(r"\s*(?:\[\s*(?:…|\.{3})\s*\]|\(\s*(?:…|\.{3})\s*\)|…|\.{3})\s*")
+_TOKEN = re.compile(r"\d+(?:[.,]\d+)*|[^\W\d_]+|[<>=≤≥≈±%]")
+# Reference numbers of the paper, and the words a writer adds in square brackets.
+_REFERENCE_MARK = re.compile(r"\[\s*\d+(?:\s*[,;–-]\s*\d+)*\s*\]")
+_WRITER_ADDITION = re.compile(r"\[[^\]]{1,60}\]")
+_BROKEN_WORD = re.compile(r"(?<=[a-z])-\s*\n\s*(?=[a-z])")
+
+
+@dataclass
+class QuoteCheck:
+    """Outcome for one quote: ``exact``, ``altered``, ``not_found`` or ``too_short``."""
+
+    status: str
+    source_text: str = ""
+    differences: list[dict[str, str]] = field(default_factory=list)
+
+    def as_dict(self) -> dict[str, Any]:
+        """Return the non-empty fields."""
+        row: dict[str, Any] = {"status": self.status}
+        if self.source_text:
+            row["source_text"] = self.source_text
+        if self.differences:
+            row["differences"] = self.differences
+        return row
+
+
+def _clean(text: str) -> str:
+    text = unicodedata.normalize("NFKC", html.unescape(text)).replace("\u00ad", "")
+    return _REFERENCE_MARK.sub(" ", _BROKEN_WORD.sub("", text))
+
+
+def _tokens(text: str) -> tuple[list[str], list[tuple[int, int]]]:
+    """Return the comparable words of a cleaned text and where each one stands."""
+    found = list(_TOKEN.finditer(text))
+    return [m.group().casefold() for m in found], [m.span() for m in found]
+
+
+def _find(words: list[str], text: list[str], start: int) -> int:
+    """Return the position after the first run of ``words`` in ``text``, or -1."""
+    size = len(words)
+    for i in range(start, len(text) - size + 1):
+        if text[i] == words[0] and text[i : i + size] == words:
+            return i + size
+    return -1
+
+
+def _closest(words: list[str], text: list[str]) -> tuple[int, int, float]:
+    """Return the window of ``text`` most similar to ``words``, and its similarity.
+
+    Windows are proposed by the quote's rarest words, so a long paper stays fast.
+    """
+    size, counts = len(words), Counter(text)
+    known = sorted({w for w in words if counts[w]}, key=lambda w: counts[w])[:4]
+    starts = {
+        max(0, i - offset)
+        for word in known
+        for offset in (n for n, w in enumerate(words) if w == word)
+        for i in (n for n, w in enumerate(text) if w == word)
+    }
+    best = (0, 0, 0.0)
+    matcher = SequenceMatcher(autojunk=False)
+    matcher.set_seq2(words)
+    for start in starts:
+        window = text[start : start + size]
+        matcher.set_seq1(window)
+        if matcher.real_quick_ratio() <= best[2] or matcher.quick_ratio() <= best[2]:
+            continue
+        ratio = matcher.ratio()
+        if ratio > best[2]:
+            best = (start, start + len(window), ratio)
+    return best
+
+
+def _compare(words: list[str], text: list[str], start: int, end: int) -> tuple[int, int, list[dict[str, str]]]:
+    """Fit the window to the quote and list what differs."""
+    slack = max(3, len(words) // 4)
+    low, high = max(0, start - slack), min(len(text), end + slack)
+    window = text[low:high]
+    blocks = SequenceMatcher(None, window, words, autojunk=False).get_matching_blocks()[:-1]
+    first, last = blocks[0], blocks[-1]
+    head = first.a - first.b if first.a >= first.b else first.a
+    tail = min(len(window), last.a + last.size + (len(words) - last.b - last.size))
+    window = window[head:tail]
+    changes = [
+        {"quote": " ".join(words[b1:b2]), "source": " ".join(window[a1:a2])}
+        for tag, a1, a2, b1, b2 in SequenceMatcher(None, window, words, autojunk=False).get_opcodes()
+        if tag != "equal"
+    ]
+    return low + head, low + tail, changes
+
+
+def check_quote(quote: str, text: str) -> QuoteCheck:
+    """Look for ``quote`` in ``text``. Parts around an ellipsis are found in order."""
+    text = _clean(text)
+    source, spans = _tokens(text)
+    parts = [
+        _tokens(_WRITER_ADDITION.sub(" ", part))[0] for part in _ELLIPSIS.split(_clean(quote))
+    ]
+    parts = [part for part in parts if part]
+    if sum(map(len, parts)) < MIN_WORDS:
+        return QuoteCheck("too_short")
+    position, passages, changes = 0, [], []
+    for part in parts:
+        after = _find(part, source, position)
+        if after >= 0:
+            position = after
+            continue
+        start, end, ratio = _closest(part, source)
+        if ratio < _ALTERED_FROM:
+            return QuoteCheck("not_found")
+        start, end, found = _compare(part, source, start, end)
+        passages.append(" ".join(text[spans[start][0] : spans[end - 1][1]].split()))
+        changes.extend(found)
+    if not passages:
+        return QuoteCheck("exact")
+    return QuoteCheck("altered", " … ".join(passages), changes)

@@ -1190,6 +1190,23 @@ def _kb_content_attempt(kb_name: str, reason: str) -> dict[str, Any]:
     }
 
 
+async def _retrieve_paper(state: Any, doi: str) -> Any:
+    """Fetch one paper through the unified network pipeline."""
+    from perspicacite.pipeline.download import retrieve_paper_content
+    from perspicacite.pipeline.download.cookies import build_authenticated_client
+
+    pdf_kwargs: dict[str, Any] = _download_kwargs(state.config)
+    async with build_authenticated_client(
+        cookies_path=pdf_kwargs["cookies_path"], timeout=120.0,
+    ) as client:
+        return await retrieve_paper_content(
+            doi,
+            http_client=client,
+            pdf_parser=state.pdf_parser,
+            **pdf_kwargs,
+        )
+
+
 @mcp.tool()
 async def get_paper_content(
     doi: str,
@@ -1236,13 +1253,11 @@ async def get_paper_content(
     except ValueError as exc:
         return _json_error(str(exc))
 
-    from perspicacite.pipeline.download import retrieve_paper_content
     from perspicacite.pipeline.download.base import (
         CONTENT_TYPE_ABSTRACT,
         has_full_text,
         is_abstract_only,
     )
-    from perspicacite.pipeline.download.cookies import build_authenticated_client
     from perspicacite.pipeline.download.section_view import present_paper
 
     asked: dict[str, Any] = {
@@ -1266,18 +1281,7 @@ async def get_paper_content(
                 )
                 return _json_ok(flag_results(state, [resp])[0])
 
-        pdf_kwargs: dict[str, Any] = _download_kwargs(state.config)
-
-        async with build_authenticated_client(
-            cookies_path=pdf_kwargs["cookies_path"], timeout=120.0,
-        ) as client:
-            result = await retrieve_paper_content(
-                doi,
-                http_client=client,
-                pdf_parser=state.pdf_parser,
-                **pdf_kwargs,
-            )
-
+        result = await _retrieve_paper(state, doi)
         attempts = [*kb_attempts, *result.attempts]
 
         if result.success and has_full_text(result.content_type):
@@ -1316,6 +1320,110 @@ async def get_paper_content(
         logger.error("mcp_get_paper_content_error", doi=doi, error=str(e))
         error_extra = {"attempts": kb_attempts} if kb_scope else {}
         return _json_error(f"Content retrieval failed: {e}", **error_extra)
+
+
+# =============================================================================
+# Tool 2b: verify_quotes
+# =============================================================================
+
+_MAX_QUOTES = 100
+_QUOTE_READERS = 4
+
+
+async def _texts_to_check(
+    state: Any, doi: str, kb_scope: list[tuple[str, str]]
+) -> list[tuple[str, str]]:
+    """Return the readable texts of a paper as ``(full_text | abstract, text)``."""
+    from perspicacite.pipeline.download.base import has_full_text
+
+    if kb_scope:
+        stored, _, _ = await _read_paper_content_from_kbs(state, doi, kb_scope)
+        if stored is not None:
+            return [("full_text", stored["full_text"])]
+    paper = await _retrieve_paper(state, doi)
+    texts = []
+    if paper.full_text and has_full_text(paper.content_type):
+        texts.append(("full_text", paper.full_text))
+    if paper.abstract:
+        texts.append(("abstract", paper.abstract))
+    return texts
+
+
+def _check_in_texts(quote: str, texts: list[tuple[str, str]]) -> dict[str, Any]:
+    """Check one quote in the full text, then in the abstract; keep the best outcome."""
+    from perspicacite.rag.quote_check import check_quote
+
+    if not texts:
+        return {"status": "not_checked", "reason": "the paper could not be read"}
+    ranks = {"exact": 0, "altered": 1, "not_found": 2, "too_short": 3}
+    checks = [(read, check_quote(quote, text)) for read, text in texts]
+    read, best = min(checks, key=lambda pair: ranks[pair[1].status])
+    if best.status == "not_found" and all(name == "abstract" for name, _ in texts):
+        return {
+            "status": "not_checked",
+            "reason": "only the abstract could be read, and the quote is not in it",
+        }
+    return {**best.as_dict(), "read": read}
+
+
+@mcp.tool()
+async def verify_quotes(
+    quotes: list[dict[str, str]],
+    kb_name: str | None = None,
+    kb_names: list[str] | None = None,
+) -> str:
+    """
+    Check that quoted sentences are really in the papers they are taken from.
+
+    Reads each paper once and compares the words, numbers and comparison signs.
+    Case, punctuation, line breaks and typography are ignored. No LLM is used.
+    It checks the wording only, not that the quote supports your statement.
+
+    Args:
+        quotes: Up to 100 items ``{"doi": "10.1234/x", "quote": "exact words"}``.
+            Use "..." where you left words out.
+        kb_name: Optional knowledge base whose stored copy is read first
+        kb_names: Optional ordered knowledge bases; the first full-text copy wins
+
+    Returns:
+        JSON with one row per quote, in the same order, and a ``summary`` count.
+        ``status`` is ``exact``; ``altered``, with the authors' own words in
+        ``source_text`` and the ``differences``; ``not_found``; ``too_short``
+        (under four words); or ``not_checked`` with a ``reason``. ``read`` says
+        whether the full text or the abstract was read.
+    """
+    from collections import Counter
+
+    state = _require_state()
+    if isinstance(state, str):
+        return state
+    if not quotes or len(quotes) > _MAX_QUOTES:
+        return _json_error(f"Give 1 to {_MAX_QUOTES} quotes.")
+    if not all(item.get("doi") and item.get("quote") for item in quotes):
+        return _json_error("Each item needs a 'doi' and a 'quote'.")
+    try:
+        kb_scope = await _resolve_paper_content_kbs(state, kb_name, kb_names)
+    except ValueError as exc:
+        return _json_error(str(exc))
+
+    slots = asyncio.Semaphore(_QUOTE_READERS)
+
+    async def read(doi: str) -> list[tuple[str, str]]:
+        async with slots:
+            try:
+                return await _texts_to_check(state, doi, kb_scope)
+            except Exception as exc:
+                logger.warning("mcp_verify_quotes_read_failed", doi=doi, error=str(exc))
+                return []
+
+    keys = [_normalize_content_doi(item["doi"]) for item in quotes]
+    papers = list(dict.fromkeys(keys))
+    texts = dict(zip(papers, await asyncio.gather(*map(read, papers)), strict=True))
+    rows = [
+        {"doi": item["doi"], "quote": item["quote"], **_check_in_texts(item["quote"], texts[key])}
+        for item, key in zip(quotes, keys, strict=True)
+    ]
+    return _json_ok({"quotes": rows, "summary": dict(Counter(row["status"] for row in rows))})
 
 
 # =============================================================================
