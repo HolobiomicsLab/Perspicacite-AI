@@ -2226,6 +2226,7 @@ async def generate_report(
         return _json_error(
             harness_research.MESSAGE,
             mode_disabled=True,
+            next_step="Carry out the research yourself: follow the recipe below.",
             recipe=harness_research.recipe(),
         )
 

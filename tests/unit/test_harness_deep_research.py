@@ -94,7 +94,7 @@ def test_the_recipe_names_only_tools_and_arguments_that_exist():
         accepted = inspect.signature(getattr(server, tool)).parameters
         for name in re.findall(r"\w+(?==)|^\w+|(?<=, )\w+", given):
             assert name in accepted, (tool, name)
-    fields = {"deep_research", "errors_by_database"} | arguments
+    fields = {"deep_research", "errors_by_database", "content_type"} | arguments
     for name in named - fields:
         assert callable(getattr(server, name, None)), name
 

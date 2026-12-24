@@ -453,7 +453,8 @@ _CAPABILITIES: list[str] = [
 
 _DECISION_RULES: list[str] = [
     "Translate non-English queries to English before searching.",
-    "Set optimize_query on for literature search unless you need a verbatim query.",
+    "Set optimize_query on for literature search unless you wrote the keyword query yourself "
+    "or need a verbatim one.",
     "For author searches, set optimize_query=false (or filter by ORCID/OpenAlex "
     "author id): the rewrite is tuned for topical recall and may drop bare "
     "surnames it does not recognise as scientific terms.",

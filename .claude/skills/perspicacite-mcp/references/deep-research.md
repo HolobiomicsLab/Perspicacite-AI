@@ -15,12 +15,14 @@ search are enough.
    Note the limits: period, organism, method, type of study. Ask the user only
    when two readings would lead to different searches.
 2. Search in English, whatever the language of the question. Answer in the
-   user's language.
+   language the user writes in.
 3. Choose the knowledge bases. `list_knowledge_bases(name_contains=...)`, then
    `route_kbs(query, candidate_kbs=[...])`. Search together only those with the
    same `embedding_model`. If none fits, say so and work from the literature.
-4. Set the budget and tell the user. Unless they say otherwise: 3 to 6
-   sub-questions, 2 rounds, 10 literature searches, 12 papers read in full.
+4. Set the budget and state it. Unless the user says otherwise: 3 to 6
+   sub-questions, 2 rounds, and for the whole research 10 literature searches
+   and 12 papers opened, the search for contrary evidence included. Knowledge
+   base searches do not count.
 5. Keep notes in a file if you can write one, otherwise in your messages: the
    question, the plan, the evidence table and the searches already made. After
    an interruption, start again from these notes.
@@ -36,7 +38,7 @@ looks for contrary evidence.
 
 1. **Knowledge base.** Call `search_fused_passages` with the sub-question and
    two rephrasings as `queries`, `max_passages=8`, `max_per_paper=2`,
-   `max_chars_per_passage=2000` and `paper_context_chars=500`, which adds the
+   `max_chars_per_passage=1500` and `paper_context_chars=500`, which adds the
    title, authors and year of each paper. On a server without this tool, call
    `get_relevant_passages` once per query and keep first the passages that
    several queries returned.
@@ -44,24 +46,29 @@ looks for contrary evidence.
    the topic. One primary source that states it directly is the minimum. Two
    independent papers are better.
 3. **Literature**, only for what is missing. Call `search_literature` with
-   keywords you wrote, `optimize_query=False`, and `databases` taken from
-   `suggest_databases`. Read titles and abstracts, then open at most three
-   papers with `get_paper_content`. For a paper found in a knowledge base, pass
-   its `kb_name`.
+   keywords you wrote and `optimize_query=False`, since the server's rewriting
+   is for a question left as it is. Start `databases` from `suggest_databases`
+   and add those your field uses, such as `arxiv` for computing. Read titles
+   and abstracts, then open the few papers that matter with
+   `get_paper_content`, and read the sections that bear on the point. For a
+   paper found in a knowledge base, pass its `kb_name`.
 4. **Record** each finding as one row, then let the passage go:
 
    | Finding | DOI | Exact words | Read | Kind | Conditions | Confidence |
    |---|---|---|---|---|---|---|
 
-   *Exact words*: the short sentence that carries the finding. *Read*: full
-   text, passage or abstract. *Kind*: primary result, review, preprint, opinion.
-   *Conditions*: data, organism, sample size, setting. *Confidence*: high,
-   medium or low.
+   *Exact words*: the short sentence that carries the finding, copied without
+   changing a word. *Read*: sections of the full text, passage or abstract. A
+   text of a few thousand characters is an abstract, even when `content_type`
+   says otherwise. *Kind*: primary result, review, preprint, opinion.
+   *Conditions*: data, organism, sample size, setting, and any reservation the
+   authors attach to the result. *Confidence*: high, medium or low.
 5. **Close** the sub-question: settled, partly settled or open, and what is
    missing.
 
-Do not open the same paper twice. Do not load a full paper to check one
-sentence: use `get_relevant_passages(query, kb_name, paper_doi=...)`.
+Do not open the same paper twice: copy what you need the first time. To check
+one sentence of a paper held in a knowledge base, use
+`get_relevant_passages(query, kb_name, paper_doi=...)`.
 
 Sub-questions are independent. If your harness has subagents, give each one a
 single sub-question, the knowledge base names, the row format and its share of
@@ -90,15 +97,20 @@ does not refute it.
 ## 5. Check before writing
 
 1. Each statement you are about to write has a row. Compare numbers, units,
-   names and conditions with the exact words.
-2. Each DOI was returned by a tool during this research. Authors and year are
-   those the tool gave. Nothing comes from memory.
-3. A result with a `retraction` field was retracted or is under an expression
+   names and conditions with the exact words, and keep the authors'
+   reservations.
+2. Describe a study as it describes itself. Do not call it a replication,
+   independent or validated unless it says so.
+3. Each DOI was returned by a tool during this research. Authors and year are
+   those the tool gave: the `papers` of a fused search, `search_by_passage` or
+   `search_literature`. Nothing comes from memory.
+4. A result with a `retraction` field was retracted or is under an expression
    of concern. Do not rest a conclusion on it. If you mention it, give its
    status. The field is absent when there is no notice, and also when the
    server does not check. So never write that all sources were checked.
-4. Mark preprints and sources read only as an abstract.
-5. Papers from the same team or on the same data count as one line of evidence.
+5. Mark preprints and sources read only as an abstract.
+6. Papers from the same team or on the same data count as one line of evidence.
+   A preprint and its published version are one paper: cite the published one.
 
 ## 6. Write
 
@@ -107,17 +119,18 @@ does not refute it.
    Say where the papers disagree and under which conditions.
 3. What stays open, and what would settle it.
 4. How it was done, in two lines: knowledge bases and databases searched
-   through Perspicacité, date, number of searches, papers read in full. Say
-   that the synthesis is yours.
+   through Perspicacité, date, number of searches and of papers opened, counted
+   from your notes. Say that the synthesis is yours.
 5. The references: authors, title, year, DOI.
 
-Keep it as short as the question allows, often 600 to 1000 words. Offer the
-evidence table separately.
+Keep it as short as the question allows, often 600 to 1000 words without the
+references. Offer the evidence table separately.
 
 ## When something fails
 
-- **A database is rate-limited or down** (`warnings`, `errors_by_database`):
-  try once more at most, continue with the others and name the missing one.
+- **A database is rate-limited or down** (`warnings` or `errors_by_database`,
+  even when `success` is true): leave it out of the next searches, continue
+  with the others and name it in the answer.
 - **The full text cannot be reached:** use the abstract and say so.
 - **Knowledge base search returns an error:** the embedding service is down.
   Work from the literature and tell the user.
