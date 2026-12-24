@@ -186,6 +186,37 @@ def test_a_truncated_wrong_or_ambiguous_doi_is_not_taken_for_a_saved_page(titles
     assert NOT_FOUND in shown and report.unresolved == 1
 
 
+@pytest.mark.parametrize(
+    ("doi", "year"),
+    [
+        ("10.48550/arXiv.2605.24018", "2026"),
+        ("10.1101/2021.07.22.453446", "2021"),
+        ("10.48550/arXiv.2699.24018", ""),
+        ("10.1101/gr.123456.108", ""),
+        (FBMN, ""),
+    ],
+)
+def test_the_year_of_a_preprint_is_read_in_its_doi_when_the_metadata_has_none(doi, year):
+    [reference] = LinkIndex([dict(title=doi, doi=doi)]).references
+    assert reference.year == year
+    [dated] = LinkIndex([dict(title=doi, doi=doi, year=2019)]).references
+    assert dated.year == "2019"
+
+
+def test_a_wrong_year_is_corrected_when_the_author_is_unknown():
+    doi = "10.48550/arxiv.2605.24018"
+    shown, report = check(
+        f"Roles [2, Xiong et al., arXiv, 2025](https://doi.org/{doi}).", [dict(doi=doi)]
+    )
+    assert (
+        f"[2, Xiong et al., arXiv, 2026](https://doi.org/{doi}" in shown and report.relabeled == 1
+    )
+    shown, report = check(
+        f"Roles [(Smith, 2001)](https://doi.org/{doi}).", [*SOURCES, dict(doi=doi)]
+    )
+    assert AMBIGUOUS in shown and report.unresolved == 1
+
+
 def test_no_instruction_forbids_the_links_that_the_format_requires():
     from perspicacite.rag import prompts
 

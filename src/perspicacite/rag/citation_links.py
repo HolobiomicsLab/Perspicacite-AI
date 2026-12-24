@@ -33,6 +33,11 @@ AMBIGUOUS = " [reference unclear: the text and the link name different sources]"
 _DOI = re.compile(r"\b10\.\d{4,9}/[^\s\"'<>\]}]+", re.I)
 _DOI_ADDRESS = re.compile(r"(?:https?://(?:dx\.)?doi\.org/|doi:)?(10\.\d{4,9}/\S+)", re.I)
 _DOI_SITE = re.compile(r"(?:https?://(?:dx\.)?doi\.org/?|doi:)", re.I)
+# Preprint DOIs that state their date: arXiv `2605.24018`, bioRxiv and medRxiv `2021.07.22.453446`.
+_DATED_DOI = re.compile(
+    r"10\.48550/arxiv\.(\d\d)(?:0[1-9]|1[0-2])\.\d{4,5}|10\.\d{4,9}/(20\d\d)\.\d\d\.\d\d\.\d+", re.I
+)
+_YEAR = re.compile(r"\b(?:1[89]|20)\d\d\b")
 _CITATION_LABEL = re.compile(r"\b(?:1[89]|20)\d\d\b|\bet al\b", re.I)
 _LABEL = r"\[((?:\\.|[^\[\]\\]|\[(?:\\.|[^\[\]\\])*\])*)\]"
 _URL = r"<[^<>\n]*>|(?:\\.|[^\s()\\]|\((?:\\.|[^\s()\\]|\([^\s()]*\))*\))*"
@@ -155,6 +160,14 @@ def _dois_in(text: str) -> set[str]:
     return {doi for match in _DOI.findall(text) if (doi := _doi_of(match))}
 
 
+def _year_of(doi: str) -> str:
+    """Year stated by the DOI of a preprint, else an empty string."""
+    found = _DATED_DOI.match(doi)
+    if not found:
+        return ""
+    return found[2] or f"20{found[1]}"
+
+
 def _is_filed_under(doi: str, name: str) -> bool:
     """Whether an address or a file name ends with the last part of this DOI.
 
@@ -198,13 +211,14 @@ def _reference(document: Any) -> Reference:
     author, several = _first_author(get("authors"))
     year = re.search(r"\d{4}", str(get("year") or ""))
     url = str(get("url") or "")
+    doi = _doi_of(str(get("doi") or "")) or _doi_of(url)
     return Reference(
         title=" ".join(strip_bibtex_braces(str(get("title") or "")).split()),
         author=author,
         several_authors=several,
-        year=year[0] if year else "",
+        year=year[0] if year else _year_of(doi),
         journal=" ".join(strip_bibtex_braces(str(get("journal") or "")).split()),
-        doi=_doi_of(str(get("doi") or "")) or _doi_of(url),
+        doi=doi,
         url=url,
         identifiers=tuple(str(get(name)).lower() for name in ("doi", "paper_id") if get(name)),
     )
@@ -285,6 +299,10 @@ class LinkIndex:
         names_another = any(
             (r.author and r.year and r.named_in(label)) or r.titled_in(label) for r in others
         )
+        if not is_empty and not names_another and not reference.author:
+            # Only the year is known, so only the year can be corrected.
+            report.relabeled += 1
+            return reference.link(_YEAR.sub(reference.year, label))
         if not is_empty and (names_another or not reference.partly_named_in(label)):
             return self._refuse(label, address, AMBIGUOUS, report)
         report.relabeled += 1
