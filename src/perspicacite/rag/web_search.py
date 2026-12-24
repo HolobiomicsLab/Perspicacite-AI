@@ -1,5 +1,6 @@
 """Shared web aggregator search helper for RAG modes."""
 
+import math
 from typing import Any
 
 from perspicacite.logging import get_logger
@@ -26,6 +27,26 @@ async def _emit_telemetry(sink: Any, event: dict) -> None:
         sink.append(event)
     except Exception:
         pass
+
+
+_REFUSALS = {
+    "quota_exhausted": "quota spent",
+    "auth_failed": "key refused",
+    "error": "no answer",
+}
+
+
+def describe_search_warning(event: dict) -> str:
+    """Tell the reader in one line which database gave nothing, or return ""."""
+    warning = event.get("warning") or {}
+    kind = str(warning.get("kind") or "")
+    if kind == "source_paused":
+        names = ", ".join(name.replace("_", " ").title() for name in warning["databases"])
+        minutes = math.ceil(warning["retry_after_s"] / 60)
+        return f"Not searched: {names} (refused a recent call; asked again in {minutes} min)."
+    name = str(warning.get("database") or "").replace("_", " ").title()
+    reason = next((text for end, text in _REFUSALS.items() if kind.endswith(end)), "")
+    return f"{name}: {reason}." if name and reason else ""
 
 
 async def run_web_aggregator_search(

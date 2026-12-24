@@ -55,6 +55,7 @@ from perspicacite.rag.utils import (
     get_doc_citation,
     prepare_sources,
 )
+from perspicacite.rag.web_search import describe_search_warning
 from perspicacite.rag.wrrf_v1 import doc_page_content, select_wrrf_merged_documents
 from perspicacite.retrieval.hybrid import (
     determine_weights_with_llm,
@@ -781,6 +782,9 @@ Sources:
                             rewritten=_ev.get("rewritten", ""),
                             by=_ev.get("by", "keyword_optimizer"),
                         )
+                    elif _k == "provider_warning":
+                        if _note := describe_search_warning(_ev):
+                            yield StreamEvent.status(_note)
                     elif _k == "provider_progress" and _ev.get("phase") == "start":
                         _provs = ", ".join(
                             p.replace("_", " ").title() for p in _ev.get("providers", [])

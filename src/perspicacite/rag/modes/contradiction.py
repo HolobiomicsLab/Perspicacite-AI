@@ -35,6 +35,7 @@ from perspicacite.rag.modes.base import BaseRAGMode
 from perspicacite.rag.telemetry import emit_phase
 from perspicacite.rag.multimodal import wrap_messages_for_chunks
 from perspicacite.rag.paper_metadata_codec import decode_paper_metadata_json
+from perspicacite.rag.web_search import describe_search_warning
 
 logger = get_logger("perspicacite.rag.modes.contradiction")
 
@@ -447,6 +448,9 @@ class ContradictionRAGMode(BaseRAGMode):
                                     rewritten=_ev.get("rewritten", ""),
                                     by=_ev.get("by", "keyword_optimizer"),
                                 )
+                            elif _k == "provider_warning":
+                                if _note := describe_search_warning(_ev):
+                                    yield StreamEvent.status(_note)
                             elif _k == "provider_progress" and _ev.get("phase") == "start":
                                 _provs = ", ".join(
                                     p.replace("_", " ").title() for p in _ev.get("providers", [])
