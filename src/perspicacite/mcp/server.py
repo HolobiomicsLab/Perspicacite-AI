@@ -1137,10 +1137,8 @@ async def _read_paper_content_from_kbs(
     state: Any,
     doi: str,
     kb_scope: list[tuple[str, str]],
-    *,
-    include_sections: bool,
-) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
-    """Return the first marked full-text KB copy and ordered lookup attempts."""
+) -> tuple[dict[str, Any] | None, dict[str, str], list[dict[str, Any]]]:
+    """Return the first marked full-text KB copy, its sections and the lookup attempts."""
     from perspicacite.pipeline.download.base import has_full_text, is_abstract_only
     from perspicacite.rag.modes.advanced import assemble_paper_chunks
 
@@ -1175,14 +1173,11 @@ async def _read_paper_content_from_kbs(
             "content_source": "knowledge_base",
             "kb_name": name,
             "full_text": paper["full_text"],
-            "full_text_length": len(paper["full_text"]),
             "chunk_count": len(paper["chunks"]),
             "attempts": attempts,
         }
-        if include_sections and (sections := _sections_from_kb_chunks(paper["chunks"])):
-            payload["sections"] = sections
-        return payload, attempts
-    return None, attempts
+        return payload, _sections_from_kb_chunks(paper["chunks"]), attempts
+    return None, {}, attempts
 
 
 def _kb_content_attempt(kb_name: str, reason: str) -> dict[str, Any]:
@@ -1198,25 +1193,39 @@ def _kb_content_attempt(kb_name: str, reason: str) -> dict[str, Any]:
 @mcp.tool()
 async def get_paper_content(
     doi: str,
-    include_sections: bool = True,
+    include_sections: bool = False,
     kb_name: str | None = None,
     kb_names: list[str] | None = None,
+    sections: list[str] | None = None,
+    outline_only: bool = False,
 ) -> str:
     """
-    Fetch full text and structured sections for a paper by DOI.
+    Fetch the text of a paper by DOI: whole, or only some of its sections.
 
     When the paper came from a knowledge-base search, pass the passage's
     ``kb_name`` to read that stored copy first. Otherwise, or when the named KB
     has no marked full text, the unified network pipeline runs as before.
 
+    A whole paper is often 50,000 to 200,000 characters. To read less, ask for
+    the outline first (``outline_only=True``), then for the sections that bear on
+    your question (``sections=["Results", "Limitations"]``). Sections can leave
+    out tables and captions: read the whole text when a number is missing.
+
     Args:
         doi: Paper DOI (e.g., "10.1234/example")
-        include_sections: Whether to include section breakdowns
+        include_sections: Also return the whole text a second time, cut into
+            a ``{title: text}`` dictionary. Doubles the size of the answer.
         kb_name: Optional single knowledge base to read before the network
         kb_names: Optional ordered knowledge bases; the first full-text copy wins
+        sections: Return only the sections whose title contains one of these
+            words, case ignored. "Methods" also brings "Methods > Statistics".
+        outline_only: Return only the abstract and the section titles with their
+            lengths.
 
     Returns:
-        JSON with content_type, source, full text, attempts, and optional sections.
+        JSON with content_type, source, attempts, and either ``full_text`` with
+        an ``outline`` of its sections, or the ``sections`` asked for. Titles
+        that match nothing are in ``sections_not_found``.
     """
     state = _require_state()
     if isinstance(state, str):
@@ -1234,18 +1243,28 @@ async def get_paper_content(
         is_abstract_only,
     )
     from perspicacite.pipeline.download.cookies import build_authenticated_client
+    from perspicacite.pipeline.download.section_view import present_paper
 
+    asked: dict[str, Any] = {
+        "include_sections": include_sections,
+        "wanted": sections,
+        "outline_only": outline_only,
+    }
     kb_attempts: list[dict[str, Any]] = []
     try:
         if kb_scope:
-            kb_result, kb_attempts = await _read_paper_content_from_kbs(
-                state,
-                doi,
-                kb_scope,
-                include_sections=include_sections,
+            kb_result, kb_sections, kb_attempts = await _read_paper_content_from_kbs(
+                state, doi, kb_scope
             )
             if kb_result is not None:
-                return _json_ok(flag_results(state, [kb_result])[0])
+                resp = present_paper(
+                    kb_result,
+                    full_text=kb_result.pop("full_text"),
+                    sections=kb_sections,
+                    abstract=kb_sections.get("abstract"),
+                    **asked,
+                )
+                return _json_ok(flag_results(state, [resp])[0])
 
         pdf_kwargs: dict[str, Any] = _download_kwargs(state.config)
 
@@ -1262,24 +1281,19 @@ async def get_paper_content(
         attempts = [*kb_attempts, *result.attempts]
 
         if result.success and has_full_text(result.content_type):
-            # F-26 (audit 2026-05-17): include the full text body so callers
-            # can actually consume the content. The previous shape only
-            # exposed full_text_length, which let consumers see "the paper
-            # exists" but not read it. We do still expose the length for
-            # quick budgeting.
-            resp: dict[str, Any] = {
-                "doi": doi,
-                "content_type": result.content_type,
-                "content_source": result.content_source,
-                "full_text": result.full_text or "",
-                "full_text_length": len(result.full_text or ""),
-                "attempts": attempts,
-            }
-            if include_sections and result.sections:
-                resp["sections"] = result.sections
-            if result.references:
-                resp["references_count"] = len(result.references)
-                resp["references"] = result.references
+            resp = present_paper(
+                {
+                    "doi": doi,
+                    "content_type": result.content_type,
+                    "content_source": result.content_source,
+                    "attempts": attempts,
+                },
+                full_text=result.full_text or "",
+                sections=result.sections,
+                abstract=result.abstract,
+                references=result.references,
+                **asked,
+            )
             return _json_ok(flag_results(state, [resp])[0])
 
         if is_abstract_only(result.content_type):
