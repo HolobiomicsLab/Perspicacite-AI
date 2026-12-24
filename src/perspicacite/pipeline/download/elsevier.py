@@ -17,6 +17,7 @@ from xml.etree.ElementTree import Element
 
 import httpx
 
+from .article_xml import FLOATS_TITLE, find_gaps, local_name, render, with_coverage_note
 from .base import ROUTE_TIMEOUT, ContentResult, logger
 from .rate_limit import polite_get
 
@@ -31,8 +32,7 @@ HTTP_CLIENT_ERROR_PREFIX = "HTTP 4"
 MIN_BODY_PARAGRAPHS = 3
 # Shorter paragraphs hold a lone figure or table reference.
 MIN_PARAGRAPH_CHARS = 10
-# Elements inside a paragraph that start a new block of text.
-BLOCK_TAGS = frozenset({"display", "label", "list-item"})
+PARAGRAPH_BREAK = "\n\n"
 
 
 def is_elsevier_refusal(result: ContentResult) -> bool:
@@ -128,31 +128,6 @@ async def get_content_from_elsevier(
             await client.aclose()
 
 
-def _local_name(elem: Element) -> str:
-    """Return an element's tag without its XML namespace."""
-    return elem.tag.rsplit("}", 1)[-1]
-
-
-def _is_paragraph(elem: Element) -> bool:
-    """Tell whether an element is a paragraph (``ce:para``, ``ce:simple-para``...)."""
-    return "para" in _local_name(elem).lower()
-
-
-def _spaced_text(elem: Element) -> str:
-    """Return all the text under an element, inline tags included.
-
-    Inline tags (italics, citations, subscripts) join the surrounding text as
-    they are; nested blocks (list items, their labels, inner paragraphs) are
-    set apart by spaces, since the XML puts none between them.
-    """
-    parts = [elem.text or ""]
-    for child in elem:
-        text = _spaced_text(child)
-        is_block = _is_paragraph(child) or _local_name(child) in BLOCK_TAGS
-        parts += [f" {text} " if is_block else text, child.tail or ""]
-    return "".join(parts)
-
-
 def _outermost_paragraphs(parent: Element) -> list[str]:
     """Return the text of each paragraph under an element, in reading order.
 
@@ -161,13 +136,31 @@ def _outermost_paragraphs(parent: Element) -> list[str]:
     """
     paragraphs: list[str] = []
     for child in parent:
-        if not _is_paragraph(child):
+        if "para" not in local_name(child).lower():
             paragraphs += _outermost_paragraphs(child)
-            continue
-        text = " ".join(_spaced_text(child).split())
-        if len(text) > MIN_PARAGRAPH_CHARS:
+        elif len(text := render(child)) > MIN_PARAGRAPH_CHARS:
             paragraphs.append(text)
     return paragraphs
+
+
+def _first(root: Element, name: str) -> Element | None:
+    return next((elem for elem in root.iter() if local_name(elem) == name), None)
+
+
+def _article_text(root: Element) -> str:
+    """Return the body, then the tables and figures Elsevier keeps in ``floats``.
+
+    A body of one or two paragraphs is a notice or a letter: the paragraphs of
+    the whole document, abstract included, are read instead.
+    """
+    body, floats = _first(root, "body"), _first(root, "floats")
+    if body is None or len(_outermost_paragraphs(body)) < MIN_BODY_PARAGRAPHS:
+        return PARAGRAPH_BREAK.join(_outermost_paragraphs(root))
+    text = render(body)
+    if floats is None or not (float_text := render(floats)):
+        return with_coverage_note(text, [body])
+    whole = PARAGRAPH_BREAK.join([text, FLOATS_TITLE, float_text])
+    return with_coverage_note(whole, [body, floats])
 
 
 async def _parse_elsevier_xml(xml_text: str, doi: str) -> ContentResult:
@@ -176,18 +169,12 @@ async def _parse_elsevier_xml(xml_text: str, doi: str) -> ContentResult:
         import xml.etree.ElementTree as ET
 
         root = ET.fromstring(xml_text)
-        body = next((elem for elem in root.iter() if _local_name(elem) == "body"), None)
-        extracted_text = _outermost_paragraphs(body) if body is not None else []
-        if len(extracted_text) < MIN_BODY_PARAGRAPHS:
-            extracted_text = _outermost_paragraphs(root)
-
-        if extracted_text:
-            content_text = " ".join(extracted_text)
+        if content_text := _article_text(root):
             logger.info(
                 "elsevier_api_success",
                 doi=doi,
                 content_length=len(content_text),
-                paragraphs=len(extracted_text),
+                gaps=find_gaps(content_text),
             )
             return ContentResult(
                 success=True,

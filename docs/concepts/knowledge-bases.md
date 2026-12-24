@@ -19,7 +19,7 @@ Each KB has three co-located storage layers:
    (`perspicacite_<sanitized_name>`). A KB is permanently bound to the embedding
    model that created it — you cannot switch embedding models mid-KB.
 3. **Disk artifacts** — cached PDFs under `data/papers/` (keyed by DOI, with a
-   `.meta.json` sidecar), and capsule artifacts (figures, code snippets, supplementary
+   `.meta.json` sidecar), the XML of PMC articles (`PMC….xml.gz`), and capsule artifacts (figures, code snippets, supplementary
    files) under `data/capsules/<paper_id>/` when capsules have been built.
 
 A KB does not store the raw BibTeX or the original PDF in a retrievable form — it

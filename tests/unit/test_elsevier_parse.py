@@ -11,7 +11,8 @@ ENVELOPE = (
     'xmlns:ce="http://www.elsevier.com/xml/common/dtd" '
     'xmlns:ja="http://www.elsevier.com/xml/ja/dtd">'
     "<coredata><ce:simple-para>Abstract stated outside the body.</ce:simple-para></coredata>"
-    "<originalText><ja:article><ja:body>{body}</ja:body></ja:article></originalText>"
+    "<originalText><ja:article><ce:floats>{floats}</ce:floats><ja:body>{body}</ja:body>"
+    "</ja:article></originalText>"
     "</full-text-retrieval-response>"
 )
 SECOND_AND_THIRD = (
@@ -20,8 +21,20 @@ SECOND_AND_THIRD = (
 )
 
 
-async def _content(body: str) -> str | None:
-    result = await _parse_elsevier_xml(ENVELOPE.format(body=body), "10.1016/test")
+TABLE = (
+    "<ce:table><ce:label>Table 1</ce:label><ce:caption><ce:simple-para>Yields</ce:simple-para>"
+    '</ce:caption><tgroup cols="3"><colspec colname="col1"/><colspec colname="col2"/>'
+    '<colspec colname="col3"/><thead><row><entry morerows="1">Sample</entry>'
+    '<entry namest="col2" nameend="col3">Dose</entry></row>'
+    "<row><entry>low</entry><entry>high</entry></row></thead>"
+    "<tbody><row><entry>A</entry><entry>12</entry><entry>34</entry></row></tbody></tgroup></ce:table>"
+)
+TABLE_TEXT = "Table 1 Yields\n\nSample | Dose\n| low | high\nA | 12 | 34"
+
+
+async def _content(body: str, floats: str = "") -> str | None:
+    xml = ENVELOPE.format(body=body, floats=floats)
+    result = await _parse_elsevier_xml(xml, "10.1016/test")
     return result.content
 
 
@@ -35,7 +48,7 @@ async def test_text_inside_and_after_inline_tags_is_kept():
 
     assert content == (
         "Lipids were extracted with MTBE as described (Matyash et al., 2008) and analysed "
-        "by LC-MS with CO2. Second paragraph long enough. Third paragraph long enough."
+        "by LC-MS with CO2.\n\nSecond paragraph long enough.\n\nThird paragraph long enough."
     )
 
 
@@ -59,7 +72,7 @@ async def test_nested_list_paragraphs_appear_once_and_stay_separated():
     )
 
     assert content.startswith(
-        "The protocol has two steps: 1. Weigh the sample. 2. Dry the sample. Second"
+        "The protocol has two steps:\n\n1. Weigh the sample.\n\n2. Dry the sample.\n\nSecond"
     )
     assert content.count("Weigh the sample.") == 1
 
@@ -68,7 +81,7 @@ async def test_nested_list_paragraphs_appear_once_and_stay_separated():
 async def test_short_body_falls_back_to_the_document_without_repeating_it():
     content = await _content("<ce:para>Only paragraph of the body.</ce:para>")
 
-    assert content == "Abstract stated outside the body. Only paragraph of the body."
+    assert content == "Abstract stated outside the body.\n\nOnly paragraph of the body."
 
 
 @pytest.mark.asyncio
@@ -77,3 +90,29 @@ async def test_document_without_paragraphs_reports_no_content():
 
     assert result.success is False
     assert result.error == ERROR_NO_CONTENT
+
+
+@pytest.mark.asyncio
+async def test_a_table_inside_a_paragraph_keeps_its_rows():
+    content = await _content(
+        f"<ce:para>Yields differ.<ce:display>{TABLE}</ce:display></ce:para>" + SECOND_AND_THIRD
+    )
+
+    assert content.startswith(f"Yields differ.\n\n{TABLE_TEXT}\n\nSecond")
+
+
+@pytest.mark.asyncio
+async def test_tables_and_captions_kept_outside_the_body_are_read():
+    figure = (
+        "<ce:figure><ce:label>Fig. 1</ce:label><ce:caption><ce:simple-para>Workflow."
+        "</ce:simple-para></ce:caption></ce:figure>"
+    )
+
+    content = await _content(
+        "<ce:section-title>Results</ce:section-title><ce:para>First paragraph.</ce:para>"
+        + SECOND_AND_THIRD,
+        floats=figure + TABLE,
+    )
+
+    assert content.startswith("Results\n\nFirst paragraph.")
+    assert content.endswith(f"Tables and figures\n\nFig. 1 Workflow.\n\n{TABLE_TEXT}")
