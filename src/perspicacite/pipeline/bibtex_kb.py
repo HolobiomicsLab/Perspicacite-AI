@@ -14,6 +14,7 @@ from perspicacite.logging import get_logger
 from perspicacite.models.kb import ChunkConfig, KnowledgeBase, chroma_collection_name_for_kb
 from perspicacite.models.papers import Paper
 from perspicacite.pipeline.download import retrieve_paper_content
+from perspicacite.pipeline.download.article_xml import incomplete_texts
 from perspicacite.pipeline.parsers.pdf import PDFParser
 from perspicacite.rag.dynamic_kb import DynamicKnowledgeBase, KnowledgeBaseConfig
 
@@ -390,6 +391,7 @@ async def create_kb_from_bibtex(
         "name": safe_name,
         "collection_name": collection_name,
         "papers": len(papers),
+        "incomplete_texts": incomplete_texts(papers),
         "chunks_added": chunks_added,
         "pdf_stats": pdf_stats,
         "bib_path": str(bib_path),
@@ -492,6 +494,7 @@ async def add_bibtex_to_existing_kb(
         "name": safe_name,
         "new_papers": len(papers),
         "chunks_added": chunks_added,
+        "incomplete_texts": incomplete_texts(papers),
         "pdf_stats": pdf_stats,
         "total_papers": kb.paper_count,
         "total_chunks": kb.chunk_count,

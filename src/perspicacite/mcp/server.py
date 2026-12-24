@@ -1228,8 +1228,8 @@ async def get_paper_content(
 
     A whole paper is often 50,000 to 200,000 characters. To read less, ask for
     the outline first (``outline_only=True``), then for the sections that bear on
-    your question (``sections=["Results", "Limitations"]``). Sections can leave
-    out tables and captions: read the whole text when a number is missing.
+    your question (``sections=["Results", "Limitations"]``). A table is in the
+    section that holds it, or under "Tables and figures" at the end.
 
     Args:
         doi: Paper DOI (e.g., "10.1234/example")
@@ -1246,7 +1246,9 @@ async def get_paper_content(
         JSON with title, authors (ten at most), year, journal, content_type,
         source, attempts, and either ``full_text`` with
         an ``outline`` of its sections, or the ``sections`` asked for. Titles
-        that match nothing are in ``sections_not_found``.
+        that match nothing are in ``sections_not_found``. ``text_gaps`` lists
+        what this text lacks, such as a table given only as a picture: never
+        state its values.
     """
     state = _require_state()
     if isinstance(state, str):
@@ -3061,7 +3063,8 @@ async def add_dois_to_kb(
         dois: List of DOIs to add (max 200 per call)
 
     Returns:
-        JSON with added_papers, added_chunks, skipped_duplicates, failed, pdf_download stats.
+        JSON with added_papers, added_chunks, skipped_duplicates, failed, pdf_download stats,
+        and incomplete_texts: the papers whose text lacks a table or a part, and which.
     """
     state = _require_state()
     if isinstance(state, str):
@@ -3074,6 +3077,7 @@ async def add_dois_to_kb(
         from perspicacite.models.kb import chroma_collection_name_for_kb
         from perspicacite.models.papers import Author, Paper, PaperSource
         from perspicacite.pipeline.download import retrieve_paper_content
+        from perspicacite.pipeline.download.article_xml import incomplete_texts
         from perspicacite.rag.dynamic_kb import DynamicKnowledgeBase
 
         kb_meta = await state.session_store.get_kb_metadata(kb_name)
@@ -3218,6 +3222,7 @@ async def add_dois_to_kb(
                 "skipped_duplicates": len(skipped),
                 "failed": failed,
                 "metadata_only": metadata_only,
+                "incomplete_texts": incomplete_texts(papers_to_add),
                 "pdf_download": dl,
                 "warnings": _add_dois_warnings(len(papers_to_add), failed, skipped),
                 **retraction_check,

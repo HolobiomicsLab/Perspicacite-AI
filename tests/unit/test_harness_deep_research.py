@@ -96,6 +96,7 @@ def test_the_recipe_names_only_tools_and_arguments_that_exist():
             assert name in accepted, (tool, name)
     fields = arguments | {
         "deep_research", "errors_by_database", "content_type", "not_found", "source_text",
+        "text_gaps",
     }
     for name in named - fields:
         assert callable(getattr(server, name, None)), name

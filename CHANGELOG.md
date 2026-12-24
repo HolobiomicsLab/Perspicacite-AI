@@ -11,6 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- What a text lacks is said in the text and in the answers. A table given only as a picture, or an
+  article read for less than 90 %, leaves a note; `get_paper_content` lists them in `text_gaps`,
+  and the tools that add papers to a knowledge base in `incomplete_texts`.
 - MCP tool `verify_quotes`: checks up to 100 quoted sentences against the papers they come from,
   without an LLM. It answers `exact`, `altered` with the authors' words and the difference,
   `not_found` or `not_checked`. It checks the wording, not that the quote supports a statement.
@@ -66,9 +69,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   dictionary as well.
 - arXiv papers found by Valency carry the DOI that arXiv registers, so that they can be merged with
   the same paper from another database, opened, and added to a knowledge base.
-- In the text of a PMC article, section titles and table cells are separated from what follows:
-  "12" and "34" in two cells no longer read "1234". Articles already in `data/papers` or in a
-  knowledge base keep their former text until they are fetched again.
+- Tables are read whole and in place, from PMC, Europe PMC, bioRxiv and Elsevier. "12" and "34" in
+  two cells no longer read "1234", each value stays under its heading when cells span, and the
+  tables, captions and appendices that the XML keeps outside the body are read too. Sections
+  include their tables, and two sections with the same title no longer replace each other.
+- The PMC cache keeps the article's XML (`data/papers/PMC….xml.gz`), not the text read from it, so
+  a correction of the reader reaches the articles already downloaded. The `PMC….txt` files of
+  earlier versions are no longer read, and are not deleted. A knowledge base keeps its former text
+  until the article is added to it again.
 - A formula of an arXiv HTML page is read once, as LaTeX, instead of twice.
 - `suggest_databases` recommends only databases that this server can search. It no longer names
   `crossref`, which no search provider answers.
