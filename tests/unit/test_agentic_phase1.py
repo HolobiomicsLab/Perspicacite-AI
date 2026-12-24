@@ -511,9 +511,10 @@ class TestPaperQualityTuple:
         high = orch._paper_quality_tuple({"year": 2024})
         assert high > low
 
-    def test_journal_over_biorxiv(self):
+    @pytest.mark.parametrize("doi", ["10.1101/2024.01.01", "10.64898/2026.08.10.26360108"])
+    def test_journal_over_biorxiv(self, doi):
         orch = self._make_orchestrator()
-        biorxiv = orch._paper_quality_tuple({"doi": "10.1101/2024.01.01"})
+        biorxiv = orch._paper_quality_tuple({"doi": doi})
         journal = orch._paper_quality_tuple({"doi": "10.1038/s41586-024-12345"})
         assert journal > biorxiv
 

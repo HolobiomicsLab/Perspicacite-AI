@@ -95,3 +95,84 @@ async def test_pmc_route_runs_when_discovery_finds_no_pmcid(tmp_path):
     mock_pmc.assert_awaited_once()
     assert result.success is True
     assert result.content_source == "pmc"
+
+
+# ── records without the article ───────────────────────────────────────────
+
+_NOTICE_BODY = b"<body><sec><title>Full Text Availability</title><p>Not archived here.</p></sec></body>"
+_PLAIN_RECORD = "\nJOURNAL INFORMATION\n====\nmedRxiv\n\n====\nAbstract\n\n" + "abstract " * 80
+
+
+def _front_only_jats(body: bytes) -> bytes:
+    """JATS of a record that holds the abstract and, at most, a notice."""
+    abstract = b"<abstract><p>" + b"abstract " * 80 + b"</p></abstract>"
+    return (
+        b"<article><front><article-meta>" + abstract + b"</article-meta></front>" + body
+        + b"</article>"
+    )
+
+
+def _reply(status: int, content: bytes = b"") -> Mock:
+    return Mock(status_code=status, content=content, text=content.decode())
+
+
+async def _fetch(client: AsyncMock) -> tuple[str | None, dict[str, str] | None]:
+    with patch.object(pmc, "_resolve_pmcid", AsyncMock(return_value="PMC13640821")):
+        return await pmc.get_fulltext_from_pmc("10.64898/x", http_client=client)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("body", [b"", _NOTICE_BODY], ids=["no-body", "notice-only"])
+async def test_a_record_with_only_the_abstract_is_not_a_full_text(tmp_path, monkeypatch, body):
+    """PMC keeps only the abstract of many preprints; its plain text is no article."""
+    monkeypatch.setattr(pmc, "_CACHE_DIR", tmp_path)
+    record = _front_only_jats(body)
+
+    def answer(url: str, **_: object) -> Mock:
+        return _reply(200, _PLAIN_RECORD.encode() if url.endswith(".txt") else record)
+
+    client = AsyncMock()
+    client.get = AsyncMock(side_effect=answer)
+
+    assert await _fetch(client) == (None, None)
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.asyncio
+async def test_a_later_version_with_the_article_is_still_found(tmp_path, monkeypatch):
+    """The first version holds the abstract; efetch serves the current one."""
+    monkeypatch.setattr(pmc, "_CACHE_DIR", tmp_path)
+    client = AsyncMock()
+    client.get = AsyncMock(
+        side_effect=[_reply(200, _front_only_jats(_NOTICE_BODY)), _reply(200, _EFETCH_JATS)]
+    )
+
+    text, _ = await _fetch(client)
+
+    assert text is not None and text.count("content") == 60
+
+
+@pytest.mark.asyncio
+async def test_plain_text_still_serves_when_the_xml_is_out_of_reach(tmp_path, monkeypatch):
+    """Without the XML nothing says the article is missing, and nothing is cached."""
+    monkeypatch.setattr(pmc, "_CACHE_DIR", tmp_path)
+    client = AsyncMock()
+    client.get = AsyncMock(side_effect=[_reply(404), _reply(200, _PLAIN_RECORD.encode())])
+
+    text, sections = await _fetch(client)
+
+    assert text is not None and sections is None
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.asyncio
+async def test_plain_text_cached_by_an_earlier_version_is_checked_again(tmp_path, monkeypatch):
+    """An abstract stored as an article must not come back from the cache."""
+    monkeypatch.setattr(pmc, "_CACHE_DIR", tmp_path)
+    (tmp_path / "PMC13640821.txt").write_text(_PLAIN_RECORD, encoding="utf-8")
+    client = AsyncMock()
+    client.get = AsyncMock(side_effect=[_reply(200, _EFETCH_JATS)])
+
+    text, _ = await _fetch(client)
+
+    assert text is not None and "JOURNAL INFORMATION" not in text

@@ -13,6 +13,7 @@ from typing import Any, Optional
 from perspicacite.config.credentials import download_kwargs, openalex_params
 from perspicacite.logging import get_logger
 from perspicacite.models.kb import chroma_collection_name_for_kb
+from perspicacite.pipeline.download.biorxiv import is_biorxiv_doi
 from perspicacite.provenance.context import get_collector
 from perspicacite.rag.dynamic_kb import DynamicKnowledgeBase
 from perspicacite.rag.utils import format_references_academic
@@ -3422,7 +3423,7 @@ Generate your answer:"""
     def _paper_quality_tuple(self, p: dict[str, Any]) -> tuple:
         """Higher is better: more in-corpus text, more abstract, citations, newer."""
         doi = self._normalize_doi_for_dedupe(p.get("doi"))
-        is_biorxiv = doi.startswith("10.1101") if doi else False
+        is_biorxiv = is_biorxiv_doi(doi)
         return (
             len(p.get("full_text") or ""),
             len(p.get("abstract") or ""),
