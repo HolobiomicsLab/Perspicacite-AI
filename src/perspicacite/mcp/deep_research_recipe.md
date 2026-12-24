@@ -50,11 +50,11 @@ looks for contrary evidence.
    covers and how to write its query. Do not replace its first name by one you
    know better. Call `search_literature` with a query you wrote and
    `optimize_query=False`, since the server's rewriting is for a question left as
-   it is.
-   Read titles and abstracts, then open the few papers that matter with
+   it is. Read titles and abstracts, then open the few papers that matter with
    `get_paper_content`. For a long paper, ask first for `outline_only=True`, then
-   for the `sections` that bear on the point. For a paper found in a knowledge
-   base, pass its `kb_name`.
+   for the `sections` that bear on the point. An older server refuses these two
+   arguments: call it without them. For a paper found in a knowledge base, pass
+   its `kb_name`.
 4. **Record** each finding as one row, then let the passage go:
 
    | Finding | DOI | Exact words | Read | Kind | Conditions | Confidence |
