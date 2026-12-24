@@ -448,6 +448,16 @@ local_docs:
   #   - "/data/lab-notes"
 
 # =============================================================================
+# Retraction Watch — warn on retracted sources and expressions of concern
+# =============================================================================
+# Downloads the public list published by Crossref (about 70 MB) and refreshes it in the
+# background. References are matched on this machine and never sent. No source is removed.
+retraction_watch:
+  enabled: false
+  path: ./data/retraction_watch.sqlite
+  max_age_days: 1
+
+# =============================================================================
 # Capsule (per-paper artifact: figures, structured text blocks, mined resources)
 # =============================================================================
 capsule:

@@ -17,6 +17,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, model_validator
 
+from perspicacite.integrations import retraction_watch
 from perspicacite.models.rag import RAGMode
 from perspicacite.pipeline.asb.response import build_asb_response_metadata
 from perspicacite.provenance.collector import ProvenanceCollector
@@ -862,9 +863,12 @@ async def _stream_agentic(request: ChatRequest, conversation_id: str | None = No
                 "url": p.get("url"),
                 "relevance_score": p.get("relevance_score"),
                 "kb_name": p.get("kb_name"),
+                "retraction": p.get("retraction"),
             }
             for p in accumulated_papers
         ]
+        if flagged := [p for p in accumulated_papers if p.get("retraction")]:
+            content = f"{retraction_watch.warning_text(flagged)}\n\n{content}"
         safe = {
             "type": "answer",
             "session_id": sess_id,
@@ -874,6 +878,10 @@ async def _stream_agentic(request: ChatRequest, conversation_id: str | None = No
             "sources": sources,
         }
         return f"data: {json.dumps(safe, separators=(',', ':'))}\n\n"
+
+    known_retractions = retraction_watch.shared_list(app_state)
+    if known_retractions:
+        known_retractions.refresh_in_background()
 
     async for event in app_state.orchestrator.chat(
         query=request.query,
@@ -895,6 +903,7 @@ async def _stream_agentic(request: ChatRequest, conversation_id: str | None = No
                     for q in accumulated_papers
                 ):
                     continue
+                retraction_watch.flag(p, known_retractions)
                 accumulated_papers.append(p)
                 new_papers.append(p)
             # Item 10 (NEXT_STEPS_2026_05_25): emit individual `source` events so
@@ -922,6 +931,7 @@ async def _stream_agentic(request: ChatRequest, conversation_id: str | None = No
                         # B-10: include paper_id so eval/client can match KB papers
                         # via "scifact:N" prefix even when the paper has no DOI.
                         "paper_id": p.get("paper_id"),
+                        "retraction": p.get("retraction"),
                     },
                 }
                 yield f"data: {json.dumps(src_event, separators=(',', ':'))}\n\n"
@@ -971,6 +981,7 @@ async def _stream_agentic(request: ChatRequest, conversation_id: str | None = No
                     "kb_name": p.get("kb_name"),
                     # B-10: include paper_id so KB papers without DOI can be matched.
                     "paper_id": p.get("paper_id"),
+                    "retraction": p.get("retraction"),
                 },
             }
             yield f"data: {json.dumps(src_event, separators=(',', ':'))}\n\n"

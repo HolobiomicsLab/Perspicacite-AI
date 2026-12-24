@@ -100,6 +100,11 @@ class SourceReference(BaseModel):
         description="Kind of publication, such as preprint or journal_article. None if unknown.",
     )
 
+    retraction: dict[str, Any] | None = Field(
+        default=None,
+        description="Retraction Watch notice for this source. None does not mean reliable.",
+    )
+
     @model_validator(mode="after")
     def _state_publication_type(self):
         if self.publication_type is None:

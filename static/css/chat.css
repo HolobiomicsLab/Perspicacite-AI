@@ -685,6 +685,15 @@ body.chat-active .thinking-message:last-of-type .thinking-dots {
 }
 
 /* Kind of publication, next to the text badge */
+.retraction-badge {
+    display: inline-block;
+    padding: 1px 6px;
+    border-radius: 99px;
+    background: #b91c1c;
+    color: #fff;
+    font-size: 10px;
+    font-weight: 600;
+}
 .publication-badge {
     display: inline-block;
     padding: 1px 6px;

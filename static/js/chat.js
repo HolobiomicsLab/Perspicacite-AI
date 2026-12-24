@@ -822,6 +822,21 @@ function _escapeHtml(s) {
         .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
+/* Retraction Watch notice attached by the server. No badge does not mean reliable. */
+function _retractionBadgeHtml(notice) {
+    if (!notice) return '';
+    const labels = { retraction: 'Retracted', expression_of_concern: 'Expression of concern' };
+    const check = notice.match === 'title' ? ' · to check' : '';
+    const detail = [
+        'Retraction Watch' + (notice.date ? ', ' + notice.date : ''),
+        (notice.reasons || []).join('; '),
+        notice.corrected ? 'Correction published on ' + notice.corrected : '',
+        check ? 'Same title only: it may be another version of the paper' : '',
+    ].filter(Boolean).join('. ');
+    return '<span class="retraction-badge" title="' + _escapeHtml(detail) + '">⚠ ' +
+        _escapeHtml(labels[notice.kind] || 'Notice') + check + '</span> ';
+}
+
 /* Facts about a source: text available and kind of publication. Unknown is said, never guessed. */
 function _sourceStatusHtml(src) {
     const texts = {
@@ -842,7 +857,8 @@ function _sourceStatusHtml(src) {
     const tier = texts[src.content_type] ? src.content_type : 'none';
     const color = ['structured', 'full_text', 'abstract'].includes(tier) ? tier : 'none';
     const kind = kinds[src.publication_type];
-    return '<span class="pipeline-badge pipeline-' + color + '" title="' + texts[tier][1] + '">' +
+    return _retractionBadgeHtml(src.retraction) +
+        '<span class="pipeline-badge pipeline-' + color + '" title="' + texts[tier][1] + '">' +
         texts[tier][0] + '</span>' +
         (kind ? ' <span class="publication-badge publication-' + src.publication_type + '">' +
             kind + '</span>' : '');

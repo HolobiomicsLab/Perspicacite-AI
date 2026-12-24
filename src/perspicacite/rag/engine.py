@@ -6,6 +6,7 @@ from collections.abc import AsyncIterator
 from typing import Any
 
 from perspicacite.config.schema import Config
+from perspicacite.integrations import retraction_watch
 from perspicacite.llm.client import AsyncLLMClient
 from perspicacite.llm.embeddings import EmbeddingProvider, configure_embedding_bounds
 from perspicacite.logging import get_logger
@@ -133,6 +134,7 @@ class RAGEngine:
                     tools=self.tool_registry,
                 )
 
+            retraction_watch.warn(response, self._retraction_list())
             await self._save_provenance(collector, message_id)
 
             logger.info(
@@ -199,13 +201,14 @@ class RAGEngine:
 
         saved = False
         try:
-            async for event in handler.execute_stream(
+            events = handler.execute_stream(
                 request=request,
                 llm=self.llm_client,
                 vector_store=self.vector_store,
                 embedding_provider=self.embedding_provider,
                 tools=self.tool_registry,
-            ):
+            )
+            async for event in retraction_watch.with_warnings(events, self._retraction_list()):
                 yield event
 
             await self._save_provenance(collector, message_id)
@@ -236,6 +239,13 @@ class RAGEngine:
                     await self._save_provenance(collector, message_id)
                 except Exception as exc:
                     logger.warning("provenance_save_finally_failed", error=str(exc))
+
+    def _retraction_list(self) -> retraction_watch.RetractionList | None:
+        """The local list, refreshed in the background when old, or None when the check is off."""
+        known = retraction_watch.shared_list(self)
+        if known:
+            known.refresh_in_background()
+        return known
 
     def _build_collector(
         self,

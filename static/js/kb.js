@@ -47,7 +47,7 @@ function startIngestionProgress(jobId, total, container) {
                     if (es) { try { es.close(); } catch (_) {} }
                     progressBar.style.width = '100%';
                     progressLabel.textContent = row.status === 'done'
-                        ? 'Done · ' + (row.result?.added_papers ?? '?') + ' papers, ' + (row.result?.added_chunks ?? '?') + ' chunks'
+                        ? 'Done · ' + (row.result?.added_papers ?? '?') + ' papers, ' + (row.result?.added_chunks ?? '?') + ' chunks' + retractionSummary(row.result)
                         : 'Error: ' + (row.error || 'unknown');
                     if (typeof loadKBs === 'function') loadKBs();
                 }
@@ -66,7 +66,7 @@ function startIngestionProgress(jobId, total, container) {
                 progressLabel.textContent = e.done + '/' + total + (e.status ? ' · ' + e.status : '');
             } else if (e.type === 'done') {
                 progressBar.style.width = '100%';
-                progressLabel.textContent = 'Done · ' + (e.result?.added_papers ?? '?') + ' papers, ' + (e.result?.added_chunks ?? '?') + ' chunks';
+                progressLabel.textContent = 'Done · ' + (e.result?.added_papers ?? '?') + ' papers, ' + (e.result?.added_chunks ?? '?') + ' chunks' + retractionSummary(e.result);
                 es.close();
                 if (typeof loadKBs === 'function') loadKBs();
             } else if (e.type === 'error') {
@@ -82,6 +82,19 @@ function startIngestionProgress(jobId, total, container) {
     };
 
     return { close };
+}
+
+/* Notices found while importing, as plain text. Nothing is removed from the import. */
+function retractionSummary(result) {
+    const check = result?.retraction_check;
+    if (!check) return '';
+    if (check.status !== 'checked') return ' · Retraction check not available yet';
+    const labels = { retraction: 'retracted', expression_of_concern: 'expression of concern' };
+    const items = check.notices.map(n => (n.title || n.doi) + ' (' +
+        (labels[n.kind] || 'notice') + (n.date ? ' ' + n.date : '') +
+        (n.match === 'title' ? ', same title, to check' : '') + ')');
+    const unchecked = check.not_checkable ? ' · ' + check.not_checkable + ' not checkable' : '';
+    return (items.length ? ' · ⚠ Retraction Watch: ' + items.join('; ') : '') + unchecked;
 }
 
 // KB management
@@ -555,7 +568,7 @@ async function addToKB(btn) {
             return;
         }
         btn.textContent = `✓ Added ${data.added_papers} papers`;
-        showToast(`Added ${data.added_papers} papers to "${selectedKb}"`);
+        showToast(`Added ${data.added_papers} papers to "${selectedKb}"` + retractionSummary(data));
         loadKBs();
     } catch (e) {
         showToast('Error: ' + e.message);
@@ -637,7 +650,7 @@ async function createKBFromSelectedPapers() {
         }
 
         btn.textContent = `✓ KB "${actualName}" created with ${addData.added_papers} paper${addData.added_papers > 1 ? 's' : ''}`;
-        showToast(`KB "${actualName}" created with ${addData.added_papers} paper${addData.added_papers > 1 ? 's' : ''}`);
+        showToast(`KB "${actualName}" created with ${addData.added_papers} paper${addData.added_papers > 1 ? 's' : ''}` + retractionSummary(addData));
 
         // Load KBs and select the new one
         await loadKBs();

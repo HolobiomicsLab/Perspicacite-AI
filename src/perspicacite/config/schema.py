@@ -1007,6 +1007,18 @@ class LocalDocsConfig(BaseModel):
         return out
 
 
+class RetractionWatchConfig(BaseModel):
+    """Warning on retracted sources, from a local copy of the public Retraction Watch list.
+
+    When enabled, the list (about 70 MB to download) is refreshed in the background once it is
+    older than ``max_age_days``. References are matched locally and never sent.
+    """
+
+    enabled: bool = False
+    path: Path = Path("./data/retraction_watch.sqlite")
+    max_age_days: float = Field(default=1, gt=0)
+
+
 class CapsuleConfig(BaseModel):
     """Per-paper capsule storage and build behaviour."""
 
@@ -1699,6 +1711,7 @@ class Config(BaseModel):
     zotero: ZoteroConfig = Field(default_factory=ZoteroConfig)
     local_docs: LocalDocsConfig = Field(default_factory=LocalDocsConfig)
     capsule: CapsuleConfig = Field(default_factory=CapsuleConfig)
+    retraction_watch: RetractionWatchConfig = Field(default_factory=RetractionWatchConfig)
     multimodal: MultimodalConfig = Field(default_factory=MultimodalConfig)
     external_resources: ExternalResourcesConfig = Field(default_factory=ExternalResourcesConfig)
     copyright_filter: CopyrightFilterConfig = Field(default_factory=CopyrightFilterConfig)

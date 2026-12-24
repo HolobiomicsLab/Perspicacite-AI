@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import Any
 
 from perspicacite.config.paths import guard_session_db_path
+from perspicacite.integrations.retraction_watch import import_report
 from perspicacite.logging import get_logger
 from perspicacite.pipeline.asb.response import build_asb_response_metadata
 from perspicacite.pipeline.asb.run_ingest import ingest_asb_run as ingest_asb_run_pipeline
@@ -2455,6 +2456,7 @@ async def generate_report(
                                 "kb_name": src.get("kb_name"),
                                 "content_type": src.get("content_type"),
                                 "publication_type": src.get("publication_type"),
+                                "retraction": src.get("retraction"),
                                 "metadata": src.get("metadata"),
                             }
                         )
@@ -3015,6 +3017,13 @@ async def add_dois_to_kb(
 
         added_with_full_text = sum(1 for p in papers_to_add if getattr(p, "full_text", None))
         added_metadata_only = len(papers_to_add) - added_with_full_text
+        retraction_check = import_report(
+            state,
+            [
+                *((p.doi, p.title) for p in papers_to_add),
+                *((entry["doi"], None) for entry in [*skipped, *failed]),
+            ],
+        )
         if not papers_to_add:
             return _json_ok(
                 {
@@ -3028,6 +3037,7 @@ async def add_dois_to_kb(
                     "metadata_only": metadata_only,
                     "pdf_download": dl,
                     "warnings": _add_dois_warnings(len(papers_to_add), failed, skipped),
+                    **retraction_check,
                 }
             )
 
@@ -3063,6 +3073,7 @@ async def add_dois_to_kb(
                 "metadata_only": metadata_only,
                 "pdf_download": dl,
                 "warnings": _add_dois_warnings(len(papers_to_add), failed, skipped),
+                **retraction_check,
             }
         )
 

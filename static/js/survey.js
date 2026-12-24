@@ -272,7 +272,7 @@ async function addSurveyPapersToKB() {
             showToast('Error: ' + data.error);
             return;
         }
-        showToast(`Added ${data.added_papers} papers to "${selectedKb}"`);
+        showToast(`Added ${data.added_papers} papers to "${selectedKb}"` + retractionSummary(data));
         loadKBs(); // Refresh KB list to show updated paper count
     } catch (e) {
         showToast('Error: ' + e.message);
