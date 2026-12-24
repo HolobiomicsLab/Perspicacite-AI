@@ -8,6 +8,7 @@ A source without a notice is not thereby reliable: the list is large, not comple
 import asyncio
 import csv
 import json
+import os
 import re
 import sqlite3
 import time
@@ -123,10 +124,14 @@ def build_list(source: Path, target: Path, *, min_notices: int = MIN_NOTICES) ->
     return len(standing)
 
 
+def _own_file(target: Path, suffix: str) -> Path:
+    """Working file beside the list. Two processes may refresh it at the same time."""
+    return target.with_name(f"{target.name}.{os.getpid()}.{suffix}")
+
+
 def _write_list(standing: list[dict[str, Any]], target: Path) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
-    draft = target.with_name(target.name + ".new")
-    draft.unlink(missing_ok=True)
+    draft = _own_file(target, "new")
     with closing(sqlite3.connect(draft)) as base, base:
         base.execute("create table notices (doi text, title text, notice text)")
         base.executemany(
@@ -215,7 +220,8 @@ class RetractionList:
 
     async def refresh(self, client: httpx.AsyncClient | None = None) -> bool:
         """Download and rebuild the list. On failure, keep the previous one and return False."""
-        download = self.path.with_name(self.path.name + ".csv")
+        download = _own_file(self.path, "csv")
+        logger.info("retraction_list_download_started", url=LIST_URL, size="about 70 MB")
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             async with (
@@ -232,6 +238,7 @@ class RetractionList:
             return False
         finally:
             download.unlink(missing_ok=True)
+            _own_file(self.path, "new").unlink(missing_ok=True)
         logger.info("retraction_list_refreshed", notices=size)
         return True
 

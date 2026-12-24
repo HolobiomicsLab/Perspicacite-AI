@@ -118,6 +118,10 @@ app at `http://localhost:3000` (streaming chat, KB management, database picker).
 - **Any LLM.** Anthropic, OpenAI, DeepSeek, Gemini, OpenRouter, Ollama (local), or an agent CLI
   (Claude Code, Codex) as the model; ready-made presets in [`configs/`](configs/README.md).
 - **Local-first.** ChromaDB and SQLite on your disk, no telemetry.
+- **Retraction warnings.** Sources retracted or under an expression of concern are flagged at import
+  and in answers, never removed. On first start, Perspicacité downloads the public
+  [Retraction Watch list](https://gitlab.com/crossref/retraction-watch-data) (about 70 MB), then
+  refreshes it daily. Matching is local. Set `retraction_watch.enabled: false` to turn it off.
 
 ## Interfaces
 

@@ -450,10 +450,11 @@ local_docs:
 # =============================================================================
 # Retraction Watch — warn on retracted sources and expressions of concern
 # =============================================================================
-# Downloads the public list published by Crossref (about 70 MB) and refreshes it in the
-# background. References are matched on this machine and never sent. No source is removed.
+# On by default. Downloads the public list published by Crossref (about 70 MB) in the
+# background, then once a day. References are matched on this machine and never sent. No source
+# is removed. Set enabled to false to prevent the download.
 retraction_watch:
-  enabled: false
+  enabled: true
   path: ./data/retraction_watch.sqlite
   max_age_days: 1
 

@@ -1010,11 +1010,11 @@ class LocalDocsConfig(BaseModel):
 class RetractionWatchConfig(BaseModel):
     """Warning on retracted sources, from a local copy of the public Retraction Watch list.
 
-    When enabled, the list (about 70 MB to download) is refreshed in the background once it is
-    older than ``max_age_days``. References are matched locally and never sent.
+    On by default. The list (about 70 MB to download) is fetched in the background, then again
+    once it is older than ``max_age_days``. References are matched locally and never sent.
     """
 
-    enabled: bool = False
+    enabled: bool = True
     path: Path = Path("./data/retraction_watch.sqlite")
     max_age_days: float = Field(default=1, gt=0)
 

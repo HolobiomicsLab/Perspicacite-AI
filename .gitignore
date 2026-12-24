@@ -73,6 +73,7 @@ data/kb_logs/
 # Cloned repositories fetched during ingest; 3.4 GB and growing.
 data/github_cache/
 data/*.db
+data/retraction_watch.sqlite*
 data/*.db-shm
 data/*.db-wal
 # Snapshots taken before a destructive migration.

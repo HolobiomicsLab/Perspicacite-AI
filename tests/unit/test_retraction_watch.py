@@ -19,6 +19,11 @@ COLUMNS = sorted(rw._COLUMNS)
 LONG = "A long and distinctive title about the extraction of samples"
 
 
+@pytest.fixture
+def _no_retraction_list():
+    """These tests use the real function, against the general rule of the test suite."""
+
+
 def row(
     nature, date, doi="10.1234/a", title=LONG, notice="10.1234/notice", reason="Error in Data;"
 ):
@@ -243,12 +248,14 @@ async def test_the_engine_warns_in_both_kinds_of_answer_only_when_enabled(known,
     assert ("Retracted" in streamed) == enabled == bool(response.sources[0].retraction)
 
 
-def test_the_check_is_off_by_default_and_ignores_a_mock_configuration():
-    assert all(
-        rw.shared_list(owner) is None
-        for owner in (SimpleNamespace(config=Config()), SimpleNamespace(), MagicMock())
-    )
-    assert rw.import_report(SimpleNamespace(config=Config()), [("10.1234/a", LONG)]) == {}
+def test_the_check_is_on_by_default_and_can_be_turned_off():
+    off = SimpleNamespace(config=Config(retraction_watch={"enabled": False}))
+    assert rw.shared_list(SimpleNamespace(config=Config())) is not None
+    assert rw.import_report(off, [("10.1234/a", LONG)]) == {}
+
+
+def test_an_application_without_configuration_answers_unchecked():
+    assert rw.shared_list(SimpleNamespace()) is None and rw.shared_list(MagicMock()) is None
 
 
 async def test_the_agentic_answer_carries_the_warning(known, monkeypatch):
