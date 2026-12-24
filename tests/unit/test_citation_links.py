@@ -2,6 +2,7 @@
 
 import itertools
 import random
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -148,6 +149,50 @@ def test_source_known_by_its_page_and_other_pages():
     assert shown.startswith('[(Li, 2015)](https://www.lab.org/page/ "A page. 2015.")')
     assert shown.endswith("[docs](https://example.org/a_(b))")
     assert (report.resolved, report.external) == (1, 1)
+
+
+PAGE = "https_www.nature.com_articles_s41467_025_59231_1.md"
+
+
+@pytest.mark.parametrize(
+    ("name", "doi"),
+    [
+        (PAGE, "10.1038/s41467-025-59231-1"),
+        ("https_pubs.rsc.org_en_content_articlehtml_2024_sc_d4sc03921a.md", "10.1039/D4SC03921A"),
+        ("frontiersin.org_articles_10.3389_frai.2025.1649155_full.md", "10.3389/frai.2025.1649155"),
+    ],
+)
+def test_a_page_saved_without_metadata_is_known_by_its_file_name(name, doi):
+    shown, report = check(f"Labs [2, Journal, 2025](https://doi.org/{doi}).", [dict(title=name)])
+    assert f"[2, Journal, 2025](https://doi.org/{doi.lower()}" in shown
+    assert (report.resolved, report.unresolved) == (1, 0)
+
+
+@pytest.mark.parametrize(
+    ("titles", "doi"),
+    [
+        ([PAGE], "10.1038/s41467-025-59231"),
+        ([PAGE], "10.1038/s41467-025-59231-2"),
+        ([PAGE], "10.1038/59231-1"),
+        ([PAGE, PAGE.replace("www.", "")], "10.1038/s41467-025-59231-1"),
+        (["Extraction in 2025"], "10.1234/2025"),
+        ([PAGE], UNKNOWN),
+    ],
+)
+def test_a_truncated_wrong_or_ambiguous_doi_is_not_taken_for_a_saved_page(titles, doi):
+    shown, report = check(
+        f"Labs [(Li, 2025)](https://doi.org/{doi}).", [dict(title=t) for t in titles]
+    )
+    assert NOT_FOUND in shown and report.unresolved == 1
+
+
+def test_no_instruction_forbids_the_links_that_the_format_requires():
+    from perspicacite.rag import prompts
+
+    assert "MUST cite every source with an inline link" in prompts.FORMAT_PROMPT
+    for text in (prompts.MANDATORY_PROMPT, prompts.get_mandatory_prompt("kb", "scope")):
+        forbidden = re.findall(r"(?:don't|do not|never) [^.]*\b(?:cite|links?)\b", text, re.I)
+        assert not forbidden
 
 
 def test_records_of_one_paper_complete_each_other():

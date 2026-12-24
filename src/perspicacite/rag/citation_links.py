@@ -23,6 +23,8 @@ logger = get_logger(__name__)
 
 MAX_LINK_CHARS = 4000
 MIN_TITLE_WORDS = 2
+# Shorter DOI ends, such as `n71`, could be found in a file name by chance.
+MIN_DOI_END = 8
 PLACEHOLDERS = {"author", "authors", "unknown", "surname", "year", "et", "al", "n", "d", "nd"}
 NOT_FOUND = " [reference not found in the retrieved sources]"
 UNREAD = "\n\n*DOI not found in the retrieved sources: {}.*"
@@ -36,6 +38,8 @@ _LABEL = r"\[((?:\\.|[^\[\]\\]|\[(?:\\.|[^\[\]\\])*\])*)\]"
 _URL = r"<[^<>\n]*>|(?:\\.|[^\s()\\]|\((?:\\.|[^\s()\\]|\([^\s()]*\))*\))*"
 _LINK = re.compile(rf"{_LABEL}\([ \t]*({_URL})(?:\s+(?:\"[^\n]*\"|'[^\n]*'))?\s*\)", re.S)
 _CLOSED_LABEL = re.compile(_LABEL, re.S)
+_PARTS = re.compile(r"[^\W_]+")
+_FILE_ENDINGS = {"md", "pdf", "html", "htm", "xml", "txt", "full", "abstract"}
 
 
 @dataclass
@@ -151,6 +155,22 @@ def _dois_in(text: str) -> set[str]:
     return {doi for match in _DOI.findall(text) if (doi := _doi_of(match))}
 
 
+def _is_filed_under(doi: str, name: str) -> bool:
+    """Whether an address or a file name ends with the last part of this DOI.
+
+    A page saved without metadata keeps its address as a title, such as
+    `nature.com_articles_s41467_025_59231_1.md`. The whole end must agree, so that a truncated
+    DOI is not taken for the real one.
+    """
+    end = [w.casefold() for w in _PARTS.findall(doi.partition("/")[2])]
+    parts = [w.casefold() for w in _PARTS.findall(name)]
+    while parts and parts[-1] in _FILE_ENDINGS:
+        parts.pop()
+    letters = "".join(end)
+    is_specific = len(letters) >= MIN_DOI_END and any(c.isdigit() for c in letters)
+    return is_specific and parts[-len(end) :] == end
+
+
 def _passage(document: Any) -> str:
     """The text of a document as the model could read it."""
     record = getattr(document, "chunk", document)
@@ -226,7 +246,7 @@ class LinkIndex:
         doi = _doi_of(address)
         site = _DOI_SITE.match(address)
         target = unquote(address[site.end() :]).lower() if site else _same_page(address)
-        reference = self._known.get(doi or target)
+        reference = self._known.get(doi or target) or self._saved_page(doi)
         if reference:
             return self._show(label, reference, address, report)
         if doi in self._given and doi:
@@ -240,6 +260,19 @@ class LinkIndex:
             report.resolved += 1
             return label
         return self._refuse(label, address, NOT_FOUND, report)
+
+    def _saved_page(self, doi: str) -> Reference | None:
+        """The only source without a DOI whose address or file name carries this one."""
+        named = [
+            r
+            for r in self.references
+            if not r.doi and (_is_filed_under(doi, r.url) or _is_filed_under(doi, r.title))
+        ]
+        if not doi or len(named) != 1:
+            return None
+        named[0].doi = doi
+        self._known[doi] = named[0]
+        return named[0]
 
     def _show(self, label: str, reference: Reference, address: str, report: LinkReport) -> str:
         """Keep a right label, complete or correct one, and refuse to choose between two sources."""
