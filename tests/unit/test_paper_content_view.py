@@ -53,6 +53,31 @@ async def test_the_text_comes_once_with_an_outline():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("asked", [{}, {"outline_only": True}, {"sections": ["Results"]}])
+async def test_the_answer_says_who_wrote_the_paper_and_when(asked):
+    """In a trial, an agent ran 15 searches only to find titles and authors."""
+    content = PaperContent(
+        success=True, doi="10.1/x", content_type="structured", full_text=TEXT, sections=SECTIONS,
+        metadata={"title": "T", "authors": [f"A{n}" for n in range(30)], "year": 2024,
+                  "journal": "J", "work_type": "preprint", "license": "cc-by"},
+    )
+    answer = await _read(content, **asked)
+    assert (answer["title"], answer["year"], answer["journal"]) == ("T", 2024, "J")
+    assert answer["work_type"] == "preprint"
+    assert answer["authors"] == [f"A{n}" for n in range(10)] + ["et al."]
+
+
+@pytest.mark.asyncio
+async def test_an_abstract_comes_with_its_authors_too():
+    content = PaperContent(
+        success=True, doi="10.1/x", content_type="abstract", abstract="Short.",
+        metadata={"title": "T", "authors": None, "year": None},
+    )
+    answer = await _read(content)
+    assert answer["title"] == "T" and "authors" not in answer and "year" not in answer
+
+
+@pytest.mark.asyncio
 async def test_the_section_dictionary_is_still_there_on_request():
     answer = await _read(include_sections=True)
     assert answer["sections"] == SECTIONS and answer["full_text"] == TEXT

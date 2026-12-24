@@ -56,6 +56,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A database that answers HTTP 429 is not asked again for five minutes. The answer names it in a
   `source_paused` warning. Before, each search waited 30 to 40 s for it again.
 - `get_paper_content` no longer returns the text twice: the answer has `full_text` and an `outline`.
+  It also gives the title, authors, year and journal when they are known.
   `include_sections` is now off by default; `include_sections=True` returns the former `sections`
   dictionary as well.
 - arXiv papers found by Valency carry the DOI that arXiv registers, so that they can be merged with

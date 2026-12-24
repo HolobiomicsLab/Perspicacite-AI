@@ -110,8 +110,9 @@ does not refute it.
 3. Describe a study as it describes itself. Do not call it a replication,
    independent or validated unless it says so.
 4. Each DOI was returned by a tool during this research. Authors and year are
-   those the tool gave: the `papers` of a fused search, `search_by_passage` or
-   `search_literature`. Nothing comes from memory.
+   those the tool gave: the `papers` of a fused search, `search_by_passage`,
+   `search_literature` or `get_paper_content`. Do not search again for them.
+   Nothing comes from memory.
 5. A result with a `retraction` field was retracted or is under an expression
    of concern. Do not rest a conclusion on it. If you mention it, give its
    status. The field is absent when there is no notice, and also when the

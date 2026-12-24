@@ -1140,6 +1140,7 @@ async def _read_paper_content_from_kbs(
 ) -> tuple[dict[str, Any] | None, dict[str, str], list[dict[str, Any]]]:
     """Return the first marked full-text KB copy, its sections and the lookup attempts."""
     from perspicacite.pipeline.download.base import has_full_text, is_abstract_only
+    from perspicacite.pipeline.download.section_view import citation_fields
     from perspicacite.rag.modes.advanced import assemble_paper_chunks
 
     attempts: list[dict[str, Any]] = []
@@ -1169,6 +1170,7 @@ async def _read_paper_content_from_kbs(
         attempts.append({"source": "knowledge_base", "status": "hit", "kb_name": name})
         payload: dict[str, Any] = {
             "doi": doi,
+            **citation_fields(next((r for r in rows if r.get("paper_id") == paper_id), None)),
             "content_type": "full_text",
             "content_source": "knowledge_base",
             "kb_name": name,
@@ -1240,7 +1242,8 @@ async def get_paper_content(
             lengths.
 
     Returns:
-        JSON with content_type, source, attempts, and either ``full_text`` with
+        JSON with title, authors (ten at most), year, journal, content_type,
+        source, attempts, and either ``full_text`` with
         an ``outline`` of its sections, or the ``sections`` asked for. Titles
         that match nothing are in ``sections_not_found``.
     """
@@ -1258,7 +1261,7 @@ async def get_paper_content(
         has_full_text,
         is_abstract_only,
     )
-    from perspicacite.pipeline.download.section_view import present_paper
+    from perspicacite.pipeline.download.section_view import citation_fields, present_paper
 
     asked: dict[str, Any] = {
         "include_sections": include_sections,
@@ -1288,6 +1291,7 @@ async def get_paper_content(
             resp = present_paper(
                 {
                     "doi": doi,
+                    **citation_fields(result.metadata),
                     "content_type": result.content_type,
                     "content_source": result.content_source,
                     "attempts": attempts,
@@ -1303,6 +1307,7 @@ async def get_paper_content(
         if is_abstract_only(result.content_type):
             resp = {
                 "doi": doi,
+                **citation_fields(result.metadata),
                 "content_type": CONTENT_TYPE_ABSTRACT,
                 "content_source": result.content_source,
                 "abstract": result.abstract,

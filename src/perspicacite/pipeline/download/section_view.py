@@ -14,6 +14,19 @@ NO_HEADINGS_NOTE = (
 )
 
 
+_MAX_AUTHORS = 10
+
+
+def citation_fields(known: dict[str, Any] | None) -> dict[str, Any]:
+    """Return what is needed to cite a paper, from the metadata already at hand."""
+    names = ("title", "authors", "year", "journal", "work_type")
+    fields = {name: known[name] for name in names if (known or {}).get(name)}
+    authors = fields.get("authors")
+    if isinstance(authors, list) and len(authors) > _MAX_AUTHORS:
+        fields["authors"] = [*authors[:_MAX_AUTHORS], "et al."]
+    return fields
+
+
 def usable_sections(sections: dict[str, str] | None, full_text: str) -> dict[str, str]:
     """Return ``sections`` when they cover most of ``full_text``, else nothing."""
     covered = sum(len(body) for body in (sections or {}).values())
