@@ -545,12 +545,16 @@ async def search_literature(
         year_min: Earliest publication year (inclusive)
         year_max: Latest publication year (inclusive)
         article_type: Filter by type ("review", "article", "conference")
-        databases: Exact databases to search: ``semantic_scholar``,
-            ``openalex``, ``pubmed``, ``arxiv``, ``europepmc``,
+        databases: Exact databases to search: ``valency``, ``openalex``,
+            ``pubmed``, ``europepmc``, ``semantic_scholar``, ``arxiv``,
             ``crossref``, ``google_scholar``, ``pubchem``, ``inspire``,
-            ``dblp``, ``ads`` and ``valency`` (legacy alias ``dblp_sparql``
-            is also accepted). Explicit selections never fall back to another
-            database; unavailable names are returned in ``warnings``.
+            ``dblp`` and ``ads`` (legacy alias ``dblp_sparql`` is also
+            accepted). Explicit selections never fall back to another
+            database; unavailable names are returned in ``warnings``. Without
+            this argument the search goes to ``valency`` when its key is set,
+            OpenAlex, PubMed and the databases of the query's field, but not to
+            ``semantic_scholar``. A database that refused a call is not asked
+            again for a few minutes: it comes back as ``source_paused``.
 
             Access and quota notes: each key has one ``keys.<name>`` field
             in config.yml and env aliases (``perspicacite keys`` lists them;
@@ -559,9 +563,10 @@ async def search_literature(
             about 100 searches per day; set ``OPENALEX_API_KEY`` or buy
             prepaid credits for more. PubMed allows 3 requests/s without
             ``NCBI_API_KEY`` and 10 requests/s with one. ADS needs
-            ``ADS_API_KEY``. ``valency`` is opt-in: it runs only when named
-            here, needs ``VALENCY_API_KEY`` and has a small free quota
-            (about 100 calls a day). Reliable Google Scholar access needs
+            ``ADS_API_KEY``. ``valency`` searches PubMed, arXiv and the
+            preprint servers by meaning, so a plain sentence works better than
+            keywords; it needs ``VALENCY_API_KEY`` (free account: 100 calls a
+            day) and sends the query to a company in the United States. Reliable Google Scholar access needs
             ``SERPAPI_API_KEY``; headless scraping can hit CAPTCHA, which this tool
             never solves or bypasses. The other databases need no key, though
             upstream courtesy limits still apply. ``crossref`` returns an
@@ -614,6 +619,7 @@ async def search_literature(
         return state
 
     from perspicacite.rag.telemetry import ResponseMetadataCollector
+    from perspicacite.search.default_sources import default_databases
     from perspicacite.search.domain_aggregator import build_aggregator
     from perspicacite.search.scilex_adapter import KNOWN_DATABASES
 
@@ -866,7 +872,7 @@ async def search_literature(
         databases_queried = (
             requested_databases
             if requested_databases is not None
-            else _actual_providers or ["pubmed", "openalex", "semantic_scholar"]
+            else _actual_providers or default_databases(state.config)
         )
         all_dbs_failed = (
             bool(errors_by_db) and len(errors_by_db) >= len(databases_queried) and not results
@@ -927,8 +933,7 @@ async def general_web_search(
     """General-web search via DuckDuckGo HTML interface + headless Chromium.
 
     Distinct from ``search_literature`` / ``web_search`` which both target
-    academic databases (semantic_scholar, openalex, pubmed, arxiv,
-    google_scholar). Use this when you need software docs, GitHub repos,
+    academic databases (valency, openalex, pubmed, europepmc, ...). Use this when you need software docs, GitHub repos,
     vendor blogs, README pages, or any other non-academic web content
     — e.g., to find a tool's documentation site after the paper mentions
     the tool name but not the URL.
@@ -2138,7 +2143,7 @@ async def generate_report(
             clamped. None means the mode's default applies.
         databases: Optional list of search databases (e.g. ["arxiv", "pubmed"]).
             Unknown names are dropped with a warning. None means the mode's
-            default fan-out (semantic_scholar, openalex, pubmed) applies.
+            default databases apply (see ``suggest_databases``).
         extract_claims: When True, run the indicium claim-extraction pipeline
             over the cited sources after the report is generated and attach the
             result as an ``indicia`` list in the response payload. Defaults to
@@ -4751,8 +4756,8 @@ async def build_kb_from_search(
 ) -> str:
     """Build or enrich a KB from a SciLEx multi-database search.
 
-    Runs ``query`` against Semantic Scholar / OpenAlex / PubMed / arXiv
-    (configurable), applies year / citation / abstract filters, then
+    Runs ``query`` against the server's default databases (or those named in
+    ``databases``), applies year / citation / abstract filters, then
     fetches PDFs and ingests them into ``kb_name``. Creates the KB
     when it doesn't exist (unless ``create_if_missing=False``).
 
@@ -4766,8 +4771,9 @@ async def build_kb_from_search(
         query: Free-text research question (used verbatim by SciLEx).
         kb_name: Target KB; created if missing and ``create_if_missing``.
         max_results: Max hits to pull from SciLEx (1–100).
-        databases: SciLEx APIs to query (default: semantic_scholar,
-            openalex, pubmed). Other options: arxiv, ieee, springer, dblp.
+        databases: Databases to query, by the names ``search_literature``
+            accepts. Default: valency when its key is set, otherwise europepmc,
+            then openalex, and pubmed when a contact address is set.
         min_year / max_year: Drop hits outside this range.
         min_citations: Drop hits below this citation count (uses
             citation_count when SciLEx provides it; treats missing as 0).
@@ -6072,9 +6078,9 @@ async def web_search(
 ) -> str:
     """Live academic web search across user-selected databases.
 
-    Wraps the shared aggregator pipeline (semantic_scholar, openalex,
-    pubmed, arxiv via SciLEx + standalone google_scholar, europepmc,
-    core, etc.) with Crossref enrichment + MiniLM rerank. Returns a
+    Wraps the shared aggregator pipeline (openalex, pubmed, arxiv,
+    semantic_scholar via SciLEx + standalone valency, google_scholar,
+    europepmc, core, etc.) with Crossref enrichment + MiniLM rerank. Returns a
     JSON-encoded payload with ``success``, ``papers``, ``warnings``, query
     optimization outcome, and ``telemetry_summary`` (per-provider hit counts).
 
@@ -6084,9 +6090,9 @@ async def web_search(
 
     Args:
         query: free-text scientific query
-        databases: list of provider names (default: semantic_scholar,
-            openalex, pubmed). Pass google_scholar / europepmc / core
-            for the standalone aggregator providers.
+        databases: list of provider names. Default: valency when its key is
+            set, otherwise europepmc, then openalex, and pubmed when a contact
+            address is set. ``search.default_databases`` replaces this list.
         max_results: cap on returned papers (1-50)
         enrich: when True (default) runs Crossref enrichment on the
             returned papers — fills missing abstracts and canonicalises
@@ -7669,8 +7675,9 @@ async def suggest_databases(query: str, hints: list[str] | None = None) -> str:
     the query (plus optional ``hints``); no LLM is involved, so the same input
     always yields the same output. Examples: biomedical → pubmed/europepmc;
     machine learning / physics → arxiv; high-energy physics → inspire;
-    chemistry → pubchem. A broad default (semantic_scholar, openalex, crossref)
-    is always included so a recommendation is never empty.
+    chemistry → pubchem. The server's default databases are always included, so
+    a recommendation is never empty: valency when its key is set, otherwise
+    europepmc, then openalex, and pubmed when a contact address is set.
 
     Args:
         query: The research question or topic to search for.
@@ -7684,7 +7691,9 @@ async def suggest_databases(query: str, hints: list[str] | None = None) -> str:
     from perspicacite.search.database_advisor import suggest_databases_for_query
     from perspicacite.search.scilex_adapter import KNOWN_DATABASES
 
-    suggestion = suggest_databases_for_query(query, hints=hints)
+    state = _require_state()
+    config = None if isinstance(state, str) else state.config
+    suggestion = suggest_databases_for_query(query, hints=hints, config=config)
     return _json_ok(
         {
             "recommended": suggestion.databases,

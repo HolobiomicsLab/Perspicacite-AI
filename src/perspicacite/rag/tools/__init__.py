@@ -100,7 +100,7 @@ class WebSearchTool:
 
     name = "web_search"
     description = (
-        "Search live academic literature databases (Semantic Scholar, "
+        "Search live academic literature databases (Valency, "
         "OpenAlex, Europe PMC, etc.) when the knowledge base is missing or "
         "insufficient. Returns title / authors / year / DOI / abstract per hit."
     )

@@ -27,6 +27,7 @@ from perspicacite.config.credentials import credential_source, get_credential, r
 from perspicacite.logging import get_logger
 from perspicacite.models.papers import Paper, PaperSource
 from perspicacite.search.openalex_search import search_openalex
+from perspicacite.search.source_pause import pause_source
 
 logger = get_logger("perspicacite.search.scilex")
 
@@ -52,6 +53,19 @@ KNOWN_DATABASES: frozenset[str] = frozenset({
     "google_scholar",
     "valency",
 })
+
+
+# Database name -> SciLEx collector name, and back.
+_SCILEX_API_NAMES: dict[str, str] = {
+    "semantic_scholar": "SemanticScholar",
+    "openalex": "OpenAlex",
+    "pubmed": "PubMed",
+    "arxiv": "Arxiv",
+    "ieee": "IEEE",
+    "springer": "Springer",
+    "dblp": "DBLP",
+}
+_DATABASE_NAMES = {collector: name for name, collector in _SCILEX_API_NAMES.items()}
 
 
 # Registry credential whose value each SciLEx API receives as its ``api_key``.
@@ -194,7 +208,7 @@ _RANGE_YEAR_BACKENDS = frozenset({"SemanticScholar", "OpenAlex"})
 # ~4 s per query covers arXiv's 3 s courtesy gap.
 _PER_YEAR_CAPPED_BACKENDS = frozenset({"Arxiv", "PubMed"})
 _PER_YEAR_QUERY_COST_S = 4.0
-_DEFAULT_SEARCH_APIS = ("pubmed", "openalex", "semantic_scholar")
+_DEFAULT_SEARCH_APIS = ("pubmed", "openalex")
 _DEFAULT_YEAR_WINDOW = 25
 _MAX_YEAR_SPAN = 30
 
@@ -866,17 +880,6 @@ class SciLExAdapter:
         )
         from scilex.crawlers.collector_collection import CollectCollection
 
-        # API name mapping
-        api_name_map = {
-            "semantic_scholar": "SemanticScholar",
-            "openalex": "OpenAlex",
-            "pubmed": "PubMed",
-            "arxiv": "Arxiv",
-            "ieee": "IEEE",
-            "springer": "Springer",
-            "dblp": "DBLP",
-        }
-
         # Format converters
         api_converters = {
             "OpenAlex": OpenAlextoZoteroFormat,
@@ -888,33 +891,31 @@ class SciLExAdapter:
             "DBLP": DBLPtoZoteroFormat,
         }
 
-        # Default APIs — PubMed first (no key needed, reliable). Semantic
-        # Scholar is intentionally last because its public tier rate-limits
-        # aggressively and frequently errors out; we still query it for
-        # CS coverage, but it shouldn't lead the fan-out.
+        # Semantic Scholar is not among the defaults: its public tier refuses
+        # most calls, and each refusal costs the whole collection deadline.
         if apis is None:
             apis = list(_DEFAULT_SEARCH_APIS)
 
-        # Defense in depth: SciLEx only knows the APIs in ``api_name_map``.
+        # Defense in depth: SciLEx only knows the APIs in ``_SCILEX_API_NAMES``.
         # Callers sometimes pass the full user-selected provider list (e.g.
         # ``google_scholar``, ``europepmc``, ``core``) which would surface as
         # KeyError('google_scholar') inside SciLEx. Filter them out — those
         # providers are handled by the domain_aggregator directly.
-        _unknown = [a for a in apis if a not in api_name_map]
+        _unknown = [a for a in apis if a not in _SCILEX_API_NAMES]
         if _unknown:
             logger.info(
                 "scilex_filtered_non_scilex_apis",
                 filtered=_unknown,
-                kept=[a for a in apis if a in api_name_map],
+                kept=[a for a in apis if a in _SCILEX_API_NAMES],
             )
         # Stash on self so search_with_warnings can include this list
         # in its structured result. Cleared at the start of each call.
         self._last_dropped_apis = list(_unknown)
-        apis = [a for a in apis if a in api_name_map]
+        apis = [a for a in apis if a in _SCILEX_API_NAMES]
         active_cooldowns = {
             api: warning
             for api in apis
-            if (warning := _get_backend_cooldown(api_name_map[api])) is not None
+            if (warning := _get_backend_cooldown(_SCILEX_API_NAMES[api])) is not None
         }
         if active_cooldowns:
             apis = [api for api in apis if api not in active_cooldowns]
@@ -942,7 +943,7 @@ class SciLExAdapter:
         # year range (see _collapse_year_queries), and capped for the others.
         _lo, _hi = _resolve_year_bounds(year_min, year_max)
         years = list(range(_lo, _hi + 1))
-        capitalized_apis = [api_name_map.get(a, a) for a in apis]
+        capitalized_apis = [_SCILEX_API_NAMES.get(a, a) for a in apis]
 
         with _scratch_dir(report) as tmpdir:
             # Configure SciLEx
@@ -1479,9 +1480,14 @@ class SciLExAdapter:
                 )
             if response_observer is not None:
                 response_observer(api_name, response)
-            if api_name == "OpenAlex" and getattr(response, "status_code", None) == 429:
-                quota = _openalex_quota_from_headers(response.headers)
-                _set_backend_cooldown(api_name, quota)
+            if getattr(response, "status_code", None) == 429:
+                if api_name == "OpenAlex":
+                    _set_backend_cooldown(api_name, _openalex_quota_from_headers(response.headers))
+                else:
+                    pause_source(
+                        _DATABASE_NAMES.get(api_name, api_name.lower()),
+                        _header_number(response.headers or {}, "retry-after"),
+                    )
                 backend_stop.set()
             return response
 
@@ -1643,20 +1649,9 @@ class SciLExAdapter:
         Note: SciLEx uses capitalized API names (e.g., "SemanticScholar") as keys,
         not uppercase env var names.
         """
-        # Map lowercase API names to SciLEx capitalized names
-        api_name_map = {
-            "semantic_scholar": "SemanticScholar",
-            "openalex": "OpenAlex",
-            "pubmed": "PubMed",
-            "arxiv": "Arxiv",
-            "ieee": "IEEE",
-            "springer": "Springer",
-            "dblp": "DBLP",
-        }
-
         config = {}
         for api in apis:
-            scilex_api_name = api_name_map.get(api, api)
+            scilex_api_name = _SCILEX_API_NAMES.get(api, api)
             credential = _SCILEX_API_CREDENTIALS.get(api)
             registry_key = (
                 get_credential(credential, self._config) if credential else None

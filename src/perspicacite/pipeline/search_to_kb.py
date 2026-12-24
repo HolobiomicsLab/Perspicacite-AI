@@ -42,6 +42,7 @@ from typing import Any
 
 from perspicacite.llm.embeddings import EmbeddingFailedError
 from perspicacite.logging import get_logger
+from perspicacite.search.default_sources import default_databases
 
 logger = get_logger("perspicacite.pipeline.search_to_kb")
 
@@ -361,7 +362,7 @@ async def run_search(
             max_results=max_results,
             year_min=year_min,
             year_max=year_max,
-            apis=databases or ["semantic_scholar", "openalex", "pubmed"],
+            apis=databases or default_databases(config),
         )
     else:
         from perspicacite.search.scilex_adapter import SciLExAdapter
@@ -377,7 +378,7 @@ async def run_search(
             max_results=max_results,
             year_min=year_min,
             year_max=year_max,
-            apis=databases or ["semantic_scholar", "openalex", "pubmed"],
+            apis=databases or default_databases(),
             article_type=article_type,
         )
     logger.info("search_to_kb_search", query=query, hits=len(papers))

@@ -1,9 +1,31 @@
-/* Database-source checkboxes in the sidebar (OpenAlex, arXiv, etc.). */
+/* Database-source checkboxes in the sidebar (Valency, OpenAlex, etc.).
+   The server says which ones to preselect and which ones lack a key. */
 
-const defaultDatabases = ['semantic_scholar', 'openalex', 'pubmed'];
+function applyDatabaseDefaults(info) {
+    document.querySelectorAll('.db-option').forEach(opt => {
+        const chosen = info.default.includes(opt.dataset.db);
+        opt.querySelector('input').checked = chosen;
+        opt.classList.toggle('selected', chosen);
+        if (info.missing_key.includes(opt.dataset.db)) {
+            opt.classList.add('missing-key');
+            opt.title = 'This database needs a key that is not set on this server.';
+        }
+    });
+}
+
+async function loadDatabaseDefaults() {
+    try {
+        const response = await fetch('/api/databases');
+        if (response.ok) applyDatabaseDefaults(await response.json());
+    } catch (error) {
+        // Nothing stays selected: the server then uses its own defaults.
+        console.warn('Database defaults unavailable', error);
+    }
+}
 
 // Initialize database selector
 function initDatabaseSelector() {
+    loadDatabaseDefaults();
     const selector = document.getElementById('db-selector');
     selector.addEventListener('click', function(e) {
         const label = e.target.closest('.db-option');
@@ -26,10 +48,11 @@ function toggleAllDatabases() {
     });
 }
 
+// An empty list means the server's own defaults.
 function getSelectedDatabases() {
     const selected = [];
     document.querySelectorAll('.db-option.selected').forEach(opt => {
         selected.push(opt.dataset.db);
     });
-    return selected.length > 0 ? selected : defaultDatabases;
+    return selected;
 }

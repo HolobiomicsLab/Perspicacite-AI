@@ -18,9 +18,9 @@ import { estimateCostUsd, formatUsd } from "@/lib/cost";
 import { useLlmModelLabel } from "./useLlmModelLabel";
 import type { RAGMode } from "@/lib/modes";
 import { MODES, accentClasses } from "@/lib/modes";
-import { DATABASES, DEFAULT_DATABASES, type DatabaseId } from "@/lib/databases";
+import { DATABASES, knownDatabases, type DatabaseId } from "@/lib/databases";
 import { DatabaseGlyph } from "./DatabaseGlyph";
-import { conversations as convApi, kb as kbApi, type ConvMessage, type KBSummary } from "@/lib/api";
+import { conversations as convApi, databaseDefaults, kb as kbApi, type ConvMessage, type KBSummary } from "@/lib/api";
 import { loadPreferences } from "@/lib/preferences";
 
 type Turn = {
@@ -78,7 +78,8 @@ export function ChatPanel({
   const [draft, setDraft] = useState("");
   const [turns, setTurns] = useState<Turn[]>([]);
   const [streaming, setStreaming] = useState(false);
-  const [databases, setDatabases] = useState<DatabaseId[]>(DEFAULT_DATABASES);
+  const [databases, setDatabases] = useState<DatabaseId[]>([]);
+  const [missingKeys, setMissingKeys] = useState<string[]>([]);
   const [showDbPicker, setShowDbPicker] = useState(false);
   const [loadingHistory, setLoadingHistory] = useState(false);
   const [maxPapers, setMaxPapers] = useState<number>(10);
@@ -92,9 +93,16 @@ export function ChatPanel({
   useEffect(() => {
     const p = loadPreferences();
     setMode(p.defaultMode);
-    setDatabases(p.defaultDatabases);
     setMaxPapers(p.maxPapers);
     setKbName(p.defaultKbName);
+    if (p.defaultDatabases) setDatabases(p.defaultDatabases);
+    // An empty selection also means the server's defaults, so a failure is harmless.
+    databaseDefaults()
+      .then((d) => {
+        if (!p.defaultDatabases) setDatabases(knownDatabases(d.default));
+        setMissingKeys(d.missing_key);
+      })
+      .catch(() => {});
   }, []);
 
   // Load the user's knowledge bases for the composer KB picker.
@@ -625,6 +633,7 @@ export function ChatPanel({
               <DatabasePicker
                 value={databases}
                 onChange={setDatabases}
+                missingKeys={missingKeys}
                 disabled={streaming}
                 compact
               />
@@ -672,7 +681,7 @@ function DbFaviconRow({
     >
       {count === 0 ? (
         <span className="text-[11px] font-medium text-[var(--text-muted)]">
-          No databases · pick some
+          Default databases · pick some
         </span>
       ) : (
         <span className="flex items-center">

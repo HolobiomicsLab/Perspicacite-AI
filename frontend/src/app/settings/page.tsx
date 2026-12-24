@@ -12,18 +12,31 @@ import {
   type ScreenMethod,
 } from "@/lib/preferences";
 import { MODES } from "@/lib/modes";
-import { health, type Health, kb as kbApi, type KBSummary } from "@/lib/api";
+import {
+  databaseDefaults,
+  health,
+  type DatabaseDefaults,
+  type Health,
+  kb as kbApi,
+  type KBSummary,
+} from "@/lib/api";
+import { knownDatabases } from "@/lib/databases";
 
 export default function SettingsPage() {
   const [prefs, setPrefs] = useState<Preferences | null>(null);
   const [h, setH] = useState<Health | null>(null);
   const [kbs, setKbs] = useState<KBSummary[]>([]);
   const [saved, setSaved] = useState(false);
+  const [dbInfo, setDbInfo] = useState<DatabaseDefaults>({
+    default: [],
+    missing_key: [],
+  });
 
   useEffect(() => {
     setPrefs(loadPreferences());
     health().then(setH).catch(() => setH(null));
     kbApi.list().then(setKbs).catch(() => setKbs([]));
+    databaseDefaults().then(setDbInfo).catch(() => {});
   }, []);
 
   const update = <K extends keyof Preferences>(key: K, value: Preferences[K]) => {
@@ -180,8 +193,9 @@ export default function SettingsPage() {
               Default databases
             </p>
             <DatabasePicker
-              value={prefs.defaultDatabases}
+              value={prefs.defaultDatabases ?? knownDatabases(dbInfo.default)}
               onChange={(v) => update("defaultDatabases", v)}
+              missingKeys={dbInfo.missing_key}
               compact
             />
           </div>

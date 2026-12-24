@@ -131,10 +131,44 @@ def test_without_token_nothing_is_called(monkeypatch):
     assert p.available is False
 
 
-def test_non_doi_ids_are_not_dois():
-    paper = vs.paper_from_valency({"id": "arXiv:2401.00001", "base_id": "2401.00001", "title": "T", "source": "arxiv"})
+@pytest.mark.parametrize(
+    ("identifier", "doi"),
+    [
+        ("2401.00001", "10.48550/arXiv.2401.00001"),
+        ("arXiv:2401.00001v3", "10.48550/arXiv.2401.00001"),
+        ("math.GT/0309136", "10.48550/arXiv.math.GT/0309136"),
+        ("not-an-identifier", None),
+    ],
+)
+def test_an_arxiv_paper_gets_the_doi_that_arxiv_registers(identifier, doi):
+    paper = vs.paper_from_valency({"id": identifier, "base_id": identifier, "title": "T", "source": "arxiv"})
+    assert paper.doi == doi
+    assert paper.id == (doi or f"valency:{identifier}")
+
+
+def test_non_doi_ids_of_other_sources_are_not_dois():
+    paper = vs.paper_from_valency({"id": "38174776", "base_id": "38174776", "title": "T", "source": "pubmed"})
     assert paper.doi is None
-    assert paper.id.startswith("valency:")
+    assert paper.id == "valency:38174776"
+
+
+def test_a_spent_quota_pauses_valency(provider, monkeypatch):
+    from perspicacite.search.source_pause import pause_remaining
+
+    async def refused(token, arguments):
+        return _result(is_error=True, structured=False, text="Daily quota exceeded")
+
+    async def bad_token(token, arguments):
+        raise RuntimeError("401 Unauthorized")
+
+    import asyncio
+
+    monkeypatch.setattr(provider, "_call", bad_token)
+    asyncio.run(provider.search("q"))
+    assert pause_remaining("valency") is None
+    monkeypatch.setattr(provider, "_call", refused)
+    asyncio.run(provider.search("q"))
+    assert pause_remaining("valency") is not None
 
 
 # --- aggregator wiring -------------------------------------------------------
@@ -144,13 +178,12 @@ from perspicacite.search.domain_aggregator import DomainAwareAggregator, build_a
 
 
 class _Stub:
-    def __init__(self, name, papers, opt_in=False, warning=None):
+    def __init__(self, name, papers, warning=None):
         self.name = name
         self.description = name
         self.domains = ["general"]
         self.tier = "reliable"
         self.retry = 0
-        self.opt_in = opt_in
         self._papers = papers
         self._warning = warning
         self.calls = 0
@@ -167,19 +200,9 @@ def _p(doi):
 
 
 @pytest.mark.asyncio
-async def test_opt_in_provider_is_skipped_without_explicit_databases():
-    valency = _Stub("valency", [_p("10.1/v")], opt_in=True)
-    other = _Stub("europepmc", [_p("10.1/e")])
-    agg = DomainAwareAggregator([valency, other])
-    papers = await agg.search("metabolomics")
-    assert valency.calls == 0
-    assert [p.doi for p in papers] == ["10.1/e"]
-
-
-@pytest.mark.asyncio
-async def test_opt_in_provider_runs_when_named_and_its_warning_is_surfaced():
+async def test_a_refusal_by_valency_is_surfaced():
     warning = {"kind": "valency_quota_exhausted", "message": "quota"}
-    valency = _Stub("valency", [], opt_in=True, warning=warning)
+    valency = _Stub("valency", [], warning=warning)
     agg = DomainAwareAggregator([valency, _Stub("europepmc", [_p("10.1/e")])])
     assert await agg.search("q", databases=["valency"]) == []
     assert valency.calls == 1

@@ -366,10 +366,10 @@ class ChatRequest(BaseModel):
     databases: list[str] = Field(
         default_factory=list,
         description=(
-            "List of databases to search (semantic_scholar, openalex, pubmed, "
-            "arxiv, ieee, springer, dblp, europepmc, core, inspire, pubchem, "
-            "google_scholar, dblp_sparql). Empty list = let the backend pick "
-            "from whatever providers the server's config has actually built. "
+            "List of databases to search (valency, openalex, pubmed, europepmc, "
+            "semantic_scholar, arxiv, ieee, springer, dblp, core, inspire, "
+            "pubchem, google_scholar, dblp_sparql). Empty list = the server's "
+            "defaults, listed by GET /api/databases. "
             "A non-empty list is treated as an explicit user choice — if none "
             "of the picks resolve to a built provider, the search returns no "
             "results and surfaces a 'selection_unavailable' telemetry event "

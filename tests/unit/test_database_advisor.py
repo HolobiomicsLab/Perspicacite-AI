@@ -37,7 +37,7 @@ def test_high_energy_physics_recommends_inspire():
 
 def test_unknown_query_returns_broad_default_superset():
     result = suggest_databases_for_query("the weather was nice yesterday")
-    assert {"semantic_scholar", "openalex", "crossref"}.issubset(set(result.databases))
+    assert result.databases == ["europepmc", "openalex"]
 
 
 def test_all_recommended_are_known_databases():

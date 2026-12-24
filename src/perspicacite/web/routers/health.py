@@ -31,6 +31,15 @@ async def health_check():
     }
 
 
+@router.get("/api/databases")
+async def list_databases() -> dict[str, list[str]]:
+    """Tell the page which databases to preselect and which ones lack a key."""
+    from perspicacite.search.default_sources import default_databases, missing_keys
+
+    config = app_state.config
+    return {"default": default_databases(config), "missing_key": missing_keys(config)}
+
+
 @router.get("/api/databases/custom")
 async def list_custom_databases() -> dict[str, list[dict]]:
     """Return user-defined databases from config.custom_databases.

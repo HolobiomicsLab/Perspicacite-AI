@@ -34,6 +34,11 @@ const FallbackGlyph: Record<
   DatabaseId,
   (props: { size: number }) => React.JSX.Element
 > = {
+  valency: ({ size }) => (
+    <svg viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <path d="M4 5l8 14 8-14" />
+    </svg>
+  ),
   semantic_scholar: ({ size }) => (
     <svg viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden>
       <circle cx="12" cy="12" r="2" fill="currentColor" />

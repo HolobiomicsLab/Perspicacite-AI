@@ -13,11 +13,13 @@ import { DatabaseGlyph } from "./DatabaseGlyph";
 export function DatabasePicker({
   value,
   onChange,
+  missingKeys = [],
   disabled,
   compact = false,
 }: {
   value: DatabaseId[];
   onChange: (next: DatabaseId[]) => void;
+  missingKeys?: string[]; // databases whose key is not set on this server
   disabled?: boolean;
   compact?: boolean;
 }) {
@@ -68,6 +70,7 @@ export function DatabasePicker({
             key={db.id}
             db={db}
             on={selected.has(db.id)}
+            missingKey={missingKeys.includes(db.id)}
             disabled={disabled}
             onToggle={() => toggle(db.id)}
           />
@@ -100,6 +103,7 @@ export function DatabasePicker({
                   key={db.id}
                   db={db}
                   on={selected.has(db.id)}
+                  missingKey={missingKeys.includes(db.id)}
                   disabled={disabled}
                   onToggle={() => toggle(db.id)}
                 />
@@ -115,11 +119,13 @@ export function DatabasePicker({
 function DatabaseChip({
   db,
   on,
+  missingKey,
   disabled,
   onToggle,
 }: {
   db: DatabaseDescriptor;
   on: boolean;
+  missingKey: boolean;
   disabled?: boolean;
   onToggle: () => void;
 }) {
@@ -132,7 +138,13 @@ function DatabaseChip({
           : "border-[var(--border)] bg-transparent text-[var(--text-body)] hover:bg-[var(--surface-hover)]",
         disabled && "cursor-not-allowed opacity-60",
       ].join(" ")}
-      title={db.blurb ? `${db.label} · ${db.blurb}` : db.label}
+      title={[
+        db.label,
+        db.blurb,
+        missingKey && "needs a key that is not set on this server",
+      ]
+        .filter(Boolean)
+        .join(" · ")}
     >
       <input
         type="checkbox"
@@ -143,6 +155,9 @@ function DatabaseChip({
       />
       <DatabaseGlyph id={db.id} size={11} />
       <span className="min-w-0 flex-1 truncate font-medium">{db.label}</span>
+      {missingKey && (
+        <span className="text-[10px] text-[var(--text-muted)]">no key</span>
+      )}
     </label>
   );
 }

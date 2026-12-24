@@ -1,7 +1,8 @@
-// The 12 academic databases the Perspicacité aggregator can query.
+// The 13 academic databases the Perspicacité aggregator can query.
 // Values must match the backend's provider names exactly.
 
 export type DatabaseId =
+  | "valency"
   | "semantic_scholar"
   | "openalex"
   | "pubmed"
@@ -30,15 +31,15 @@ export type DatabaseDescriptor = {
 };
 
 // Order here drives both the picker layout and the "More databases" expander.
-// Priority providers (the six the user asked for) come first.
+// Priority providers come first.
 export const DATABASES: DatabaseDescriptor[] = [
   {
-    id: "semantic_scholar",
-    label: "Semantic Scholar",
-    short: "S²",
-    blurb: "broad CS + biomed",
-    homepage: "https://www.semanticscholar.org",
-    tone: "blue",
+    id: "valency",
+    label: "Valency",
+    short: "Va",
+    blurb: "PubMed, arXiv and preprint servers, searched by meaning",
+    homepage: "https://www.valency.io",
+    tone: "yellow",
     priority: true,
   },
   {
@@ -60,21 +61,21 @@ export const DATABASES: DatabaseDescriptor[] = [
     priority: true,
   },
   {
-    id: "arxiv",
-    label: "arXiv",
-    short: "aX",
-    blurb: "preprints, physics + CS",
-    homepage: "https://arxiv.org",
-    tone: "orange",
-    priority: true,
-  },
-  {
     id: "europepmc",
     label: "Europe PMC",
     short: "EM",
     blurb: "life sciences",
     homepage: "https://europepmc.org",
     tone: "green",
+    priority: true,
+  },
+  {
+    id: "arxiv",
+    label: "arXiv",
+    short: "aX",
+    blurb: "preprints, physics + CS",
+    homepage: "https://arxiv.org",
+    tone: "orange",
     priority: true,
   },
   {
@@ -85,6 +86,14 @@ export const DATABASES: DatabaseDescriptor[] = [
     homepage: "https://scholar.google.com",
     tone: "yellow",
     priority: true,
+  },
+  {
+    id: "semantic_scholar",
+    label: "Semantic Scholar",
+    short: "S²",
+    blurb: "broad CS + biomed; slow without a key",
+    homepage: "https://www.semanticscholar.org",
+    tone: "blue",
   },
   {
     id: "core",
@@ -175,9 +184,9 @@ export function providerToneClasses(
   }
 }
 
-// Default selection: PubMed only. Picked as the single sensible default
-// because (1) it has no API key requirement, (2) it always builds in
-// the aggregator when pdf_download.unpaywall_email is set, and (3) the
-// alternative — all six priority DBs — sent slow scrapers (Google
-// Scholar, etc.) on every query. The user can add more from the picker.
-export const DEFAULT_DATABASES: DatabaseId[] = ["pubmed"];
+// The server decides which databases are preselected (GET /api/databases):
+// Valency when its key is set, then sources that need none. ``null`` in the
+// preferences means "follow the server".
+export function knownDatabases(ids: string[]): DatabaseId[] {
+  return ids.filter((id): id is DatabaseId => BY_ID.has(id));
+}

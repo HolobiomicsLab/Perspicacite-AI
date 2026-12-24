@@ -1483,6 +1483,15 @@ class SearchConfig(BaseModel):
             "pubchem, core, inspire, ads."
         ),
     )
+    default_databases: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Databases searched when the request names none. Empty = automatic: "
+            "valency when its key is set, otherwise europepmc, then openalex, and "
+            "pubmed when a contact address is set. Same names as the ``databases`` "
+            "argument of search_literature."
+        ),
+    )
     core_api_key: str = Field(
         default="",
         repr=False,

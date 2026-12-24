@@ -702,10 +702,6 @@ class LiteratureSurveyRAGMode(BaseRAGMode):
         Uses SciLEx to search across selected databases. ``telemetry`` lets the
         streaming caller surface query rewriting + per-DB results to SSE.
         """
-        # Default databases if none specified
-        if not databases:
-            databases = ["semantic_scholar", "openalex", "pubmed"]
-
         # Rewrite the query via the shared optimizer (Haiku) before searching.
         _app_state = app_state
 

@@ -1,23 +1,20 @@
 """Deterministic topic heuristic for recommending literature databases.
 
 No LLM is involved: a query (plus optional hints) is matched against a small
-keyword rule list, and the union of matched databases is merged with a broad
-default set so a recommendation is always returned. Only databases present in
-``KNOWN_DATABASES`` are surfaced.
+keyword rule list, and the union of matched databases is merged with the default
+databases of this server (see ``default_sources``) so a recommendation is always
+returned. Only databases present in ``KNOWN_DATABASES`` are surfaced.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
+from perspicacite.search.default_sources import default_databases
 from perspicacite.search.scilex_adapter import KNOWN_DATABASES
 
-# Broad, always-included fallback. These cover most disciplines and are safe
-# defaults when no topic-specific signal is detected.
-_DEFAULT_DATABASES: list[str] = ["semantic_scholar", "openalex", "crossref"]
-
 # Ordered keyword → databases rules. The first databases listed for matched
-# topics are prepended to the broad default, giving topic-relevant sources
-# priority while preserving the general fallback.
+# topics come right after the first default database, before the other ones.
 _RULES: list[tuple[str, tuple[str, ...], tuple[str, ...]]] = [
     (
         "biomedical/life sciences",
@@ -104,15 +101,18 @@ class DatabaseSuggestion:
 
 
 def suggest_databases_for_query(
-    query: str, hints: list[str] | None = None
+    query: str, hints: list[str] | None = None, config: Any = None
 ) -> DatabaseSuggestion:
     """Recommend which literature databases to search for ``query``.
 
     Deterministic: a lowercased match of the query (and optional ``hints``)
     against a keyword rule list selects topic-specific databases, which are
-    merged with a broad default set. Only databases in ``KNOWN_DATABASES`` are
-    returned; the list is deduped preserving order and is never empty.
+    merged with the default databases of ``config``. Only databases in
+    ``KNOWN_DATABASES`` are returned; the list is deduped preserving order and is
+    never empty. ``arxiv`` is left out when Valency is a default: Valency covers
+    it, and the arXiv route takes about 30 s and matches the query as one phrase.
     """
+    defaults = default_databases(config)
     haystack = " ".join([query or "", *(hints or [])]).lower()
 
     ordered: list[str] = []
@@ -122,7 +122,9 @@ def suggest_databases_for_query(
             matched_topics.append(topic)
             ordered.extend(databases)
 
-    ordered.extend(_DEFAULT_DATABASES)
+    if "valency" in defaults:
+        ordered = [db for db in ordered if db != "arxiv"]
+    ordered = [*defaults[:1], *ordered, *defaults[1:]]
 
     # Dedupe preserving order, dropping anything not in KNOWN_DATABASES.
     seen: set[str] = set()

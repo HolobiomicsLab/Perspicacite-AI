@@ -34,6 +34,15 @@ async function del(path: string): Promise<void> {
   if (!res.ok) throw new Error(`DELETE ${path} → HTTP ${res.status}`);
 }
 
+// ──────────── Search databases ───────────────────────────────────────────
+
+export type DatabaseDefaults = {
+  default: string[];      // preselected by the server, best first
+  missing_key: string[];  // need a key this server does not have
+};
+
+export const databaseDefaults = () => get<DatabaseDefaults>("/api/databases");
+
 // ──────────── Knowledge bases ────────────────────────────────────────────
 
 export type KBSummary = {
