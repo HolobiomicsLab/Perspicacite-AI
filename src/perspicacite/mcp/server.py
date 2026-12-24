@@ -1420,7 +1420,11 @@ async def verify_quotes(
     papers = list(dict.fromkeys(keys))
     texts = dict(zip(papers, await asyncio.gather(*map(read, papers)), strict=True))
     rows = [
-        {"doi": item["doi"], "quote": item["quote"], **_check_in_texts(item["quote"], texts[key])}
+        {
+            "doi": item["doi"],
+            "quote": item["quote"],
+            **_check_in_texts(item["quote"], texts[key]),
+        }
         for item, key in zip(quotes, keys, strict=True)
     ]
     return _json_ok({"quotes": rows, "summary": dict(Counter(row["status"] for row in rows))})
@@ -7806,9 +7810,10 @@ async def suggest_databases(query: str, hints: list[str] | None = None) -> str:
         hints: Optional extra terms (e.g. ["chemistry"]) to steer the topic match.
 
     Returns:
-        JSON {"success": True, "recommended": [...], "reasoning": "...",
-        "all_known": [...]} where ``all_known`` is the sorted set of every
-        database name accepted by ``search_literature``.
+        JSON {"success": True, "recommended": [...], "about": {...},
+        "reasoning": "...", "all_known": [...]}. ``about`` says what each
+        recommended database covers and how to write its query. ``all_known`` is
+        the sorted set of every database name accepted by ``search_literature``.
     """
     from perspicacite.search.database_advisor import suggest_databases_for_query
     from perspicacite.search.scilex_adapter import KNOWN_DATABASES
@@ -7819,6 +7824,7 @@ async def suggest_databases(query: str, hints: list[str] | None = None) -> str:
     return _json_ok(
         {
             "recommended": suggestion.databases,
+            "about": suggestion.about,
             "reasoning": suggestion.reasoning,
             "all_known": sorted(KNOWN_DATABASES),
         }
@@ -7913,6 +7919,7 @@ async def get_server_info() -> str:
 _TOOL_NAMES: list[str] = [
     "search_literature",
     "get_paper_content",
+    "verify_quotes",
     "get_paper_references",
     "list_knowledge_bases",
     "search_knowledge_base",

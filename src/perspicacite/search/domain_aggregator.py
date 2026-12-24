@@ -30,12 +30,18 @@ _SCILEX_SUB_PROVIDERS = frozenset({
 # Public database names need not equal the implementation slot name.
 _PROVIDER_NAME_ALIASES = {"dblp": "dblp_sparql"}
 
-# What SciLEx is asked for in a search that names no database. PubMed is left out
-# when its standalone provider is selected, so that one search never sends the
-# same query to PubMed twice. Semantic Scholar runs only when named: see
-# ``default_sources``.
-_SCILEX_DEFAULT_APIS = ("openalex", "pubmed")
-_SCILEX_DEFAULT_APIS_WITH_DIRECT_PUBMED = ("openalex",)
+# Providers that already search PubMed. SciLEx's own PubMed route, slower and
+# limited to exact phrases, is used in a search without named databases only
+# when none of them runs.
+_PUBMED_PROVIDERS = frozenset({"pubmed", "valency", "europepmc"})
+
+
+def _default_scilex_apis(provider_names: set[str]) -> list[str]:
+    """What SciLEx searches when no database is named.
+
+    Semantic Scholar runs only when named: see ``default_sources``.
+    """
+    return ["openalex"] if provider_names & _PUBMED_PROVIDERS else ["openalex", "pubmed"]
 
 
 class ProviderHealthTracker:
@@ -192,7 +198,9 @@ class DomainAwareAggregator:
             return providers, scilex_apis
         self.last_warnings.append(paused_warning(paused))
         for name, left in paused.items():
-            self.last_errors_by_database[name] = f"not asked: it refused a recent call ({left} s left)"
+            self.last_errors_by_database[name] = (
+                f"not asked: it refused a recent call ({left} s left)"
+            )
         logger.info("search_sources_left_out", paused=paused)
         apis = [api for api in scilex_apis if api not in paused]
         kept = [
@@ -303,13 +311,9 @@ class DomainAwareAggregator:
             domains = self._classifier.classify(query)
             providers = self._select_providers(domains)
 
-        if any(getattr(p, "name", "") == "scilex" for p in providers) and not scilex_apis:
-            has_direct_pubmed = any(getattr(p, "name", "") == "pubmed" for p in providers)
-            scilex_apis = list(
-                _SCILEX_DEFAULT_APIS_WITH_DIRECT_PUBMED
-                if has_direct_pubmed
-                else _SCILEX_DEFAULT_APIS
-            )
+        names = {getattr(p, "name", "") for p in providers}
+        if "scilex" in names and not scilex_apis:
+            scilex_apis = _default_scilex_apis(names)
         providers, scilex_apis = self._leave_out_paused(providers, scilex_apis or [])
 
         if not providers:

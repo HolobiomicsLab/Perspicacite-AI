@@ -19,10 +19,11 @@ from typing import Any
 MIN_WORDS = 4
 # Below this similarity, the closest passage is another sentence.
 _ALTERED_FROM = 0.75
-_ELLIPSIS = re.compile(r"\s*(?:\[\s*(?:…|\.{3})\s*\]|\(\s*(?:…|\.{3})\s*\)|…|\.{3})\s*")
+_DOTS = r"(?:…|\.{3})"
+_ELLIPSIS = re.compile(rf"\s*(?:\[\s*{_DOTS}\s*\]|\(\s*{_DOTS}\s*\)|{_DOTS})\s*")
 _TOKEN = re.compile(r"\d+(?:[.,]\d+)*|[^\W\d_]+|[<>=≤≥≈±%]")
 # Reference numbers of the paper, and the words a writer adds in square brackets.
-_REFERENCE_MARK = re.compile(r"\[\s*\d+(?:\s*[,;–-]\s*\d+)*\s*\]")
+_REFERENCE_MARK = re.compile(r"\[\s*\d+(?:\s*[,;\u2013-]\s*\d+)*\s*\]")
 _WRITER_ADDITION = re.compile(r"\[[^\]]{1,60}\]")
 _BROKEN_WORD = re.compile(r"(?<=[a-z])-\s*\n\s*(?=[a-z])")
 
@@ -92,7 +93,9 @@ def _closest(words: list[str], text: list[str]) -> tuple[int, int, float]:
     return best
 
 
-def _compare(words: list[str], text: list[str], start: int, end: int) -> tuple[int, int, list[dict[str, str]]]:
+def _compare(
+    words: list[str], text: list[str], start: int, end: int
+) -> tuple[int, int, list[dict[str, str]]]:
     """Fit the window to the quote and list what differs."""
     slack = max(3, len(words) // 4)
     low, high = max(0, start - slack), min(len(text), end + slack)
@@ -104,7 +107,9 @@ def _compare(words: list[str], text: list[str], start: int, end: int) -> tuple[i
     window = window[head:tail]
     changes = [
         {"quote": " ".join(words[b1:b2]), "source": " ".join(window[a1:a2])}
-        for tag, a1, a2, b1, b2 in SequenceMatcher(None, window, words, autojunk=False).get_opcodes()
+        for tag, a1, a2, b1, b2 in SequenceMatcher(
+            None, window, words, autojunk=False
+        ).get_opcodes()
         if tag != "equal"
     ]
     return low + head, low + tail, changes

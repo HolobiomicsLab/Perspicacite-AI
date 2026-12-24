@@ -92,12 +92,33 @@ _RULES: list[tuple[str, tuple[str, ...], tuple[str, ...]]] = [
 ]
 
 
+# What an agent must know to use each database well. Without it, agents skip the
+# names they have never met.
+_ABOUT: dict[str, str] = {
+    "valency": (
+        "PubMed, arXiv, bioRxiv, medRxiv and ChemRxiv in one call, searched by meaning: "
+        "write a short sentence"
+    ),
+    "openalex": "all disciplines, journals and preprints: write keywords",
+    "pubmed": "biomedical journals: write few keywords, all of them must match",
+    "europepmc": "life sciences journals and preprints, recent papers first: write keywords",
+    "arxiv": "physics, computing and mathematics preprints: write one term of one to three words",
+    "inspire": "high-energy physics: write keywords",
+    "pubchem": "papers linked to one chemical compound: write its name",
+}
+
+
 @dataclass(frozen=True)
 class DatabaseSuggestion:
     """Result of a database recommendation."""
 
     databases: list[str]
     reasoning: str
+
+    @property
+    def about(self) -> dict[str, str]:
+        """Coverage of each recommended database, and how to write its query."""
+        return {name: _ABOUT[name] for name in self.databases if name in _ABOUT}
 
 
 def suggest_databases_for_query(

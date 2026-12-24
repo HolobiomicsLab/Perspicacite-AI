@@ -31,7 +31,9 @@ logger = get_logger("perspicacite.search.valency")
 VALENCY_MCP_URL = "https://mcp.valency.io/"
 _TOOL = "semantic_search_papers"
 _MAX_RESULTS = 100
-_ARXIV_ID = re.compile(r"(?:arxiv:)?(\d{4}\.\d{4,5}|[a-z-]+(?:\.[A-Z]{2})?/\d{7})(?:v\d+)?", re.IGNORECASE)
+_ARXIV_ID = re.compile(
+    r"(?:arxiv:)?(\d{4}\.\d{4,5}|[a-z-]+(?:\.[A-Z]{2})?/\d{7})(?:v\d+)?", re.IGNORECASE
+)
 _QUOTA_MARKERS = ("quota", "rate limit", "rate-limit", "too many", "429", "limit reached", "exceeded")
 _AUTH_MARKERS = ("401", "403", "unauthor", "forbidden", "invalid token", "authentication")
 
@@ -79,14 +81,17 @@ def paper_from_valency(item: dict[str, Any]) -> Paper | None:
         year = int(str(date)[:4])
     authors = [Author(name=a) for a in item.get("authors") or [] if isinstance(a, str) and a.strip()]
     origin = item.get("source") or None
+    identifier = str(item.get("id") or title[:40])
+    pmid = identifier if origin == "pubmed" and identifier.isdigit() else None
     return Paper(
-        id=doi or f"valency:{item.get('id', title[:40])}",
+        id=doi or (f"pmid:{pmid}" if pmid else f"valency:{identifier}"),
         title=title,
         authors=authors,
         abstract=item.get("abstract") or None,
         year=year,
         journal=origin,
         doi=doi,
+        pmid=pmid,
         url=item.get("url") or (f"https://doi.org/{doi}" if doi else None),
         citation_count=item.get("citation_count"),
         source=PaperSource.VALENCY,

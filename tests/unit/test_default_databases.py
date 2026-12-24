@@ -94,8 +94,14 @@ async def test_a_plain_search_asks_valency_and_not_semantic_scholar():
     valency, scilex = _Provider("valency"), _Provider("scilex")
     await DomainAwareAggregator([valency, scilex]).search("metabolomics")
     assert len(valency.asked) == 1
-    assert "semantic_scholar" not in scilex.asked[0]["apis"]
-    assert "openalex" in scilex.asked[0]["apis"]
+    assert scilex.asked[0]["apis"] == ["openalex"]
+
+
+@pytest.mark.asyncio
+async def test_scilex_searches_pubmed_only_when_no_other_provider_does():
+    scilex = _Provider("scilex")
+    await DomainAwareAggregator([scilex]).search("metabolomics")
+    assert scilex.asked[0]["apis"] == ["openalex", "pubmed"]
 
 
 @pytest.mark.asyncio
@@ -120,6 +126,13 @@ def test_the_advisor_recommends_only_what_can_be_searched(valency_key, email):
     # crossref is accepted as a name, but no search provider answers it.
     assert "crossref" not in result.databases
     assert set(result.databases) <= KNOWN_DATABASES
+
+
+def test_the_advisor_says_what_each_database_covers(valency_key):
+    """In a trial, an agent left out Valency, a name it did not know."""
+    result = suggest_databases_for_query("gene quark molecule neural network", config=Config())
+    assert set(result.about) == set(result.databases)
+    assert "PubMed" in result.about["valency"] and "sentence" in result.about["valency"]
 
 
 def test_the_advisor_prefers_valency_to_the_slow_arxiv_route(valency_key):

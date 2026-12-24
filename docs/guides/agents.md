@@ -153,13 +153,17 @@ An empty search is evidence that no paper matches only when `warnings` is empty 
 Free tiers are small and shared by every search, KB build and citation walk on the server:
 
 - **OpenAlex:** about 100 searches a day on the free daily credits, reset at 00:00 UTC.
-- **Semantic Scholar:** throttles almost at once without a key.
+- **Valency:** 100 calls a day with a free account, 1,000 a week once verified. Asked first by
+  default when its key is set.
+- **Semantic Scholar:** throttles almost at once without a key. Searched only when you name it.
 - **PubMed:** 3 requests per second, 10 with `NCBI_API_KEY`.
-- **Valency:** opt-in, about 100 calls a day.
 
 Keys belong to the person running the server, in `.env` or `config.yml`, never in a prompt or a
 tool argument. `uv run perspicacite -c config.yml keys` shows which keys are set, by name only.
 Per-database keys, quotas and behavior: [Search backends](../reference/search-backends.md).
+
+A database that refuses a call is left alone for five minutes: the next searches skip it and
+report `source_paused` with the seconds left.
 
 Habits that save quota: query a KB you already built before searching again, name the databases
 you need instead of fanning out to all of them, and use `dry_run=True` before a large
@@ -174,6 +178,7 @@ Typical durations from the tool docstrings:
 | `search_knowledge_base`, `get_relevant_passages` | under a few seconds |
 | `search_literature` | 5 to 15 s, up to about 50 s |
 | `get_paper_content` | under a few seconds from a KB; 5 to 30 s from the network |
+| `verify_quotes` | the time to read each paper once |
 | `generate_report` (`basic`, `advanced`) | 30 to 120 s; 180 s default hard budget |
 | `add_dois_to_kb` | 5 to 30 s per paper |
 | `build_kb_from_search` | minutes to tens of minutes |

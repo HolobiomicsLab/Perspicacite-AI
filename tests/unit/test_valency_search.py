@@ -146,10 +146,10 @@ def test_an_arxiv_paper_gets_the_doi_that_arxiv_registers(identifier, doi):
     assert paper.id == (doi or f"valency:{identifier}")
 
 
-def test_non_doi_ids_of_other_sources_are_not_dois():
+def test_a_pubmed_paper_without_a_doi_keeps_its_pubmed_number():
     paper = vs.paper_from_valency({"id": "38174776", "base_id": "38174776", "title": "T", "source": "pubmed"})
     assert paper.doi is None
-    assert paper.id == "valency:38174776"
+    assert paper.pmid == "38174776" and paper.id == "pmid:38174776"
 
 
 def test_a_spent_quota_pauses_valency(provider, monkeypatch):

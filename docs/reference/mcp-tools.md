@@ -2,7 +2,7 @@
 
 # MCP tools
 
-The Perspicacité MCP server registers **57 tools**, 5 resources and 6 prompts. This page is generated from the live FastMCP registry, so the list and the parameter schemas match the code of this release. The server answers on `/mcp` when started with `perspicacite serve`; the `get_usage_guide` tool returns guidance on choosing tools and modes.
+The Perspicacité MCP server registers **58 tools**, 5 resources and 6 prompts. This page is generated from the live FastMCP registry, so the list and the parameter schemas match the code of this release. The server answers on `/mcp` when started with `perspicacite serve`; the `get_usage_guide` tool returns guidance on choosing tools and modes.
 
 | Family | Tools |
 |---|---|
@@ -16,7 +16,7 @@ The Perspicacité MCP server registers **57 tools**, 5 resources and 6 prompts. 
 | [Structured extraction](#structured-extraction) | 4 |
 | [Claim graph](#claim-graph) | 6 |
 | [Operations](#operations) | 2 |
-| [Other tools](#other-tools) | 2 |
+| [Other tools](#other-tools) | 3 |
 
 ## Literature search and discovery
 
@@ -35,14 +35,16 @@ General-web search via DuckDuckGo HTML interface + headless Chromium.
 
 ### `get_paper_content`
 
-Fetch full text and structured sections for a paper by DOI.
+Fetch the text of a paper by DOI: whole, or only some of its sections.
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
 | `doi` | string | required | Paper DOI (e.g., "10.1234/example") |
-| `include_sections` | boolean | `true` | Whether to include section breakdowns |
+| `include_sections` | boolean | `false` | Also return the whole text a second time, cut into a ``{title: text}`` dictionary. Doubles the size of the answer. |
 | `kb_name` | string or null | `null` | Optional single knowledge base to read before the network |
 | `kb_names` | array[string] or null | `null` | Optional ordered knowledge bases; the first full-text copy wins |
+| `sections` | array[string] or null | `null` | Return only the sections whose title contains one of these words, case ignored. "Methods" also brings "Methods > Statistics". |
+| `outline_only` | boolean | `false` | Return only the abstract and the section titles with their lengths. |
 
 ### `get_paper_references`
 
@@ -75,7 +77,7 @@ Search academic databases for scientific papers matching a query.
 | `year_min` | integer or null | `null` | Earliest publication year (inclusive) |
 | `year_max` | integer or null | `null` | Latest publication year (inclusive) |
 | `article_type` | string or null | `null` | Filter by type ("review", "article", "conference") |
-| `databases` | array[string] or null | `null` | Exact databases to search: ``semantic_scholar``, ``openalex``, ``pubmed``, ``arxiv``, ``europepmc``, ``crossref``, ``google_scholar``, ``pubchem``, ``inspire``, ``dblp``, ``ads`` and ``valency`` (legacy alias ``dblp_sparql`` is also accepted). Explicit selections never fall back to another database; unavailable names are returned in ``warnings``. Access and quota notes: each key has one ``keys.<name>`` field in config.yml and env aliases (``perspicacite keys`` lists them; the environment wins). Reliable Semantic Scholar use needs an S2 API key (``SEMANTIC_SCHOLAR_API_KEY``). OpenAlex's free daily credits cover about 100 searches per day; set ``OPENALEX_API_KEY`` or buy prepaid credits for more. PubMed allows 3 requests/s without ``NCBI_API_KEY`` and 10 requests/s with one. ADS needs ``ADS_API_KEY``. ``valency`` is opt-in: it runs only when named here, needs ``VALENCY_API_KEY`` and has a small free quota (about 100 calls a day). Reliable Google Scholar access needs ``SERPAPI_API_KEY``; headless scraping can hit CAPTCHA, which this tool never solves or bypasses. The other databases need no key, though upstream courtesy limits still apply. ``crossref`` returns an unavailable warning unless a Crossref provider is configured. |
+| `databases` | array[string] or null | `null` | Exact databases to search: ``valency``, ``openalex``, ``pubmed``, ``europepmc``, ``semantic_scholar``, ``arxiv``, ``crossref``, ``google_scholar``, ``pubchem``, ``inspire``, ``dblp`` and ``ads`` (legacy alias ``dblp_sparql`` is also accepted). Explicit selections never fall back to another database; unavailable names are returned in ``warnings``. Without this argument the search goes to ``valency`` when its key is set, OpenAlex, PubMed and the databases of the query's field, but not to ``semantic_scholar``. A database that refused a call is not asked again for a few minutes: it comes back as ``source_paused``. Access and quota notes: each key has one ``keys.<name>`` field in config.yml and env aliases (``perspicacite keys`` lists them; the environment wins). Reliable Semantic Scholar use needs an S2 API key (``SEMANTIC_SCHOLAR_API_KEY``). OpenAlex's free daily credits cover about 100 searches per day; set ``OPENALEX_API_KEY`` or buy prepaid credits for more. PubMed allows 3 requests/s without ``NCBI_API_KEY`` and 10 requests/s with one. ADS needs ``ADS_API_KEY``. ``valency`` searches PubMed, arXiv and the preprint servers by meaning, so a plain sentence works better than keywords; it needs ``VALENCY_API_KEY`` (free account: 100 calls a day) and sends the query to a company in the United States. Reliable Google Scholar access needs ``SERPAPI_API_KEY``; headless scraping can hit CAPTCHA, which this tool never solves or bypasses. The other databases need no key, though upstream courtesy limits still apply. ``crossref`` returns an unavailable warning unless a Crossref provider is configured. |
 | `min_relevance` | number | `0.0` | When > 0, post-filter results so only papers with ``relevance_score >= min_relevance`` are returned. Score is normalized to ``[0, 1]``. Default 0.0 keeps every hit (current behavior). Try 0.3 to drop clearly-off-topic hits, 0.5+ for high precision. |
 | `relevance_method` | string | `"bm25"` | How to score relevance when filtering. Three tiers, in order of cost/accuracy: - ``"bm25"`` (default, nearly free) — BM25 token overlap on title+abstract vs query. Catches keyword-irrelevant hits. - ``"rerank"`` (~5ms/paper, CPU) — cross-encoder model. More accurate semantically; catches "wrong domain entirely" hits that share surface keywords. - ``"llm"`` (slowest, $ per paper) — LLM judge with reasons. Best for ambiguous topic overlap; returns ``reason`` field per paper. Each returned paper gets a ``relevance_score`` field; ``llm`` also adds ``relevance_reason``. |
 | `exclude_kb` | string or null | `null` | Optional KB name. Papers whose DOI already exists in this knowledge base are removed from the results before returning, so callers only see literature not yet ingested. |
@@ -99,7 +101,7 @@ Live academic web search across user-selected databases.
 | Parameter | Type | Default | Description |
 |---|---|---|---|
 | `query` | string | required | free-text scientific query |
-| `databases` | array[string] or null | `null` | list of provider names (default: semantic_scholar, openalex, pubmed). Pass google_scholar / europepmc / core for the standalone aggregator providers. |
+| `databases` | array[string] or null | `null` | list of provider names. Default: valency when its key is set, otherwise europepmc, then openalex, and pubmed when a contact address is set. ``search.default_databases`` replaces this list. |
 | `max_results` | integer | `10` | cap on returned papers (1-50) |
 | `enrich` | boolean | `true` | when True (default) runs Crossref enrichment on the returned papers — fills missing abstracts and canonicalises author lists. Set False for raw provider data. |
 | `optimize_query` | boolean | `true` | when True, runs the LLM-assisted keyword rewrite before searching. |
@@ -197,7 +199,7 @@ Build or enrich a KB from a SciLEx multi-database search.
 | `query` | string | required | Free-text research question (used verbatim by SciLEx). |
 | `kb_name` | string | required | Target KB; created if missing and ``create_if_missing``. |
 | `max_results` | integer | `20` | Max hits to pull from SciLEx (1–100). |
-| `databases` | array[string] or null | `null` | SciLEx APIs to query (default: semantic_scholar, openalex, pubmed). Other options: arxiv, ieee, springer, dblp. |
+| `databases` | array[string] or null | `null` | Databases to query, by the names ``search_literature`` accepts. Default: valency when its key is set, otherwise europepmc, then openalex, and pubmed when a contact address is set. |
 | `min_year` | integer or null | `null` |  |
 | `max_year` | integer or null | `null` |  |
 | `min_citations` | integer or null | `null` | Drop hits below this citation count (uses citation_count when SciLEx provides it; treats missing as 0). |
@@ -275,7 +277,7 @@ Generate a synthesized research report from a knowledge base.
 | `screen_method` | string or null | `null` | Optional relevance screening method used by modes that perform a screening step. One of "bm25", "rerank", "llm". Unknown values are dropped (mode falls back to its config default). |
 | `screen_threshold` | number or null | `null` | Optional screening threshold in [0, 1]. Values outside the range are clamped. None means the mode's config default applies. |
 | `max_papers_to_download` | integer or null | `null` | Optional hard cap on the number of full-text papers downloaded during the report (1–50). Out-of-range values are clamped. None means the mode's default applies. |
-| `databases` | array[string] or null | `null` | Optional list of search databases (e.g. ["arxiv", "pubmed"]). Unknown names are dropped with a warning. None means the mode's default fan-out (semantic_scholar, openalex, pubmed) applies. |
+| `databases` | array[string] or null | `null` | Optional list of search databases (e.g. ["arxiv", "pubmed"]). Unknown names are dropped with a warning. None means the mode's default databases apply (see ``suggest_databases``). |
 | `extract_claims` | boolean | `false` | When True, run the indicium claim-extraction pipeline over the cited sources after the report is generated and attach the result as an ``indicia`` list in the response payload. Defaults to False so existing callers are unaffected. |
 | `domains` | array[string] or null | `null` | Optional list of domain adapter IDs (e.g. ["metabolomics"]). Multiple IDs are composed into a CompositeAdapter; applies when ``extract_claims=True``. Requires indicium-adapters; silently ignored if not available. |
 | `bm25_weight` | number or null | `null` | Override BM25 retrieval weight in [0.0, 1.0] for hybrid retrieval modes (advanced, deep_research). None uses the config default (0.5). Set to 1.0 for pure keyword retrieval, 0.0 for pure vector retrieval. Complementary to vector_weight. |
@@ -684,6 +686,16 @@ Return the Advanced mode's fused passages without LLM synthesis.
 | `vector_weight` | number or null | `null` | Fixed semantic weight in [0, 1]; None uses 0.5. |
 | `max_chars_per_passage` | integer or null | `null` | Optional response-only text limit, at least 200. |
 | `paper_context_chars` | integer | `0` | Per-paper text limit, 0 to omit or 500 to 12000. |
+
+### `verify_quotes`
+
+Check that quoted sentences are really in the papers they are taken from.
+
+| Parameter | Type | Default | Description |
+|---|---|---|---|
+| `quotes` | array[object[string, string]] | required | Up to 100 items ``{"doi": "10.1234/x", "quote": "exact words"}``. Use "..." where you left words out. |
+| `kb_name` | string or null | `null` | Optional knowledge base whose stored copy is read first |
+| `kb_names` | array[string] or null | `null` | Optional ordered knowledge bases; the first full-text copy wins |
 
 ## Resources
 

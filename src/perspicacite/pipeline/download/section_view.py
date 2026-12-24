@@ -32,16 +32,17 @@ def pick_sections(
 
     Case is ignored, and "Methods" also brings "Methods > Statistics".
     """
-    names = [name.strip().casefold() for name in wanted if name.strip()]
+    titles = {title: title.casefold() for title in sections}
+    names = {name: name.strip().casefold() for name in wanted if name.strip()}
     picked = {
-        title: body
-        for title, body in sections.items()
-        if any(name in title.casefold() for name in names)
+        title: sections[title]
+        for title, folded in titles.items()
+        if any(name in folded for name in names.values())
     }
     missing = [
         name
-        for name in wanted
-        if name.strip() and not any(name.strip().casefold() in title.casefold() for title in sections)
+        for name, wanted_name in names.items()
+        if not any(wanted_name in folded for folded in titles.values())
     ]
     return picked, missing
 

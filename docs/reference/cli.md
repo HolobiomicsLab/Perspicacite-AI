@@ -537,7 +537,7 @@ Examples:
 | `--query`, `-q` | text | required | Search query (free text). |
 | `--kb`, `-k` | text | required | Target KB name (created if missing). |
 | `--max-results`, `-n` | integer | `20` | Max SciLEx hits to consider before filtering. |
-| `--database`, `-d` | text (repeatable) | — | SciLEx APIs to query. Repeatable. Options: semantic_scholar, openalex, pubmed, arxiv, ieee, springer, dblp. |
+| `--database`, `-d` | text (repeatable) | — | Databases to query. Repeatable. Options: valency, openalex, pubmed, europepmc, semantic_scholar, arxiv, ieee, springer, dblp. Default: valency when its key is set, otherwise europepmc, then openalex and pubmed. |
 | `--min-year` | integer | — | Drop hits before this year. |
 | `--max-year` | integer | — | Drop hits after this year. |
 | `--min-citations` | integer | — | Drop hits below this citation count. |

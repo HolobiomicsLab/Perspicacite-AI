@@ -539,6 +539,7 @@ Search provider routing configuration.
 | `provider_timeout_s` | float (≥ 1.0) | `20.0` | Timeout (seconds) for 'reliable' tier providers. external = 1.5×, flaky = 2.25× this value. |
 | `max_results_per_provider` | int (≥ 1, ≤ 200) | `25` | Max results fetched per provider before merge. |
 | `enabled_providers` | list[str] | `[]` | Allowlist of provider names. Empty list = all registered providers enabled. Options: scilex, pubmed, europepmc, pubchem, core, inspire, ads. |
+| `default_databases` | list[str] | `[]` | Databases searched when the request names none. Empty = automatic: valency when its key is set, otherwise europepmc, then openalex, and pubmed when a contact address is set. Same names as the ``databases`` argument of search_literature. |
 | `core_api_key` | str | unset | Deprecated: use keys.core (env CORE_API_KEY). CORE API v3 key (optional; raises rate limit when set). Credential: see [Keys](search-backends.md#keys). |
 | `ads_api_key` | str | unset | Deprecated: use keys.ads (env ADS_API_KEY). NASA ADS token (required for ADS provider; skipped if absent). Credential: see [Keys](search-backends.md#keys). |
 | `query_optimization` | QueryOptimizationConfig | see section | LLM-assisted query rewrite + GUI grounding extractor. See [`search.query_optimization`](#searchquery_optimization). |

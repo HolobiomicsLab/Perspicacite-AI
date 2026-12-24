@@ -62,7 +62,16 @@ _TOOL_ENTRIES: list[dict] = [
             "Read one paper; when it came from a KB search, pass that passage's "
             "kb_name so the stored full text wins over a poorer network result."
         ),
-        "key_knobs": ["kb_name", "kb_names", "include_sections"],
+        "key_knobs": ["kb_name", "kb_names", "outline_only", "sections"],
+    },
+    {
+        "name": "verify_quotes",
+        "purpose": "Check that quoted sentences are really in the papers, without an LLM.",
+        "when_to_use": (
+            "Before writing an answer that quotes papers. It checks the wording, not "
+            "that the quote supports your statement."
+        ),
+        "key_knobs": ["quotes", "kb_name", "kb_names"],
     },
     {
         "name": "get_paper_references",
@@ -469,6 +478,11 @@ _DECISION_RULES: list[str] = [
     "cannot hold the passages.",
     "For a paper found by a knowledge-base search, pass that passage's kb_name to "
     "get_paper_content so it reads the stored full text before trying the network.",
+    "To read less of a long paper, call get_paper_content with outline_only=True, then with "
+    "the sections that bear on the question.",
+    "A search that names no database asks valency when its key is set, then OpenAlex and "
+    "PubMed. A source_paused warning names databases that refused a recent call: go on "
+    "with the others.",
     "Carry out deep research yourself: follow the recipe that the deep_research prompt and "
     "generate_report(mode=\"deep_research\") return. The server mode is off by default.",
     "Pick the mode (advanced default; contradiction for claim conflicts) "

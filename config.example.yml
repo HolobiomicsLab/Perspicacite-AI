@@ -45,7 +45,9 @@ keys:
   # OpenAlex API key, sent as api_key= (prepaid credits beyond the free daily budget).
   # Env: OPENALEX_API_KEY, SCILEX_OPENALEX_API_KEY
   openalex: ""
-  # Bearer token for the Valency MCP server (https://mcp.valency.io/).
+  # Bearer token for the Valency MCP server (https://mcp.valency.io/). Free account:
+  # 100 calls a day. When set, Valency is asked first by default, and each query is
+  # sent to a company in the United States. Personal use: not for a shared server.
   # Env: VALENCY_API_KEY
   valency: ""
   # SerpApi key: Google Scholar through SerpApi instead of headless Chromium.
@@ -541,6 +543,11 @@ search:
 
   # Max results fetched per provider before merge + dedup.
   max_results_per_provider: 25
+
+  # Databases searched when a request names none. Empty = automatic: valency when
+  # its key is set, otherwise europepmc, then openalex, and pubmed when a contact
+  # address is set.
+  # default_databases: [valency, openalex, pubmed]
 
   # Allowlist of provider names. Remove or comment out to disable a provider.
   # Omit this key entirely to enable all registered providers.
