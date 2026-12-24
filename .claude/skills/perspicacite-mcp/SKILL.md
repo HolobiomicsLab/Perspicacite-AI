@@ -385,6 +385,7 @@ you which recipe to open.
 
 | Mode | Retrieval you run | Reasoning you do |
 |-----------------------|-------------------|------------------|
+| a precise question (a value, a condition, a table) | ten passages, at most three per paper; or the named paper only | answer from the passage that states it |
 | `basic` | one query | answer from the top passages |
 | `advanced` | the question plus three rephrasings, fused; then more of each kept paper | answer from what you read |
 | `contradiction` | 25 passages, grouped by paper | claims per paper, then agree / disagree / open |

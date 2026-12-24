@@ -9,10 +9,12 @@ the prompts in `src/perspicacite/rag/prompts.py`.
 
 ## Building blocks
 
-**Retrieve.** `search_knowledge_base(query, kb_name, top_k)` for a question;
-`get_relevant_passages(query, kb_name, k)` for keywords;
-`search_by_passage(text, kb_name, k)` for a sentence you hold (its results
-carry authors, year and licence). Several KBs: `kb_names=[...]`, one
+**Retrieve.** `search_knowledge_base(query, kb_name, top_k)` to find papers:
+each one comes once, with its best passage.
+`get_relevant_passages(query, kb_name, k)` to read passages: up to
+`max_per_paper` of each paper (3 by default), or one paper only with
+`paper_doi`. `search_by_passage(text, kb_name, k)` for a sentence you hold (its
+results carry authors, year and licence). Several KBs: `kb_names=[...]`, one
 embedding model per call (SKILL.md §5). The server works on 150 chunks per
 query internally. Over MCP ask for 15 to 25 per query: with fewer, a passage
 the server would have reached can be missed. A result carries whole chunks,
@@ -52,6 +54,21 @@ databases=[...])` with a query you wrote: a short sentence for `valency`,
 keywords for the others (`suggest_databases` needs no LLM). Screen with `screen_papers(method="bm25")`, then read the
 abstracts of the borderline papers yourself.
 
+## A precise question
+
+A value, a condition, a method detail: what one or two papers state somewhere,
+often in a table.
+
+1. The paper is known: `get_relevant_passages(question, kb_name,
+   paper_doi=..., k=5)`.
+2. It is not: `search_fused_passages(queries=[question], kb_name=...,
+   max_passages=10, max_per_paper=3, paper_context_chars=500)`.
+3. The answer is not there: read the paper with `get_paper_content(doi,
+   kb_name=...)`, `outline_only=True` first, then the section or the table.
+
+For the same amount of text, passages answer such questions better than the
+start of each paper, which is what the `advanced` recipe reads.
+
 ## basic
 
 1. One retrieval with the user's question, unchanged.
@@ -68,12 +85,11 @@ set `paper_context_chars=12000`, and read `passages` and `papers`.
 2. Retrieve each one, fuse, keep 5 papers by the best passage of each, plus
    the protected passage of the original question.
 3. Read more of the kept papers. The server gives its LLM the start of each
-   of these papers, 12000 characters of it; a search returns one passage per
-   paper. For the one or two papers the answer rests on, call
+   of these papers, 12000 characters of it, which leaves out most results and
+   tables. For the one or two papers the answer rests on, call
    `get_paper_content(doi, kb_name=...)` with the passage's `kb_name` and
    read the full text. For the others, one
-   `get_relevant_passages` with the paper's own terms (its method, words of
-   its title) and the point you are missing.
+   `get_relevant_passages` with `paper_doi` and the point you are missing.
 4. Answer from what you read. State a gap as what you did not retrieve, with
    the DOI where it can be read. What the knowledge base or the paper contains
    beyond the passages you saw is not known to you, so do not describe it.
@@ -82,7 +98,9 @@ set `paper_context_chars=12000`, and read `passages` and `papers`.
 
 ## contradiction
 
-1. Retrieve 25 passages for the question and group them by paper.
+1. Retrieve 25 passages for the question, at most 4 per paper
+   (`get_relevant_passages(question, kb_name, k=25, max_per_paper=4)`), and
+   group them by paper.
 2. Fewer than 3 papers: give a normal answer and note that there are too few
    papers for an agreement analysis.
 3. For up to 8 papers, write 2 to 4 short claims each, relevant to the
