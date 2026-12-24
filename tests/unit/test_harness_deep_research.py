@@ -75,7 +75,7 @@ async def test_the_mcp_report_tool_answers_with_the_whole_recipe(mode, monkeypat
 
 
 def test_the_prompt_carries_the_question_the_base_and_the_recipe():
-    body = deep_research("Why is the sky blue?", "optics")[0]["content"]
+    body = deep_research("Why is the sky blue?", "optics")[0].content.text
     assert "Why is the sky blue?" in body
     assert "optics" in body
     assert harness_research.recipe() in body

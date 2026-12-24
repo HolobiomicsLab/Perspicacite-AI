@@ -189,13 +189,14 @@
     font-family: 'Chivo', sans-serif;
     font-weight: 500;
 }
-.modal-cancel { background: #e2e8f0; border: none; color: var(--text-main); }
+.modal-cancel { background: #e2e8f0; border: none; color: #1e293b; }
 .modal-confirm { background: #dc2626; color: white; border: none; }
 .modal-confirm:disabled { opacity: 0.5; cursor: not-allowed; }
 .modal-copy { background: var(--primary); color: white; border: none; }
 
 /* Deep research runs in the user's agent */
 .deep-research-modal { max-width: 560px; }
+.deep-research-modal a { color: var(--primary); }
 .deep-research-modal ol { margin: 0 0 12px 20px; color: var(--text-muted); font-size: 14px; }
 .deep-research-modal textarea {
     width: 100%;
