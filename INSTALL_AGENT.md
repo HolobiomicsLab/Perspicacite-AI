@@ -60,6 +60,11 @@ Ask the user to open `.env` and uncomment two lines, with real values after `=`:
 - `PERSPICACITE_CONTACT_EMAIL`, their real address. Placeholder addresses such as
   `you@example.com` count as unset.
 
+Suggest a third line, `VALENCY_API_KEY`, for literature search. The key is free (100 calls a day,
+personal research) and is created in their account at <https://www.valency.io/>. Valency is then
+the first database searched by default. Tell them that each query is sent to that company, in the
+United States. Without this key, searches use databases that need none.
+
 No placeholder text may remain after `=`: it would be sent to the provider as a key.
 
 The default embedding model (`all-MiniLM-L6-v2`) runs locally and needs no key.

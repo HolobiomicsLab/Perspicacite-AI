@@ -135,6 +135,28 @@ does not refute it.
 Keep it as short as the question allows, often 600 to 1000 words without the
 references. Offer the evidence table separately.
 
+## 7. For an important question: two runs, then a comparison
+
+Two runs on the same question do not find the same evidence. In trials, each
+one missed a main source that the other had. Do this when a decision or a
+publication rests on the answer, or when the user asks for it. It takes about
+twice as long and twice the budget: say so before you start.
+
+1. **Two separate runs.** Give the same question to two subagents or two
+   sessions. Each follows this recipe with its own budget and does not see the
+   other. If you can, use another model for one of them.
+2. **Compare the conclusions.** Sort them: found by both, found by one only, in
+   disagreement. Agreement is not proof, since both used the same databases.
+3. **Read again what carries the answer.** For a main finding that only one run
+   has, read the passage in the paper. For a disagreement, read both sources:
+   two numbers often measure two different things. Limits: 4 literature
+   searches and 6 papers opened.
+4. **Keep the rest, marked.** A secondary finding that you did not read again
+   stays with its source and the words "not rechecked". Do not drop a source
+   only because the budget is spent.
+5. **Write one answer** as in section 6. End with what each run had missed, what
+   you corrected and what was not rechecked.
+
 ## When something fails
 
 - **A database is rate-limited, paused or down** (`warnings` or
