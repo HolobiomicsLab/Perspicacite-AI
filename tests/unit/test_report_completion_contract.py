@@ -417,6 +417,7 @@ async def test_generate_report_keeps_the_answer_of_a_mode_that_ended_on_its_budg
     import perspicacite.rag.engine as engine_module
 
     state = _report_state()
+    state.config.rag_modes.deep_research_enabled = True
 
     class BudgetEndingEngine:
         def __init__(self, **_kwargs: Any) -> None:

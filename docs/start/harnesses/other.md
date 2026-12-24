@@ -26,7 +26,7 @@ The first start loads the models and takes about a minute; raise the client's se
 timeout if it has one. `perspicacite mcp --no-start` fails instead of starting a server.
 
 Set tool timeouts to several minutes if your client allows it: `search_literature` can take
-close to a minute, and `build_kb_from_search` or a `deep_research` report can take longer.
+close to a minute, and `build_kb_from_search` can take longer.
 
 ## Gemini CLI
 

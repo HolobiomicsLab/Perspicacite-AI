@@ -13,6 +13,7 @@ from perspicacite.logging import get_logger
 from perspicacite.models.rag import RAGMode, RAGRequest, RAGResponse, StreamEvent
 from perspicacite.provenance.collector import ProvenanceCollector
 from perspicacite.provenance.context import collecting
+from perspicacite.rag import harness_research
 from perspicacite.rag.modes import (
     AdvancedRAGMode,
     AgenticRAGMode,
@@ -115,6 +116,9 @@ class RAGEngine:
         if getattr(request, "app_state", None) is None:
             request.app_state = getattr(self, "app_state", None)
 
+        if harness_research.is_off(getattr(self, "config", None), request.mode):
+            raise harness_research.DeepResearchOffError
+
         logger.info(
             "rag_query_start",
             mode=request.mode.value,
@@ -174,6 +178,11 @@ class RAGEngine:
         """
         if getattr(request, "app_state", None) is None:
             request.app_state = getattr(self, "app_state", None)
+
+        if harness_research.is_off(getattr(self, "config", None), request.mode):
+            message = json.dumps({"message": harness_research.MESSAGE})
+            yield StreamEvent(event="error", data=message)
+            return
 
         logger.info(
             "rag_stream_start",

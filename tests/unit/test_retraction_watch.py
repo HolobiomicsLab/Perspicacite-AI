@@ -301,3 +301,22 @@ async def test_a_doi_import_also_checks_references_already_held(known, monkeypat
     result = await kb.add_dois_to_kb("k", kb.KBAddDOIsRequest(dois=["10.1234/a", "10.1234/b"]))
     assert result["added_papers"] == 0
     assert [n["doi"] for n in result["retraction_check"]["notices"]] == ["10.1234/a"]
+
+
+def test_search_results_carry_the_notice_wherever_the_doi_is(known):
+    listed = known(row("Retraction", "2/6/2010"))
+    results = [
+        {"doi": "10.1234/a"},
+        {"source_doi": "10.1234/A"},
+        {"source": {"doi": "doi:10.1234/a", "title": "Another title"}},
+        {"doi": "10.1234/clean", "title": "A sound paper about something else entirely"},
+        {"source": "openalex", "doi": None, "title": None},
+    ]
+    owner = SimpleNamespace(
+        config=SimpleNamespace(
+            retraction_watch=SimpleNamespace(enabled=True, path=listed.path, max_age_days=99)
+        )
+    )
+    assert rw.flag_results(owner, results) is results
+    assert ["retraction" in result for result in results] == [True, True, True, False, False]
+    assert rw.flag_results(SimpleNamespace(), [{"doi": "10.1234/a"}]) == [{"doi": "10.1234/a"}]

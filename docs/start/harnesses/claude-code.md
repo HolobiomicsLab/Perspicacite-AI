@@ -78,7 +78,7 @@ wins when the two differ.
 | Tools appear but every call fails | The server lost its LLM key or the KB is empty. | Read the `error` field of the result; run `uv run perspicacite -c config.yml keys`. |
 | `401` from `/mcp` after you set `auth.token` | With a token configured, `/mcp` requires it, like `/api/*`. | Add `--header "Authorization: Bearer $PERSPICACITE_AUTH_TOKEN"` to `claude mcp add`, or use the stdio bridge, which sends it itself. |
 
-Slow tools (`build_kb_from_search`, `generate_report` in `deep_research` mode) can run for
+Slow tools (`build_kb_from_search`, `generate_report` in `agentic` mode) can run for
 minutes. Claude Code's default tool timeout is long; if you set `MCP_TOOL_TIMEOUT`, keep it
 above ten minutes.
 

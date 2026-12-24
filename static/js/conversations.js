@@ -138,9 +138,9 @@ async function loadChatFromHistory(item) {
                 • Choose a <strong>Search Mode</strong> below:<br>
                 &nbsp;&nbsp;📚 <strong>Quick Search</strong> — Fast single-query retrieval<br>
                 &nbsp;&nbsp;⚡ <strong>Advanced</strong> — Query rephrasing + hybrid retrieval<br>
-                &nbsp;&nbsp;🔬 <strong>Deep Research</strong> — Multi-cycle iterative deep research<br>
                 &nbsp;&nbsp;🤖 <strong>Agentic</strong> — Intent-based with tool use<br>
-                &nbsp;&nbsp;📖 <strong>Literature Survey</strong> — Systematic field mapping with themes<br><br>
+                &nbsp;&nbsp;📖 <strong>Literature Survey</strong> — Systematic field mapping with themes<br>
+                • For a <strong>deep research</strong>, use your own agent: 🔬 <strong>Deep research…</strong> gives the request to paste<br><br>
                 <strong>Features:</strong><br>
                 • Search your curated KB first, fall back to web search<br>
                 • Create custom KBs from BibTeX files<br>

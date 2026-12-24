@@ -192,6 +192,31 @@
 .modal-cancel { background: #e2e8f0; border: none; color: var(--text-main); }
 .modal-confirm { background: #dc2626; color: white; border: none; }
 .modal-confirm:disabled { opacity: 0.5; cursor: not-allowed; }
+.modal-copy { background: var(--primary); color: white; border: none; }
+
+/* Deep research runs in the user's agent */
+.deep-research-modal { max-width: 560px; }
+.deep-research-modal ol { margin: 0 0 12px 20px; color: var(--text-muted); font-size: 14px; }
+.deep-research-modal textarea {
+    width: 100%;
+    margin-bottom: 12px;
+    padding: 8px;
+    border: 1px solid var(--border-strong);
+    border-radius: 6px;
+    background: var(--bg-card);
+    color: var(--text-main);
+    font: 12px/1.5 monospace;
+    resize: vertical;
+}
+.deep-research-link {
+    padding: 6px 4px;
+    border: none;
+    background: none;
+    color: var(--text-muted);
+    font-size: 12px;
+    cursor: pointer;
+}
+.deep-research-link:hover { color: var(--primary); text-decoration: underline; }
 
 /* ── Build KBs from Zotero modal ─────────────────────────────────────────── */
 .hidden { display: none !important; }

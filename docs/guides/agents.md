@@ -74,12 +74,15 @@ searchable but rarely win against full-text papers on specific questions.
 ### 3. Answer
 
 - **A written, cited answer:** `generate_report(query=..., kb_name=..., mode="advanced")`.
-  Start with `basic` or `advanced`. Use `deep_research`, `agentic`, `literature_survey` or
-  `contradiction` only when the task asks for a survey, a synthesis across many papers or an
-  agreement check: they take several times longer. `max_total_seconds` bounds the whole call in
+  Start with `basic` or `advanced`. Use `agentic`, `literature_survey` or `contradiction` only
+  when the task asks for a survey or an agreement check: they take several times longer. `max_total_seconds` bounds the whole call in
   every mode. A timeout is a failed envelope that retains retrieved `sources`. If
   `truncated=true` and `completion_reason="max_tokens"`, the cited answer reached its output cap
   and its `warnings` describe the cut. Modes: [RAG modes](../concepts/rag-modes.md).
+- **A deep research over several papers:** the agent carries it out itself. The recipe is in the
+  skill (`references/deep-research.md`), in the MCP prompt `deep_research`, and in the answer of
+  `generate_report(mode="deep_research")`, which is off by default on the server.
+  [More](../concepts/rag-modes.md#deep-research-in-your-own-agent).
 - **Raw passages for the agent to reason over:**
   `get_relevant_passages(query=..., kb_name=..., k=8, adaptive=True)`. With `adaptive=True` the
   server rephrases and retries once when the first attempt finds nothing; `attempts` and
@@ -172,7 +175,6 @@ Typical durations from the tool docstrings:
 | `search_literature` | 5 to 15 s, up to about 50 s |
 | `get_paper_content` | under a few seconds from a KB; 5 to 30 s from the network |
 | `generate_report` (`basic`, `advanced`) | 30 to 120 s; 180 s default hard budget |
-| `generate_report` (`deep_research`) | 90 s or more |
 | `add_dois_to_kb` | 5 to 30 s per paper |
 | `build_kb_from_search` | minutes to tens of minutes |
 
@@ -184,7 +186,7 @@ point.
 
 Besides tools, the server exposes MCP resources (`perspicacite://info`, `perspicacite://kbs`,
 `perspicacite://kb/{name}`, `perspicacite://kb/{name}/papers`, `perspicacite://kb/{name}/log`)
-and prompts for common tasks (literature review, comparing two papers, summarizing a KB,
+and prompts for common tasks (deep research, literature review, comparing two papers, summarizing a KB,
 ingesting DOIs, screening a topic). Clients that show resources and prompts let you browse KBs
 without calling a tool.
 

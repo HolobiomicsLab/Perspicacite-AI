@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from perspicacite.rag.harness_research import recipe
+
 
 def _msg(text: str) -> dict[str, Any]:
     return {"role": "user", "content": text}
@@ -41,6 +43,17 @@ def literature_review(
             "Then call `generate_report` with `synthesis_style=\"literature_review\"`. "
             "Cover scope, methods, key findings, gaps, and recommended next reads. "
             "Cite every claim with the paper's DOI."
+        )
+    ]
+
+
+def deep_research(question: str, kb_name: str | None = None) -> list[dict[str, Any]]:
+    """The question, its knowledge base if any, and the recipe to follow."""
+    scope = f"\nStart from the knowledge base `{kb_name}`." if kb_name else ""
+    return [
+        _msg(
+            f"Carry out a deep research on this question: {question}{scope}\n\n"
+            f"Follow this recipe.\n\n{recipe()}"
         )
     ]
 

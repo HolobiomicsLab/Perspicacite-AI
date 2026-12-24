@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Any
 
 from perspicacite.config.paths import guard_session_db_path
-from perspicacite.integrations.retraction_watch import import_report
+from perspicacite.integrations.retraction_watch import flag_results, import_report
 from perspicacite.logging import get_logger
 from perspicacite.pipeline.asb.response import build_asb_response_metadata
 from perspicacite.pipeline.asb.run_ingest import ingest_asb_run as ingest_asb_run_pipeline
@@ -880,7 +880,7 @@ async def search_literature(
         payload: dict[str, Any] = {
             "query": query,
             "total_results": len(results),
-            "papers": results,
+            "papers": flag_results(state, results),
             "warnings": mcp_warnings,
             "errors_by_database": errors_full,
             "original_query": query,
@@ -1240,7 +1240,7 @@ async def get_paper_content(
                 include_sections=include_sections,
             )
             if kb_result is not None:
-                return _json_ok(kb_result)
+                return _json_ok(flag_results(state, [kb_result])[0])
 
         pdf_kwargs: dict[str, Any] = _download_kwargs(state.config)
 
@@ -1275,19 +1275,18 @@ async def get_paper_content(
             if result.references:
                 resp["references_count"] = len(result.references)
                 resp["references"] = result.references
-            return _json_ok(resp)
+            return _json_ok(flag_results(state, [resp])[0])
 
         if is_abstract_only(result.content_type):
-            return _json_ok(
-                {
-                    "doi": doi,
-                    "content_type": CONTENT_TYPE_ABSTRACT,
-                    "content_source": result.content_source,
-                    "abstract": result.abstract,
-                    "attempts": attempts,
-                    "note": "Full text not available; returning abstract only",
-                }
-            )
+            resp = {
+                "doi": doi,
+                "content_type": CONTENT_TYPE_ABSTRACT,
+                "content_source": result.content_source,
+                "abstract": result.abstract,
+                "attempts": attempts,
+                "note": "Full text not available; returning abstract only",
+            }
+            return _json_ok(flag_results(state, [resp])[0])
 
         return _json_error(
             f"Could not retrieve content for DOI: {doi}",
@@ -1696,7 +1695,7 @@ async def search_knowledge_base(
             {
                 "query": query,
                 "kb_name": effective_kb_name,
-                "results": chunks,
+                "results": flag_results(state, chunks),
                 "asb_metadata": asb_md,
             }
         )
@@ -2110,7 +2109,8 @@ async def generate_report(
             "advanced"). One of:
               - "basic": quick single-pass retrieval + synthesis, no rerank.
               - "advanced": screening + rerank with query expansion (default).
-              - "deep_research": deep multi-cycle research with planning + reflection (recommended; "profound" is a deprecated alias that still works).
+              - "deep_research": off by default. The call then returns the recipe with which
+                you carry out the research yourself (``mode_disabled``, ``recipe``).
               - "contradiction": surfaces conflicting evidence across papers
                 (agreement / disagreement / open questions).
               - "agentic": multi-step, intent-driven orchestration — delegates
@@ -2219,6 +2219,15 @@ async def generate_report(
             suggested="deep_research",
         )
         mode = "deep_research"
+
+    from perspicacite.rag import harness_research
+
+    if harness_research.is_off(state.config, mode):
+        return _json_error(
+            harness_research.MESSAGE,
+            mode_disabled=True,
+            recipe=harness_research.recipe(),
+        )
 
     import uuid as _uuid
 
@@ -6204,7 +6213,7 @@ async def web_search(
 
     return _json_ok(
         {
-            "papers": serialised,
+            "papers": flag_results(mcp_state, serialised),
             "warnings": warnings,
             "telemetry_summary": {"by_provider": by_provider},
             "original_query": query,
@@ -6346,29 +6355,25 @@ async def search_by_passage(
             retriever._initialized = True
 
         matches = await search_passages(retriever, text=text, k=k, min_score=min_score)
-
-        return _json_ok(
+        results = [
             {
-                "results": [
-                    {
-                        "chunk_id": m.chunk_id,
-                        "chunk_text": m.chunk_text,
-                        "score": m.score,
-                        "source": {
-                            "doi": m.source.doi,
-                            "title": m.source.title,
-                            "authors": m.source.authors,
-                            "year": m.source.year,
-                            "bibkey": m.source.bibkey,
-                            "source_url": m.source.source_url,
-                            "license_id": m.source.license_id,
-                        },
-                        "kb_name": m.kb_name,
-                    }
-                    for m in matches
-                ]
+                "chunk_id": m.chunk_id,
+                "chunk_text": m.chunk_text,
+                "score": m.score,
+                "source": {
+                    "doi": m.source.doi,
+                    "title": m.source.title,
+                    "authors": m.source.authors,
+                    "year": m.source.year,
+                    "bibkey": m.source.bibkey,
+                    "source_url": m.source.source_url,
+                    "license_id": m.source.license_id,
+                },
+                "kb_name": m.kb_name,
             }
-        )
+            for m in matches
+        ]
+        return _json_ok({"results": flag_results(state, results)})
 
     except ValueError as e:
         return _json_error(str(e))
@@ -6516,20 +6521,21 @@ async def get_relevant_passages(
                 matches = await search_passages(retriever, text=refined, k=k)
                 attempts.append({"query": refined, "hit_count": len(matches)})
 
+        passages = [
+            {
+                "text": m.chunk_text,
+                "source_doi": m.source.doi,
+                "source_url": m.source.source_url,
+                "license_id": m.source.license_id,
+                "score": m.score,
+                "kb_name": m.kb_name,
+            }
+            for m in matches
+        ]
         return _json_ok(
             {
                 "passage_count": len(matches),
-                "passages": [
-                    {
-                        "text": m.chunk_text,
-                        "source_doi": m.source.doi,
-                        "source_url": m.source.source_url,
-                        "license_id": m.source.license_id,
-                        "score": m.score,
-                        "kb_name": m.kb_name,
-                    }
-                    for m in matches
-                ],
+                "passages": flag_results(state, passages),
                 "attempts": attempts,
                 "refined_query": refined,
             }
@@ -6789,7 +6795,7 @@ async def search_fused_passages(
             "bm25_weight": applied_bm25_weight,
             "candidates_per_query": mode.initial_docs,
             "passage_count": len(passages),
-            "passages": passages,
+            "passages": flag_results(state, passages),
         }
         if paper_context_chars:
             paper_results = await assemble_advanced_paper_results(
@@ -6798,7 +6804,7 @@ async def search_fused_passages(
                 collections,
                 require_all_chunks=True,
             )
-            response["papers"] = [
+            papers = [
                 _fused_paper_payload(
                     paper,
                     paper_context_chars,
@@ -6807,6 +6813,7 @@ async def search_fused_passages(
                 )
                 for paper in paper_results
             ]
+            response["papers"] = flag_results(state, papers)
         return _json_ok(response)
     except ValueError as exc:
         return _json_error(str(exc))
@@ -7886,6 +7893,12 @@ def literature_review(
 ) -> list[dict[str, Any]]:
     """Run a literature review on a topic, optionally against a KB."""
     return _prompts.literature_review(topic, kb_name, max_papers)
+
+
+@mcp.prompt()
+def deep_research(question: str, kb_name: str | None = None) -> list[dict[str, Any]]:
+    """Carry out a deep research in your agent, with Perspicacité's search tools."""
+    return _prompts.deep_research(question, kb_name)
 
 
 @mcp.prompt()

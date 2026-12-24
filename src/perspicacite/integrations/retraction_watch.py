@@ -276,6 +276,21 @@ def flag(source: dict[str, Any], known: RetractionList | None) -> bool:
     return notice is not None
 
 
+def flag_results(owner: Any, results: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Attach its notice to each search result an agent will read, and return the results."""
+    known = shared_list(owner)
+    if known is None:
+        return results
+    known.refresh_in_background()
+    for result in results:
+        nested = result.get("source")
+        paper = nested if isinstance(nested, dict) else result
+        notice = known.find(paper.get("doi") or paper.get("source_doi"), paper.get("title"))
+        if notice:
+            result["retraction"] = notice
+    return results
+
+
 def warning_text(flagged: list[dict[str, Any]]) -> str:
     """Block added to an answer by the server. The model neither writes nor sees it.
 

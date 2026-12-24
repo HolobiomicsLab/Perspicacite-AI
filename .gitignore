@@ -111,6 +111,7 @@ packages_to_use/
 !INSTALL_AGENT.md
 !.claude/commands/*.md
 !.claude/skills/**/*.md
+!src/perspicacite/**/*.md
 !LICENSE
 !NOTICE
 !perspicacite_skills.md

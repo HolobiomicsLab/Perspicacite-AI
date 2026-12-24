@@ -845,6 +845,15 @@ class RAGModesConfig(BaseModel):
         )
     )
 
+    deep_research_enabled: bool = Field(
+        default=False,
+        description=(
+            "Let the server run the deep_research mode. Off by default: the caller's agent "
+            "carries out deep research with the search tools and the recipe of the "
+            "perspicacite-mcp skill. Turn it on to reproduce earlier results."
+        ),
+    )
+
     # Profond: Multi-cycle research with planning (from v1).
     # Default 1 cycle — users opt in to deeper research via the
     # per-request override in the composer.

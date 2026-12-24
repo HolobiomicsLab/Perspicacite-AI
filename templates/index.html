@@ -294,11 +294,13 @@
                                 title="Search mode — hover an option for what it does.">
                             <option value="basic" selected title="Fast single-pass retrieval over your KB and the web. Best for one-shot factual lookups.">📚 Quick Search</option>
                             <option value="advanced" title="Query expansion + hybrid BM25/vector retrieval with rerank. Use when keyword and semantic both matter.">⚡ Advanced (Hybrid)</option>
-                            <option value="deep_research" title="Iterates plan → retrieve → reflect up to 3 cycles. For ambiguous or under-specified questions.">🔬 Deep Research</option>
+                            <!-- deep_research_option -->
                             <option value="agentic" title="Classifies the intent, plans tool use, and executes multi-step research (search → curate → synthesize) with full audit trail.">🤖 Perspicacité Agentic</option>
                             <option value="literature_survey" title="Broad search across databases, then clusters retrieved papers into themes and recommends additions to your KB.">📖 Literature Survey</option>
                             <option value="contradiction" title="Highlights agreement / disagreement / open questions across cited papers. Needs ≥3 sources to engage.">⚖️ Contradiction</option>
                         </select>
+                        <button type="button" class="deep-research-link" onclick="showDeepResearchModal()"
+                                title="For a question that needs several papers combined. It runs in your own agent.">🔬 Deep research…</button>
                         <div id="download-cap-control" class="download-cap-control" title="Number of papers retrieved and passed to the answer (also caps full-text download in Agentic mode)">
                             <label>📄 Papers for answer:</label>
                             <input type="range" id="download-cap-slider" min="1" max="10" value="5" oninput="updateDownloadCapDisplay(this.value)">
@@ -340,7 +342,7 @@
     <div id="about-modal" class="modal-overlay">
         <div class="modal">
             <h3>📖 Perspicacité-AI</h3>
-            <p>A local-first, AI-powered scientific literature research assistant. Six RAG modes over your knowledge base with web-search fallback when the KB is insufficient.</p>
+            <p>A local-first, AI-powered scientific literature research assistant. Several RAG modes over your knowledge base with web-search fallback when the KB is insufficient.</p>
             <p><strong>Useful links:</strong></p>
             <ul style="margin: 0 0 12px 18px; padding: 0;">
                 <li><a href="https://github.com/holobiomicslab/Perspicacite-AI" target="_blank" rel="noopener noreferrer">GitHub repository</a></li>
@@ -349,6 +351,24 @@
             </ul>
             <div class="modal-buttons">
                 <button class="modal-cancel" onclick="hideAboutModal()">Close</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Deep research runs in the user's agent: what to do, and the request to paste -->
+    <div id="deep-research-modal" class="modal-overlay">
+        <div class="modal deep-research-modal" role="dialog" aria-labelledby="deep-research-title">
+            <h3 id="deep-research-title">🔬 Deep research runs in your agent</h3>
+            <p>Claude Code, Codex, Vibe or another agent plans the research, searches with Perspicacité, reads the papers, looks for contrary evidence and writes the answer. You can follow it and redirect it at any time.</p>
+            <ol>
+                <li><a href="https://holobiomicslab.github.io/Perspicacite-AI/guides/agents/" target="_blank" rel="noopener noreferrer">Connect your agent to Perspicacité</a>, once.</li>
+                <li>Paste this request into it:</li>
+            </ol>
+            <textarea id="deep-research-request" rows="7" readonly aria-label="Request to paste into your agent"></textarea>
+            <p>Without an agent, use <strong>Advanced</strong> for one question or <strong>Literature Survey</strong> to map a field.</p>
+            <div class="modal-buttons">
+                <button class="modal-cancel" onclick="hideDeepResearchModal()">Close</button>
+                <button class="modal-copy" id="deep-research-copy" onclick="copyDeepResearchRequest()">Copy the request</button>
             </div>
         </div>
     </div>

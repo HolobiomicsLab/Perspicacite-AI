@@ -1,6 +1,6 @@
 ---
 name: perspicacite-mcp
-description: Use when searching the literature or a knowledge base through the Perspicacité MCP server — shaping the query, choosing databases, tool and report mode, reading the result envelope — and when a tool answers llm_failed, a report comes back empty or as an error text, or an extraction comes back empty, so that the answer has to be written from the server's search results.
+description: Use when searching the literature or a knowledge base through the Perspicacité MCP server — shaping the query, choosing databases, tool and report mode, reading the result envelope — when a question needs a deep research over several papers, which you then carry out yourself — and when a tool answers llm_failed, a report comes back empty or as an error text, or an extraction comes back empty, so that the answer has to be written from the server's search results.
 ---
 
 # Goal
@@ -142,11 +142,16 @@ lists). The policy below holds either way; the latencies are those of
 **Default policy — prefer `basic` (standard RAG) or `advanced`.** These two cover
 the large majority of queries at low latency. Use `advanced` as the standing
 default (best single-claim retrieval); drop to `basic` for a fast answer from a
-well-targeted KB. **Escalate to `deep_research`, `agentic`, `literature_survey`,
-or `contradiction` only when the task explicitly asks for it** (e.g. "survey the
-field", "do these papers agree/refute X?", open-ended multi-step research) **or
-genuinely requires multi-paper synthesis or agreement analysis** — those modes
-cost ~3–10× the latency, so do not reach for them by default.
+well-targeted KB. **Use `agentic`, `literature_survey` or `contradiction` only
+when the task explicitly asks for it** (e.g. "survey the field", "do these
+papers agree/refute X?") **or genuinely requires agreement analysis** — those
+modes cost ~3–10× the latency, so do not reach for them by default.
+
+**Deep research is yours to carry out.** When a question splits into several
+parts and needs several papers combined, follow
+[references/deep-research.md](references/deep-research.md) with the search
+tools. Never call `generate_report(mode="deep_research")` for it: the server
+mode is off by default, and slow and costly where it is on.
 
 - `basic` — quick single-pass retrieval + synthesis, no rerank. Lowest latency
   (~12s). Good for a fast factual answer from a well-targeted KB.
@@ -154,9 +159,8 @@ cost ~3–10× the latency, so do not reach for them by default.
   single-claim retrieval mode** in eval (78% stress-bench hit-rate, 93% on hard
   paraphrases, ~34s p50, zero errors). Use this unless you have a specific
   reason not to.
-- `deep_research` — deep multi-cycle research with planning + reflection
-  (`profound` is a deprecated alias). Highest quality for multi-paper synthesis
-  but ~90–120s and benefits from a warm LLM cache. Reserve for genuine surveys.
+- `deep_research` — a recipe you follow, not a server mode (see above). A
+  server that has it off answers `mode_disabled: true` with the same recipe.
 - `contradiction` — surfaces agreement / disagreement / open questions across
   papers. Use for "does the literature support/refute X?" questions.
 - `agentic` — multi-step, intent-driven orchestration with tool use. For
@@ -166,7 +170,7 @@ cost ~3–10× the latency, so do not reach for them by default.
 
 **Mode quick-pick:** specific factual answer → `basic` or `advanced`; best
 recall/quality single claim → `advanced`; agree/refute survey → `contradiction`;
-deep multi-paper synthesis (latency OK) → `deep_research`; open-ended/tooling →
+deep multi-paper synthesis → the deep research recipe; open-ended/tooling →
 `agentic`.
 
 When precision matters, set `screen_method` (`bm25` | `rerank` | `llm`) and a
@@ -258,7 +262,8 @@ ranking — the precision multiplier that makes large skill libraries scale. Pas
 | `extract_*_from_passages` errors instantly | `passages` was stringified/restructured | Pass `result["passages"]` verbatim (§4). |
 | `agentic` / `deep_research` return ERR for every claim | `llm_cache.db` is a 0-byte file | Recreate the `llm_cache` table (see Perspicacité CLAUDE.md Gotcha 5). |
 | A tool answers `llm_failed: true`; on an older server `report` is an error text or empty, an extraction returns `[]`, LLM screening scores everything 0.0 | The server's LLM is unavailable (no credit, bad key, provider outage) | Keep the search tools and do the reasoning yourself (§10). |
-| Very high latency | `deep_research` cold cache, or large `max_papers_to_download` | Prefer `advanced`; cap `max_papers_to_download`; set `max_total_seconds`. |
+| `mode_disabled: true` from `generate_report` | The server's `deep_research` mode is off, as intended | Follow the `recipe` of the answer, the same text as `references/deep-research.md`. |
+| Very high latency | Large `max_papers_to_download`, or a server that still runs `deep_research` | Prefer `advanced`; cap `max_papers_to_download`; set `max_total_seconds`. |
 | Low recall from some papers | They're abstract-only (one chunk) | Expected; full-text papers dominate ranked results (§5). |
 
 To localise a retrieval miss: try the same query in `basic` (pure vector) vs
@@ -360,7 +365,9 @@ knowledge bases cannot be searched for now.
 A report mode is retrieval followed by reasoning. Do the same retrieval with
 the search tools and the same reasoning yourself. Read
 [references/harness-side-modes.md](references/harness-side-modes.md) for the
-steps and constants of the mode before you start; the summary below only tells
+steps and constants of the mode before you start, and
+[references/deep-research.md](references/deep-research.md) for a deep research;
+the summary below only tells
 you which recipe to open.
 
 | Mode | Retrieval you run | Reasoning you do |
@@ -368,7 +375,7 @@ you which recipe to open.
 | `basic` | one query | answer from the top passages |
 | `advanced` | the question plus three rephrasings, fused; then more of each kept paper | answer from what you read |
 | `contradiction` | 25 passages, grouped by paper | claims per paper, then agree / disagree / open |
-| `deep_research` | a plan of sub-questions, each retrieved, with a literature search where the KB falls short | findings per step, then a synthesis |
+| `deep_research` | a plan of sub-questions, each retrieved, with a literature search where the KB falls short, then a search for contrary evidence | an evidence table, checked, then a synthesis |
 | `literature_survey` | a broad `search_literature` over several databases | themes from the abstracts, then papers to read |
 | `agentic` | whatever the plan needs | plan, act, summarise per paper, replan |
 | `extract_*_from_passages` | the passages you already hold | the same structured list, written by you |

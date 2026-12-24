@@ -24,7 +24,7 @@ uv run perspicacite -c config.yml query "What methods are used for diamond magne
   --kb my-kb --mode basic
 ```
 
-The CLI accepts `basic`, `advanced`, `deep_research` and `contradiction`. Use the web app, the
+The CLI accepts `basic`, `advanced` and `contradiction`. Use the web app, the
 REST API or MCP for `agentic` and `literature_survey`.
 
 ## From the REST API
@@ -45,13 +45,13 @@ is set, add `-H "Authorization: Bearer $PERSPICACITE_AUTH_TOKEN"`. Endpoints:
 |---|---|---|---|
 | `basic` | One retrieval pass (BM25 + vector) and one synthesis call. | A quick factual answer from a focused KB. | Lowest |
 | `advanced` | Query expansion, hybrid retrieval with WRRF fusion, reranking. | The default for most questions; best single-claim retrieval. | Low |
-| `deep_research` | Up to three retrieval and synthesis cycles with planning and reflection. `profound` is an alias. | Questions that need several papers combined. | High |
 | `agentic` | An agent classifies the intent, plans, and calls tools, including live literature search. | Open-ended or multi-step questions that may need papers outside the KB. | High |
 | `literature_survey` | Broad search, theme clustering and paper recommendations. | Mapping a field. Not tuned for finding one specific paper. | Highest |
 | `contradiction` | Groups claims across papers into agreement, disagreement and open questions. Needs three or more papers; with fewer it returns a normal answer and a note. | "Does the literature support X?" | Medium |
 
-Start with `basic` or `advanced`. Move to the other modes when the question asks for a survey,
-a synthesis across many papers or an agreement check. A seventh mode, `reasoning`, works over a
+Start with `basic` or `advanced`. Move to the other modes when the question asks for a survey
+or an agreement check. For a synthesis across many papers, use
+[deep research in your own agent](../concepts/rag-modes.md#deep-research-in-your-own-agent). A seventh mode, `reasoning`, works over a
 claim graph and needs the `indicium` package (`uv pip install indicium-standard indicium-adapters`).
 
 Details and per-mode settings: [RAG modes](../concepts/rag-modes.md).

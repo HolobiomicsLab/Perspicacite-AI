@@ -41,6 +41,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Deep research runs in the caller's agent. The server mode `deep_research` (alias `profound`) is
+  off by default and leaves the web menu; `rag_modes.deep_research_enabled: true` turns it on
+  again, for example to reproduce earlier results. The recipe is in the `perspicacite-mcp` skill
+  (`references/deep-research.md`), in the new MCP prompt `deep_research`, and in the answer of
+  `generate_report(mode="deep_research")`. The web app gives the request to paste into the agent.
+- The search tools of the MCP server (`search_knowledge_base`, `search_by_passage`,
+  `get_relevant_passages`, `search_fused_passages`, `search_literature`, `web_search`,
+  `get_paper_content`) add a `retraction` field to a source that was retracted or is under an
+  expression of concern, so that an agent that writes the answer itself sees it.
 - `generate_report` applies `max_total_seconds` to every mode; `basic` and `advanced` now
   default to a 180-second whole-report budget. Their final-answer cap is the shared
   `rag_modes.final_answer_max_tokens` setting, raised from 2,000 to 4,000 tokens by default.

@@ -552,7 +552,10 @@ def list_kb(ctx: click.Context, as_json: bool) -> None:
     "-m",
     type=click.Choice(["basic", "advanced", "deep_research", "profound", "contradiction"]),
     default="basic",
-    help="RAG mode. agentic + literature_survey aren't supported by the CLI ask path.",
+    help=(
+        "RAG mode. agentic + literature_survey aren't supported by the CLI ask path. "
+        "deep_research is off by default: it runs in your own agent."
+    ),
 )
 @click.option(
     "--provider",
@@ -732,6 +735,12 @@ async def _run_query(
 ) -> None:
     """Run a RAG query and print the answer + sources to stdout."""
     from perspicacite.models.rag import RAGMode, RAGRequest
+    from perspicacite.rag import harness_research
+
+    if harness_research.is_off(config, mode):
+        click.echo(f"\n{harness_research.MESSAGE}", err=True)
+        sys.exit(1)
+
     from perspicacite.web.state import AppState
 
     state = AppState()
