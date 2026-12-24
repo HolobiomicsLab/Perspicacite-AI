@@ -270,12 +270,15 @@ def flag(source: dict[str, Any], known: RetractionList | None) -> bool:
 
 
 def warning_text(flagged: list[dict[str, Any]]) -> str:
-    """Block added to an answer by the server. The model neither writes nor sees it."""
+    """Block added to an answer by the server. The model neither writes nor sees it.
+
+    Bold, a list and links only: the web page has its own small Markdown reader.
+    """
     lines = []
     for source in flagged:
         notice = source["retraction"]
         when = f", {notice['date']}" if notice.get("date") else ""
-        line = f"> - **{_LABELS[notice['kind']]}**{when}: {_plain(source.get('title'))}"
+        line = f"- **{_LABELS[notice['kind']]}**{when}: {_plain(source.get('title'))}"
         if notice["match"] == "title":
             line += " (same title, to be checked: it may be another version of the paper)"
         if notice.get("corrected"):
@@ -283,9 +286,8 @@ def warning_text(flagged: list[dict[str, Any]]) -> str:
         if notice.get("notice_doi"):
             line += f". [Notice](https://doi.org/{notice['notice_doi']})"
         lines.append(line)
-    return "> ⚠️ **Check these sources before relying on this answer** (Retraction Watch)\n>\n" + (
-        "\n".join(lines)
-    )
+    head = "⚠️ **Check these sources before relying on this answer** (Retraction Watch)"
+    return "\n".join([head, "", *lines])
 
 
 def warn(response: RAGResponse, known: RetractionList | None) -> RAGResponse:
@@ -302,9 +304,9 @@ def warn(response: RAGResponse, known: RetractionList | None) -> RAGResponse:
 
 
 def _plain(title: str | None) -> str:
-    """Title on one line, without characters that Markdown or HTML would interpret."""
-    text = re.sub(r"\s+", " ", re.sub(r"<[^>]*>", "", title or "Untitled source")).strip()
-    return re.sub(r"([\\`*_\[\]<>|])", r"\\\1", text)
+    """Title on one line, without the characters that would make markup or a link."""
+    text = re.sub(r"<[^>]*>|[`*<>|\\]", "", title or "Untitled source")
+    return re.sub(r"\s+", " ", text).replace("[", "(").replace("]", ")").strip()
 
 
 async def with_warnings(

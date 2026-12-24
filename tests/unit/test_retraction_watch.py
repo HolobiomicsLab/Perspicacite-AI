@@ -182,7 +182,7 @@ async def test_the_warning_opens_the_answer_when_sources_come_first(known):
     ]
     shown = await run(events, listed)
     answer = text(shown)
-    assert answer.startswith("> ⚠️ **Check these sources") and answer.endswith("\n\nAnswer.")
+    assert answer.startswith("⚠️ **Check these sources") and answer.endswith("\n\nAnswer.")
     assert answer.count("**Retracted**, 2010-02-06") == 1
     flagged = [json.loads(e.data)["retraction"] for e in shown if e.event == "source"]
     assert [bool(f) for f in flagged] == [True, True, False]
@@ -191,8 +191,8 @@ async def test_the_warning_opens_the_answer_when_sources_come_first(known):
 async def test_the_warning_closes_the_answer_when_sources_come_after(known):
     listed = known(row("Retraction", "2/6/2010"))
     shown = await run([StreamEvent.content("Answer."), source(), DONE], listed)
-    assert text(shown).startswith("Answer.\n\n> ⚠️") and shown[-1].event == "done"
-    assert "> ⚠️" in text(await run([StreamEvent.content("Answer."), source()], listed))
+    assert text(shown).startswith("Answer.\n\n⚠️") and shown[-1].event == "done"
+    assert "⚠️" in text(await run([StreamEvent.content("Answer."), source()], listed))
 
 
 async def test_a_stream_without_notice_or_list_is_unchanged(known):
@@ -205,7 +205,8 @@ def test_a_title_cannot_inject_markup(known):
     listed = known(row("Retraction", "2/6/2010"))
     flagged = {"title": "<b>x</b>\n# [Click](http://evil)", "retraction": listed.find("10.1234/a")}
     block = rw.warning_text([flagged])
-    assert "<b>" not in block and r"\[Click\]" in block and len(block.splitlines()) == 3
+    assert "<b>" not in block and "x # (Click)(http://evil)" in block
+    assert len(block.splitlines()) == 3
 
 
 def test_a_title_match_and_a_later_correction_are_explained(known):
