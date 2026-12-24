@@ -66,9 +66,9 @@ looks for contrary evidence.
 5. **Close** the sub-question: settled, partly settled or open, and what is
    missing.
 
-Do not open the same paper twice: copy what you need the first time. To check
-one sentence of a paper held in a knowledge base, use
-`get_relevant_passages(query, kb_name, paper_doi=...)`.
+Do not make the same search twice, nor open the same paper twice: copy what you
+need the first time. To check one sentence of a paper held in a knowledge base,
+use `get_relevant_passages(query, kb_name, paper_doi=..., k=3)`.
 
 Sub-questions are independent. If your harness has subagents, give each one a
 single sub-question, the knowledge base names, the row format and its share of
