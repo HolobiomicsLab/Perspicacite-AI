@@ -61,6 +61,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   dictionary as well.
 - arXiv papers found by Valency carry the DOI that arXiv registers, so that they can be merged with
   the same paper from another database, opened, and added to a knowledge base.
+- In the text of a PMC article, section titles and table cells are separated from what follows:
+  "12" and "34" in two cells no longer read "1234". Articles already in `data/papers` or in a
+  knowledge base keep their former text until they are fetched again.
 - A formula of an arXiv HTML page is read once, as LaTeX, instead of twice.
 - `suggest_databases` recommends only databases that this server can search. It no longer names
   `crossref`, which no search provider answers.

@@ -176,3 +176,19 @@ async def test_plain_text_cached_by_an_earlier_version_is_checked_again(tmp_path
     text, _ = await _fetch(client)
 
     assert text is not None and "JOURNAL INFORMATION" not in text
+
+
+def test_titles_and_table_cells_are_not_glued_to_what_follows():
+    from perspicacite.pipeline.download import pmc
+
+    xml = (
+        "<article><body><sec><label>2</label><title>Annotation</title><p>The number of analytes was "
+        "similar.</p><table-wrap><label>Table 1</label><caption><title>Rates</title><p>By lab.</p>"
+        "</caption><table><tr><th>Lab</th><th>Found</th><th>Missed</th></tr><tr><td>A</td><td>12</td>"
+        "<td>34</td></tr></table></table-wrap><p>" + "More text here. " * 20 + "</p></sec></body></article>"
+    )
+    text = pmc._extract_text_from_xml(xml.encode())
+    assert "Annotation\n\nThe number of analytes" in text
+    assert "Rates\n\nBy lab." in text
+    assert "Lab | Found | Missed\nA | 12 | 34" in text
+    assert "1234" not in text and "2\n\nAnnotation" in text

@@ -190,12 +190,17 @@ def _extract_text_from_xml(xml_bytes: bytes) -> str | None:
             _walk(child)
             if child.tail:
                 pieces.append(child.tail)
-        if tag in ("p", "sec", "section"):
+        if tag in ("title", "p", "sec", "section"):
             pieces.append("\n\n")
+        elif tag in ("td", "th"):
+            pieces.append(" | ")
+        elif tag == "tr":
+            pieces.append("\n")
 
     _walk(body)
     import re
     text = "".join(pieces).strip()
+    text = re.sub(r"(?: \| *)+\n", "\n", text)
     text = re.sub(r"\n{3,}", "\n\n", text)
     text = re.sub(r" {2,}", " ", text)
     return text if len(text) > 200 else None
