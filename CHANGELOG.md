@@ -128,9 +128,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ignored.
 - `get_relevant_passages` and `search_by_passage` failed on every call that named several knowledge
   bases.
-- These two tools, `search_fused_passages`, and `search_knowledge_base` over several knowledge
-  bases, embed the query with the model the knowledge base was indexed with. They failed on a
-  knowledge base made with another model than the server's.
+- A knowledge base made with another embedding model than the server's can be read again: these two
+  tools, `search_fused_passages`, `search_knowledge_base` over several knowledge bases, and the
+  reports of every mode embed the question with the model of the knowledge base. They failed with a
+  dimension error. The agentic chat of the web page still uses the server's model.
 - Elsevier full texts are read whole. Each paragraph used to stop at its first citation,
   italic or subscript, which lost half to four fifths of the text of the articles measured.
   Knowledge bases that already hold such papers keep the cut text until those papers are

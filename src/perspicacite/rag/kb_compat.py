@@ -18,9 +18,13 @@ The three KB-creation sites that adopt this check:
 The check is best-effort: when either the existing KB or the current
 embedding service can't report its model name (e.g. test stubs),
 the check silently skips rather than producing a spurious error.
+
+Reading a KB does not need the server's model: :func:`provider_for_kb` loads
+the one the KB was indexed with.
 """
 from __future__ import annotations
 
+from functools import lru_cache
 from typing import Any
 
 
@@ -95,3 +99,42 @@ def check_embedding_compat_for_ingest(
             existing_model=existing,
             attempted_model=attempted,
         )
+
+
+@lru_cache(maxsize=2)
+def _load_provider(model_name: str) -> Any:
+    """Load an embedding model that is not the server's own, and keep it loaded."""
+    from perspicacite.llm.embeddings import create_embedding_provider
+
+    return create_embedding_provider(model_name, use_local_fallback=False)
+
+
+def provider_for_kb(kb_meta: Any, default: Any) -> Any:
+    """Return the provider of the model a KB was indexed with.
+
+    Chroma refuses a query embedded with another model when the dimensions
+    differ. ``default``, the server's own provider, is reused when it matches,
+    and when the KB or the provider does not say its model.
+    """
+    from perspicacite.retrieval.multi_kb import canonical_embedding_fingerprint
+
+    wanted = _model_name(getattr(kb_meta, "embedding_model", None))
+    served = _model_name(getattr(default, "model_name", None))
+    if not wanted or not served:
+        return default
+    if canonical_embedding_fingerprint(wanted) == canonical_embedding_fingerprint(served):
+        return default
+    return _load_provider(canonical_embedding_fingerprint(wanted))
+
+
+def _model_name(value: Any) -> str | None:
+    """Return a model name without its routing prefix, or None when it is not a name."""
+    return value.removeprefix("st:").strip() or None if isinstance(value, str) else None
+
+
+async def provider_for_request(request: Any, session_store: Any, default: Any) -> Any:
+    """Return the provider for the KBs of a report request, which share one model."""
+    names = getattr(request, "kb_names", None) or [getattr(request, "kb_name", None)]
+    if session_store is None or not names[0]:
+        return default
+    return provider_for_kb(await session_store.get_kb_metadata(names[0]), default)

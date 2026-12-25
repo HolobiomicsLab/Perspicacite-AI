@@ -8,10 +8,14 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from perspicacite.config.schema import Config
 from perspicacite.mcp import server as mcp_server
 from perspicacite.models.documents import ChunkMetadata, DocumentChunk
 from perspicacite.models.search import RetrievedChunk, SearchFilters
+from perspicacite.rag import kb_compat
 from perspicacite.rag.dynamic_kb import DynamicKnowledgeBase, KnowledgeBaseConfig
+from perspicacite.rag.engine import RAGEngine
+from perspicacite.rag.modes.agentic import AgenticRAGMode
 from perspicacite.retrieval.chroma_store import _filters_to_where
 from perspicacite.retrieval.multi_kb import MultiKBRetriever
 from perspicacite.retrieval.passage_search import best_passages
@@ -164,7 +168,7 @@ async def test_a_paper_that_is_not_there_is_an_error_not_an_empty_answer(state):
 
 async def test_a_kb_is_searched_with_the_model_it_was_indexed_with(state, monkeypatch):
     own = _embedder(SMALL)
-    monkeypatch.setattr(mcp_server, "_other_embedding_provider", lambda name: {SMALL: own}[name])
+    monkeypatch.setattr(kb_compat, "_load_provider", lambda name: {SMALL: own}[name])
 
     assert await _passages(kb_name="small") == ["s1"]
     own.embed_query.assert_awaited_once()
@@ -175,3 +179,40 @@ async def test_a_passage_names_its_paper(state):
     answer = json.loads(await mcp_server.get_relevant_passages(query="q", kb_name="x"))
 
     assert answer["passages"][0]["title"] == "T"
+
+
+# ── the model of a KB, in the reports too ─────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "stored", [LARGE, f"{LARGE}|{SMALL}", f"st:{LARGE}", f"{LARGE}+code:x", "", None]
+)
+def test_the_servers_model_serves_the_kbs_it_indexed(stored, monkeypatch):
+    monkeypatch.setattr(kb_compat, "_load_provider", MagicMock(side_effect=AssertionError))
+    server = _embedder()
+
+    assert kb_compat.provider_for_kb(SimpleNamespace(embedding_model=stored), server) is server
+
+
+async def test_a_report_uses_the_model_of_its_kb(state, monkeypatch):
+    own = _embedder(SMALL)
+    monkeypatch.setattr(kb_compat, "_load_provider", lambda name: {SMALL: own}[name])
+    engine = RAGEngine(
+        MagicMock(), MagicMock(), state.embedding_provider, MagicMock(), Config(),
+        session_store=state.session_store,
+    )
+
+    for kb, provider in (("small", own), ("x", state.embedding_provider)):
+        request = SimpleNamespace(kb_name=kb, kb_names=None)
+        assert await engine._provider_for(request) is provider
+
+
+def test_the_agentic_mode_does_not_keep_the_model_of_another_kb():
+    mode, first, second = AgenticRAGMode(Config()), _embedder(SMALL), _embedder()
+    made = [
+        mode._get_orchestrator(MagicMock(), MagicMock(), provider, MagicMock())
+        for provider in (first, second, second)
+    ]
+
+    assert [m.embeddings for m in made] == [first, second, second]
+    assert made[1] is made[2]

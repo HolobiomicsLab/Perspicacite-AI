@@ -31,7 +31,6 @@ import json
 import re
 import uuid
 from collections.abc import Awaitable
-from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -53,6 +52,7 @@ from perspicacite.pipeline.asb.collection_ingest import (
     ingest_asb_skill_collection,
 )
 from perspicacite.pipeline.asb.edam_filter import edam_pre_filter
+from perspicacite.rag.kb_compat import provider_for_kb
 from perspicacite.rag.paper_metadata_codec import decode_paper_metadata_json
 
 logger = get_logger("perspicacite.mcp.server")
@@ -1096,27 +1096,6 @@ def _paper_id_for_doi(rows: list[dict[str, Any]], doi: str) -> str | None:
     return None
 
 
-@lru_cache(maxsize=2)
-def _other_embedding_provider(model_name: str) -> Any:
-    """Load an embedding model that is not the server's own, and keep it loaded."""
-    from perspicacite.llm.embeddings import create_embedding_provider
-
-    return create_embedding_provider(model_name, use_local_fallback=False)
-
-
-def _kb_embedding_provider(state: Any, kb_meta: Any) -> Any:
-    """Return the provider of the model a KB was indexed with.
-
-    A query embedded with another model is refused by Chroma when the dimensions
-    differ. The server's own provider is reused when it matches. A legacy
-    composite name ("text-embedding-3-small|all-MiniLM-L6-v2") counts as its first model.
-    """
-    model_name = kb_meta.embedding_model.split("|")[0].strip()
-    if model_name.removeprefix("st:") == str(state.embedding_provider.model_name).removeprefix("st:"):
-        return state.embedding_provider
-    return _other_embedding_provider(model_name)
-
-
 async def _passage_retriever(state: Any, names: list[str]) -> Any:
     """Return a retriever over the named KBs. Raises ``ValueError`` when one is unknown."""
     from perspicacite.models.kb import chroma_collection_name_for_kb
@@ -1129,7 +1108,7 @@ async def _passage_retriever(state: Any, names: list[str]) -> Any:
             raise ValueError(f"Knowledge base '{name}' not found")
     if len(names) > 1 and (problem := check_embedding_compat(metas)):
         raise ValueError(problem)
-    embedding = _kb_embedding_provider(state, metas[0])
+    embedding = provider_for_kb(metas[0], state.embedding_provider)
     if len(names) > 1:
         return MultiKBRetriever(state.vector_store, embedding, metas)
     kb = DynamicKnowledgeBase(
@@ -1754,7 +1733,7 @@ async def search_knowledge_base(
 
             retr = MultiKBRetriever(
                 vector_store=state.vector_store,
-                embedding_service=_kb_embedding_provider(state, metas[0]),
+                embedding_service=provider_for_kb(metas[0], state.embedding_provider),
                 kb_metas=metas,
             )
             results = await retr.search(query, top_k=top_k)
@@ -1804,7 +1783,7 @@ async def search_knowledge_base(
         if not kb_meta:
             return _json_error(f"Knowledge base '{effective_kb_name}' not found")
 
-        _kb_embedding = _kb_embedding_provider(state, kb_meta)
+        _kb_embedding = provider_for_kb(kb_meta, state.embedding_provider)
         dkb = DynamicKnowledgeBase(
             state.vector_store,
             _kb_embedding,
@@ -6981,8 +6960,8 @@ async def search_fused_passages(
         documents = await mode._wrrf_retrieval(
             queries=queries,
             vector_store=state.vector_store,
-            embedding_provider=_kb_embedding_provider(
-                state, await state.session_store.get_kb_metadata(names[0])
+            embedding_provider=provider_for_kb(
+                await state.session_store.get_kb_metadata(names[0]), state.embedding_provider
             ),
             kb_name=collections[0],
             collection_names=collections,

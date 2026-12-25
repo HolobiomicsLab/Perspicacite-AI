@@ -83,6 +83,7 @@ class AgenticRAGMode(BaseRAGMode):
     def __init__(self, config: Any):
         super().__init__(config)
         self._orchestrator = None
+        self._built_for: Any = None  # embedding provider of ``_orchestrator``
         self._config = config
 
         # Extract settings for backward compatibility
@@ -106,8 +107,8 @@ class AgenticRAGMode(BaseRAGMode):
         embedding_provider: Any,
         tools: Any,
     ) -> "AgenticOrchestrator":
-        """Lazy initialization of the underlying orchestrator."""
-        if self._orchestrator is None:
+        """Return the orchestrator, built again when the KB needs another embedding model."""
+        if self._orchestrator is None or self._built_for not in (None, embedding_provider):
             from perspicacite.rag.agentic import AgenticOrchestrator
 
             # Create LLM adapter if needed
@@ -128,6 +129,7 @@ class AgenticRAGMode(BaseRAGMode):
                 ),
                 config=self._config,
             )
+            self._built_for = embedding_provider
         return self._orchestrator
 
     def _build_kb_metas_for_request(self, request: RAGRequest) -> list:

@@ -14,6 +14,7 @@ from perspicacite.models.rag import RAGMode, RAGRequest, RAGResponse, StreamEven
 from perspicacite.provenance.collector import ProvenanceCollector
 from perspicacite.provenance.context import collecting
 from perspicacite.rag import harness_research
+from perspicacite.rag.kb_compat import provider_for_request
 from perspicacite.rag.modes import (
     AdvancedRAGMode,
     AgenticRAGMode,
@@ -61,6 +62,7 @@ class RAGEngine:
         self.llm_client = llm_client
         self.vector_store = vector_store
         self.embedding_provider = embedding_provider
+        self.session_store = session_store
         kb_config = config.knowledge_base
         configure_embedding_bounds(
             self.embedding_provider,
@@ -94,6 +96,12 @@ class RAGEngine:
             RAGMode.CONTRADICTION: ContradictionRAGMode(config),
             RAGMode.REASONING: reasoning_mode,
         }
+
+    async def _provider_for(self, request: RAGRequest) -> Any:
+        """Return the embedding provider of the model the request's KB was indexed with."""
+        return await provider_for_request(
+            request, getattr(self, "session_store", None), self.embedding_provider
+        )
 
     async def query(
         self,
@@ -134,7 +142,7 @@ class RAGEngine:
                     request=request,
                     llm=self.llm_client,
                     vector_store=self.vector_store,
-                    embedding_provider=self.embedding_provider,
+                    embedding_provider=await self._provider_for(request),
                     tools=self.tool_registry,
                 )
 
@@ -214,7 +222,7 @@ class RAGEngine:
                 request=request,
                 llm=self.llm_client,
                 vector_store=self.vector_store,
-                embedding_provider=self.embedding_provider,
+                embedding_provider=await self._provider_for(request),
                 tools=self.tool_registry,
             )
             async for event in retraction_watch.with_warnings(events, self._retraction_list()):
