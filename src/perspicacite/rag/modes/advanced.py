@@ -388,7 +388,7 @@ EVIDENCE EPISTEMICS: Only conclude a claim is REFUTED when a retrieved paper EXP
             request.refined_query = refined  # type: ignore[misc]
         scope = await resolve_paper_scope_for_query(
             retrieval_query,
-            kb_collection,
+            collection_names,
             vector_store,
             max_papers_override=getattr(request, "max_papers_retrieval", None),
         )
@@ -664,7 +664,7 @@ Sources:
             )
         scope = await resolve_paper_scope_for_query(
             retrieval_query,
-            kb_collection,
+            collection_names,
             vector_store,
             max_papers_override=getattr(request, "max_papers_retrieval", None),
         )

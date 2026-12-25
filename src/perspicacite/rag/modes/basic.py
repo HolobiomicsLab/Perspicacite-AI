@@ -356,7 +356,6 @@ class BasicRAGMode(BaseRAGMode):
         )
 
         dkb = self._build_kb_retriever(request, vector_store, embedding_provider)
-        collection = dkb.collection_name
         retrieval_query, refined = await compute_retrieval_query(request, llm)
         if refined:
             request.refined_query = refined  # type: ignore[misc]
@@ -375,7 +374,7 @@ class BasicRAGMode(BaseRAGMode):
 
         scope = await resolve_paper_scope_for_query(
             retrieval_query,
-            collection,
+            self._searched_collections(request),
             vector_store,
             max_papers_override=getattr(request, "max_papers_retrieval", None),
         )
@@ -576,7 +575,6 @@ class BasicRAGMode(BaseRAGMode):
         yield StreamEvent.status("Basic RAG: Retrieving documents...")
 
         dkb = self._build_kb_retriever(request, vector_store, embedding_provider)
-        collection = dkb.collection_name
         retrieval_query, refined = await compute_retrieval_query(request, llm)
         if refined:
             request.refined_query = refined  # type: ignore[misc]
@@ -611,7 +609,7 @@ class BasicRAGMode(BaseRAGMode):
 
         scope = await resolve_paper_scope_for_query(
             retrieval_query,
-            collection,
+            self._searched_collections(request),
             vector_store,
             max_papers_override=getattr(request, "max_papers_retrieval", None),
         )

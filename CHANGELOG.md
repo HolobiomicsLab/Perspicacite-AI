@@ -58,8 +58,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The `basic` and `advanced` modes show the model the passages that answer the question. They chose a
   paper for its best passage, then read only the first 4,000 or 12,000 characters of it. They now
-  read its start and its best passages, within 8,000 and 12,000 characters. On 150 precise
-  questions, `basic` answers 35 % instead of 10 %, and `advanced` 59 % instead of 37 %.
+  read its record, its abstract and its best passages, within 8,000 and 12,000 characters. On 150
+  precise questions, `basic` answers 39 % instead of 10 %, and `advanced` 63 % instead of 37 %.
+  `search_fused_passages` with `paper_context_chars` returns the same text.
 - The `contradiction` mode reads up to two whole passages of each paper. It read the first 600
   characters of one passage, about a tenth of it. On the 188 judged claims of the SciFact
   development set, 80 % of the verdicts are right instead of 65 %, with Mistral Flash.
@@ -132,7 +133,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - A question that names a paper, by its title in quotes or its DOI, no longer stops `basic` and
-  `advanced` with an error when the search did not return that paper.
+  `advanced` with an error when the search did not return that paper. The paper is looked up in the
+  knowledge bases that are searched.
+- With several knowledge bases, `basic` reads a paper in the one that holds most of its text. It
+  could read the abstract kept in one and miss the full text kept in another.
 - `get_relevant_passages(paper_doi=...)` searches that paper only. The argument was accepted and
   ignored.
 - `get_relevant_passages` and `search_by_passage` failed on every call that named several knowledge

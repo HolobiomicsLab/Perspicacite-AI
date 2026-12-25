@@ -3,169 +3,285 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from typing import Any
 
 import pytest
 
 from perspicacite.config.schema import Config
 from perspicacite.models.documents import ChunkMetadata, DocumentChunk
+from perspicacite.models.kb import chroma_collection_name_for_kb
 from perspicacite.models.rag import RAGRequest
 from perspicacite.models.search import RetrievedChunk
-from perspicacite.rag.dynamic_kb import DynamicKnowledgeBase, KnowledgeBaseConfig
-from perspicacite.rag.modes.advanced import AdvancedRAGMode, assemble_advanced_paper_results
+from perspicacite.rag.modes import basic
+from perspicacite.rag.modes.advanced import AdvancedRAGMode
 from perspicacite.rag.modes.basic import BasicRAGMode
-from perspicacite.rag.query_scope import PaperScopeResult
-from perspicacite.rag.reading import START_CHARS, add_best_passages, text_to_read
-from perspicacite.rag.utils import format_paper_results_for_prompt
+from perspicacite.rag.reading import ABSTRACT_CHARS, RECORD_CHARS, START_CHARS, text_to_read
+from perspicacite.retrieval.multi_kb import MultiKBRetriever
 
-LONG = "Abstract. " + "x" * 50_000 + " The yield is 42.7 %."
+ANSWER = "The yield is 42.7 %."
 
 
-def _chunk(index: int, text: str, score: float, section: str | None = None) -> RetrievedChunk:
-    metadata = ChunkMetadata(paper_id="10.1/a", chunk_index=index, section=section)
-    chunk = DocumentChunk(id=f"10.1/a-{index}-{section}", text=text, metadata=metadata)
+def _words(tag: str, count: int = 700) -> str:
+    return " ".join(f"{tag}-{n}" for n in range(count))
+
+
+def _hit(
+    index: int, text: str, score: float, section: str | None = None, paper: str = "10.1/a"
+) -> RetrievedChunk:
+    metadata = ChunkMetadata(
+        paper_id=paper, chunk_index=index, section=section, title=f"Title of {paper}", doi=paper
+    )
+    chunk = DocumentChunk(id=f"{paper}-{index}-{section}", text=text, metadata=metadata)
     return RetrievedChunk(chunk=chunk, score=score)
 
 
-def _store(*hits: RetrievedChunk) -> MagicMock:
-    return MagicMock(search=AsyncMock(return_value=list(hits)))
+BODY = [_hit(n + 2, _words(f"body{n}"), 0.3 - n / 100) for n in range(6)]
+RECORD = _hit(0, "Title: A\nAuthors: X", 0.95, "metadata")
+ABSTRACT = _hit(1, "Short abstract.", 0.5, "abstract")
 
 
-def _paper(**fields) -> dict:
-    return {"paper_id": "10.1/a", "title": "A", "full_text": LONG, **fields}
+class _Store:
+    """Knowledge bases in memory, ranked by the score given to each passage."""
+
+    def __init__(self, broken: str | None = None, **kbs: list[RetrievedChunk]) -> None:
+        self.kbs = {chroma_collection_name_for_kb(name): hits for name, hits in kbs.items()}
+        self.broken = chroma_collection_name_for_kb(broken) if broken else None
+
+    async def search(self, collection, query_embedding, top_k=10, filters=None):
+        if collection == self.broken:
+            raise RuntimeError("lost index")
+        only = filters.paper_ids if filters else None
+        hits = [
+            hit.model_copy()
+            for hit in self.kbs[collection]
+            if not only or hit.chunk.metadata.paper_id in only
+        ]
+        return sorted(hits, key=lambda hit: -hit.score)[:top_k]
+
+    async def get_chunks_by_paper_ids(self, collection, paper_ids):
+        chunks = [hit.chunk for hit in self.kbs[collection]]
+        return sorted(
+            (chunk for chunk in chunks if chunk.metadata.paper_id in paper_ids),
+            key=lambda chunk: (chunk.metadata.paper_id, chunk.metadata.chunk_index),
+        )
+
+    async def list_paper_metadata(self, collection):
+        rows = {hit.chunk.metadata.paper_id: hit.chunk.metadata for hit in self.kbs[collection]}
+        return [{"paper_id": pid, "title": m.title, "doi": m.doi} for pid, m in rows.items()]
+
+    async def peek_paper_metadata_row(self, collection, paper_id):
+        rows = await self.list_paper_metadata(collection)
+        return next((row for row in rows if row["paper_id"] == paper_id), None)
 
 
-def test_a_short_paper_or_one_without_passages_is_read_from_its_start():
-    assert text_to_read({"full_text": "short", "passages": [(3, "p")]}, 100) == "short"
-    assert text_to_read(_paper(), 100) == LONG[:100]
-    assert text_to_read({}, 100) == ""
+class _Embedder:
+    model_name = "m"
+
+    async def embed_query(self, texts):
+        return [[1.0]]
 
 
-def test_the_passages_follow_the_start_in_the_order_of_the_paper():
-    paper = _paper(passages=[(9, "best"), (4, "second")])
+class _Llm:
+    def __init__(self) -> None:
+        self.prompts: list[str] = []
 
-    assert text_to_read(paper, 8000) == LONG[:START_CHARS] + "\n[...]\nsecond\n[...]\nbest"
+    async def complete(self, messages, **_):
+        self.prompts.append(messages[-1]["content"])
+        return "ok"
+
+    async def stream(self, messages, **_):
+        self.prompts.append(messages[-1]["content"])
+        yield "ok"
 
 
-def test_the_best_passage_comes_first_when_room_is_short():
-    paper = _paper(passages=[(9, "b" * 5000), (4, "s" * 5000)])
+@pytest.fixture(params=[(m, s) for m in (BasicRAGMode, AdvancedRAGMode) for s in (True, False)])
+def shown(request):
+    """Run a whole mode, streaming or not, and return the prompt it answers from."""
+    mode, stream = request.param
 
-    read = text_to_read(paper, START_CHARS + 6000)
+    async def run(store: _Store, *kb_names: str, query: str = "yield?") -> str:
+        llm = _Llm()
+        asked: dict[str, Any] = {"kb_name": kb_names[0]}
+        if len(kb_names) > 1:
+            asked["kb_names"] = list(kb_names)
+        rag_request = RAGRequest(query=query, use_web_search=False, **asked)
+        arguments = (rag_request, llm, store, _Embedder(), None)
+        if stream:
+            async for _ in mode(Config()).execute_stream(*arguments):
+                pass
+        else:
+            await mode(Config()).execute(*arguments)
+        return max(llm.prompts, key=len)
 
-    assert read.count("b") >= 5000 and read.count("s") <= 1010
+    return run
 
 
-async def test_the_best_passages_leave_out_what_the_start_gives():
-    papers = [_paper(), {"paper_id": "10.1/b", "full_text": "short"}]
-    store = _store(
-        _chunk(0, "Title: A", 0.9, "metadata"), _chunk(1, "Abstract.", 0.8, "abstract"),
-        _chunk(9, "The yield is 42.7 %.", 0.7), _chunk(4, "other", 0.6),
+# ── one knowledge base ────────────────────────────────────────────────────
+
+
+async def test_the_prompt_holds_the_passage_that_was_found(shown):
+    prompt = await shown(_Store(x=[RECORD, ABSTRACT, *BODY, _hit(9, ANSWER, 0.9)]), "x")
+
+    assert "Short abstract." in prompt
+    assert ANSWER in prompt
+
+
+async def test_the_prompt_holds_the_end_of_a_long_abstract(shown):
+    abstract = _hit(1, _words("abstract", 200) + " " + ANSWER, 0.9, "abstract")
+
+    prompt = await shown(_Store(x=[RECORD, abstract, *BODY]), "x")
+
+    assert len(abstract.chunk.text) > START_CHARS
+    assert prompt.count(ANSWER) == 1
+
+
+async def test_a_long_list_of_authors_does_not_hide_the_abstract(shown):
+    record = _hit(0, "Title: A\nAuthors: " + _words("author", 900), 0.95, "metadata")
+
+    assert "Short abstract." in await shown(_Store(x=[record, ABSTRACT, *BODY]), "x")
+
+
+async def test_the_start_is_shown_once_when_it_is_also_the_best_passage(shown):
+    body = [_hit(1, "OPENING-LINE " + _words("first"), 0.9), *BODY]
+
+    assert (await shown(_Store(x=body), "x")).count("OPENING-LINE") == 1
+
+
+# ── several knowledge bases ───────────────────────────────────────────────
+
+
+async def test_a_paper_held_twice_is_read_once(shown):
+    kb = [RECORD, ABSTRACT, *BODY, _hit(9, ANSWER, 0.9)]
+
+    assert (await shown(_Store(x=kb, y=kb), "x", "y")).count(ANSWER) == 1
+    assert (await shown(_Store(x=kb), "x", "x")).count(ANSWER) == 1
+
+
+@pytest.mark.parametrize("names", [("x", "y"), ("y", "x")])
+async def test_a_paper_is_read_in_the_kb_that_holds_its_text(shown, names):
+    store = _Store(x=[ABSTRACT], y=[ABSTRACT, *BODY, _hit(9, ANSWER, 0.4)])
+
+    assert ANSWER in await shown(store, *names)
+
+
+async def test_a_paper_is_described_by_the_kb_it_is_read_in():
+    def tier(hits, value):
+        copies = [hit.model_copy(deep=True) for hit in hits]
+        for hit in copies:
+            hit.chunk.metadata = hit.chunk.metadata.model_copy(update={"content_type": value})
+        return copies
+
+    store = _Store(x=tier([ABSTRACT], "abstract"), y=tier([ABSTRACT, *BODY], "structured"))
+    metas = [
+        SimpleNamespace(name=name, collection_name=chroma_collection_name_for_kb(name))
+        for name in ("x", "y")
+    ]
+    retriever = MultiKBRetriever(
+        vector_store=store, embedding_service=_Embedder(), kb_metas=metas
     )
 
-    await add_best_passages(
-        papers, "yield?", collections=["kb_x"], vector_store=store,
-        embedding_provider=MagicMock(embed_query=AsyncMock(return_value=[[1.0]])),
+    [paper] = await retriever.search_two_pass("q", top_k=5)
+
+    assert (paper["kb_name"], paper["content_type"]) == ("y", "structured")
+
+
+async def test_a_kb_that_fails_does_not_hide_the_passages_of_another(shown):
+    store = _Store(broken="y", x=[*BODY, _hit(9, ANSWER, 0.9)], y=[])
+
+    assert ANSWER in await shown(store, "x", "y")
+
+
+async def test_the_copyright_check_sees_every_passage_that_was_shown(monkeypatch):
+    checked: list[str] = []
+
+    async def spy(*, answer, paper_results, **_):
+        checked.extend(paper["full_text"] for paper in paper_results)
+        return answer
+
+    monkeypatch.setattr(basic, "_apply_copyright_filter", spy)
+    store = _Store(
+        x=[_hit(0, "Title: A", 0.95, "metadata"), _hit(1, _words("old", 3000), 0.4)],
+        y=[_hit(1, _words("new", 3100), 0.5), _hit(7, "only in y", 0.85)],
+    )
+    llm = _Llm()
+
+    await BasicRAGMode(Config()).execute(
+        RAGRequest(query="q", kb_name="x", kb_names=["x", "y"], use_web_search=False),
+        llm, store, _Embedder(), None,
     )
 
-    assert papers[0]["passages"] == [(9, "The yield is 42.7 %."), (4, "other")]
-    assert "passages" not in papers[1]
-    assert store.search.await_args.kwargs["filters"].paper_ids == ["10.1/a"]
-
-
-async def test_a_failed_search_leaves_the_start_of_the_paper():
-    papers = [_paper()]
-
-    await add_best_passages(
-        papers, "yield?", collections=["kb_x"],
-        vector_store=MagicMock(search=AsyncMock(side_effect=RuntimeError("lost"))),
-        embedding_provider=MagicMock(embed_query=AsyncMock(return_value=[[1.0]])),
-    )
-
-    assert text_to_read(papers[0], 100) == LONG[:100]
-
-
-def test_both_modes_show_the_passage_that_answers():
-    paper = _paper(passages=[(9, "The yield is 42.7 %.")])
-    request = SimpleNamespace(kb_name="x", query="yield?")
-    advanced = MagicMock(wraps=AdvancedRAGMode, use_relevancy_optimization=False)
-    advanced._truncate_combined_prompt_base = lambda text: text
-    advanced._v1_question_line = lambda _request: "yield?"
-
-    messages, *_ = AdvancedRAGMode._advanced_paper_stream_messages(
-        advanced, request, [paper], preamble=None
-    )
-
-    assert "42.7" in messages[1]["content"]
-    assert "42.7" in format_paper_results_for_prompt([paper], max_chars_per_paper=8000)
+    assert "only in y" in llm.prompts[-1]
+    assert "only in y" in checked[0]
 
 
 # ── a paper the question names ────────────────────────────────────────────
 
-
-NAMED = PaperScopeResult(forced_paper_ids=["10.1/a"])
-
-
-def _kb_store() -> MagicMock:
-    """The search returns another paper; the KB also holds the one that is named."""
-    other = _chunk(1, "other", 0.9)
-    other.chunk.metadata = ChunkMetadata(paper_id="10.1/b", chunk_index=1, title="B")
-    named = DocumentChunk(
-        id="10.1/a-1", text="The yield is 42.7 %.",
-        metadata=ChunkMetadata(paper_id="10.1/a", chunk_index=1, title="A"),
-    )
-    store = _store(other)
-    store.get_chunks_by_paper_ids = AsyncMock(return_value=[named, other.chunk])
-    store.peek_paper_metadata_row = AsyncMock(return_value={"paper_id": "10.1/a", "title": "A"})
-    return store
+NAMED = _hit(1, ANSWER, 0.01, paper="10.1/named")
+OTHERS = [_hit(1, f"other {n}", 0.9, paper=f"10.1/{n}") for n in range(40)]
+QUESTION = 'What does "Title of 10.1/named" say of 10.1/named?'
 
 
-async def test_basic_reads_a_named_paper_the_search_missed():
-    kb = DynamicKnowledgeBase(
-        _kb_store(), MagicMock(embed_query=AsyncMock(return_value=[[1.0]])),
-        config=KnowledgeBaseConfig(),
-    )
-    kb.collection_name, kb._initialized = "kb_x", True
-
-    papers = await kb.search_two_pass("q", top_k=5, paper_scope=NAMED)
-
-    assert [(p["paper_id"], p["title"]) for p in papers] == [("10.1/a", "A"), ("10.1/b", "B")]
+async def test_a_named_paper_the_search_missed_is_read(shown):
+    assert ANSWER in await shown(_Store(x=[*OTHERS, NAMED]), "x", query=QUESTION)
 
 
-async def test_advanced_reads_a_named_paper_the_search_missed():
-    store = _kb_store()
-    papers = await assemble_advanced_paper_results(
-        store.search.return_value, store, ["kb_x"], scope=NAMED, max_papers=5
+async def test_a_named_paper_is_looked_up_in_the_kbs_that_are_searched():
+    store = _Store(default=[NAMED], x=OTHERS, y=OTHERS)
+    llm = _Llm()
+
+    response = await AdvancedRAGMode(Config()).execute(
+        RAGRequest(query=QUESTION, kb_names=["x", "y"], use_web_search=False),
+        llm, store, _Embedder(), None,
     )
 
-    assert [(p["paper_id"], p["title"]) for p in papers] == [("10.1/a", "A"), ("10.1/b", "B")]
-    assert papers[0]["full_text"] == "The yield is 42.7 %."
+    assert "other" in max(llm.prompts, key=len)
+    assert all(source.paper_id != "10.1/named" for source in response.sources)
 
 
-# ── the modes use it ──────────────────────────────────────────────────────
+# ── the parts of a paper ──────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize("mode", [BasicRAGMode, AdvancedRAGMode])
-async def test_the_answer_prompt_holds_the_passage_that_was_found(mode):
-    """The whole mode, with a paper whose answer stands after the first 50,000 characters."""
-    passage = _chunk(9, "The yield is 42.7 %.", 0.9)
-    start = _chunk(1, LONG[:50_000], 0.1)
-    store = _store(passage)
-    store.get_chunks_by_paper_ids = AsyncMock(return_value=[start.chunk, passage.chunk])
-    store.list_paper_metadata = AsyncMock(return_value=[])
-    prompts: list[str] = []
+def _paper(*texts: str, abstract: str | None = None, best: tuple[str, ...] = ()) -> dict:
+    parts = [*([abstract] if abstract else []), *texts]
+    full_text = " ".join(parts)
+    chunks = [
+        {
+            "text": text,
+            "chunk_index": index,
+            "metadata": ChunkMetadata(
+                paper_id="a", chunk_index=index, section="abstract" if text == abstract else None
+            ),
+        }
+        for index, text in enumerate(parts)
+    ]
+    spans = [(full_text.index(text), full_text.index(text) + len(text)) for text in best]
+    return {"full_text": full_text, "chunks": chunks, "best_passages": spans}
 
-    class _Llm:
-        async def complete(self, messages, **_):
-            prompts.append(str(messages))
-            return "yield of the reaction"
 
-        async def stream(self, messages, **_):
-            prompts.append(str(messages))
-            yield "42.7 %"
+def test_a_short_paper_or_one_without_passages_is_read_from_its_start():
+    assert text_to_read(_paper("short", best=("short",)), 100) == "short"
+    assert text_to_read(_paper("x" * 5000), 100) == "x" * 100
+    assert text_to_read({}, 100) == ""
 
-    request = RAGRequest(query="yield?", kb_name="x", use_web_search=False)
-    provider = MagicMock(embed_query=AsyncMock(return_value=[[1.0]]))
-    async for _ in mode(Config()).execute_stream(request, _Llm(), store, provider, None):
-        pass
 
-    assert "42.7" in prompts[-1]
+def test_the_passages_follow_the_start_in_the_order_of_the_paper():
+    paper = _paper("s" * 5000, "LATER", "z" * 3000, "LAST", "z" * 3000, best=("LAST", "LATER"))
+
+    assert text_to_read(paper, 8000) == "\n[...]\n".join(["s" * START_CHARS, "LATER", "LAST"])
+
+
+def test_the_best_passage_comes_first_when_room_is_short():
+    paper = _paper("s" * 3000, "2" * 5000, "1" * 5000, best=("1" * 5000, "2" * 5000))
+
+    read = text_to_read(paper, START_CHARS + 6000)
+
+    assert (read.count("1"), read.count("2")) == (5000, 1000)
+
+
+def test_a_very_long_abstract_leaves_room_for_the_passages():
+    paper = _paper("b" * 9000, ANSWER, abstract="a" * 9000, best=(ANSWER,))
+
+    read = text_to_read(paper, 8000)
+
+    assert read.count("a") == max(ABSTRACT_CHARS, RECORD_CHARS)
+    assert ANSWER in read

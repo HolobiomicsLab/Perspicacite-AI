@@ -172,11 +172,12 @@ class MultiKBRetriever:
         paper_scores: dict[str, float] = {}
         paper_meta: dict[str, Any] = {}
         paper_kb: dict[str, str] = {}  # paper_id → kb_display name
-        paper_collection: dict[str, str] = {}  # paper_id → chroma collection
         # Map kb display name → collection name for the pass-2 fetch.
         kb_to_collection: dict[str, str] = {}
         for meta in self.kb_metas:
-            kb_to_collection[getattr(meta, "name", "")] = getattr(meta, "collection_name", "")
+            coll = getattr(meta, "collection_name", None)
+            if coll:
+                kb_to_collection[getattr(meta, "name", None) or coll] = coll
 
         for hit in chunk_hits:
             pid = hit.get("paper_id")
@@ -188,7 +189,6 @@ class MultiKBRetriever:
                 paper_scores[pid] = score
                 paper_meta[pid] = hit.get("metadata")
                 paper_kb[pid] = kb_disp
-                paper_collection[pid] = kb_to_collection.get(kb_disp, "")
 
         if not paper_scores:
             return []
@@ -198,22 +198,26 @@ class MultiKBRetriever:
             paper_scores.keys(), key=lambda p: -paper_scores[p]
         )[:hard_cap]
 
-        # ── Pass 2: fetch all chunks for each top paper from its own collection ─
+        # ── Pass 2: read each top paper in the KB that holds most of its text ─
+        from perspicacite.rag.utils import deduplicate_chunk_overlaps
+
         results: list[dict[str, Any]] = []
         for pid in candidate_order:
-            coll = paper_collection.get(pid)
-            if not coll:
-                continue
-            try:
-                paper_chunks = await self.vector_store.get_chunks_by_paper_ids(coll, [pid])
-            except Exception as e:
-                logger.warning("multi_kb_pass2_failed", paper_id=pid, error=str(e))
-                paper_chunks = []
-            # Dedup overlap (chunks of one paper share overlap-window text).
-            from perspicacite.rag.utils import deduplicate_chunk_overlaps
-            deduped = deduplicate_chunk_overlaps(paper_chunks, overlap_words=50)
+            held: dict[str, list[dict[str, Any]]] = {}
+            # The KB of the best hit comes first, and wins when others hold as much.
+            for kb in dict.fromkeys([paper_kb[pid], *kb_to_collection]):
+                try:
+                    held[kb] = deduplicate_chunk_overlaps(
+                        await self.vector_store.get_chunks_by_paper_ids(kb_to_collection[kb], [pid])
+                    )
+                except Exception as e:
+                    logger.warning("multi_kb_pass2_failed", kb=kb, paper_id=pid, error=str(e))
+            if held:
+                paper_kb[pid] = max(held, key=lambda kb: sum(len(c["text"]) for c in held[kb]))
+            deduped = held.get(paper_kb[pid], [])
 
-            meta = paper_meta.get(pid)
+            # What is said of the paper, its text tier included, comes from the KB that is read.
+            meta = next((c["metadata"] for c in deduped if c["metadata"]), paper_meta.get(pid))
             full_text = " ".join(d.get("text", "") for d in deduped)
             results.append({
                 "paper_id": pid,

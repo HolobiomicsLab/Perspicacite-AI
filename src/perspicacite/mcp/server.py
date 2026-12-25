@@ -6863,6 +6863,8 @@ def _fused_paper_payload(
     fallback_kb_name: str,
 ) -> dict[str, Any]:
     """Convert one assembled Advanced paper to the public response shape."""
+    from perspicacite.rag.reading import text_to_read
+
     full_text = paper.get("full_text") or ""
     raw_kb_name = paper.get("kb_name")
     resolved_kb_name = kb_display_names.get(raw_kb_name, raw_kb_name)
@@ -6874,7 +6876,7 @@ def _fused_paper_payload(
         "year": paper.get("year"),
         "kb_name": resolved_kb_name or fallback_kb_name,
         "paper_score": float(paper.get("paper_score", 0.0) or 0.0),
-        "text": full_text[:max_chars],
+        "text": text_to_read(paper, max_chars),
         "truncated": len(full_text) > max_chars,
     }
 
@@ -6900,7 +6902,8 @@ async def search_fused_passages(
     candidate depth, per-paper cap, and original-query protection.
     Set paper_context_chars when the calling agent writes the synthesis itself
     and needs to read what the Advanced mode would have read for each paper:
-    the start of the paper, 12000 characters in the mode's answer prompt.
+    its record, its abstract and its best passages for the first query, in the
+    order of the paper, 12000 characters in the mode's answer prompt.
 
     Args:
         queries: One to eight queries. Index 0 is the original question.
@@ -6945,6 +6948,7 @@ async def search_fused_passages(
             AdvancedRAGMode,
             assemble_advanced_paper_results,
         )
+        from perspicacite.rag.reading import add_best_passages
         from perspicacite.retrieval.hybrid import resolve_hybrid_weights
 
         request = RAGRequest(
@@ -6959,14 +6963,15 @@ async def search_fused_passages(
             applied_vector_weight, applied_bm25_weight = resolve_hybrid_weights(request)
         else:
             applied_vector_weight, applied_bm25_weight = 1.0, 0.0
+        provider = provider_for_kb(
+            await state.session_store.get_kb_metadata(names[0]),
+            state.embedding_provider,
+            state.config,
+        )
         documents = await mode._wrrf_retrieval(
             queries=queries,
             vector_store=state.vector_store,
-            embedding_provider=provider_for_kb(
-                await state.session_store.get_kb_metadata(names[0]),
-                state.embedding_provider,
-                state.config,
-            ),
+            embedding_provider=provider,
             kb_name=collections[0],
             collection_names=collections,
             llm=None,
@@ -7001,6 +7006,13 @@ async def search_fused_passages(
                 state.vector_store,
                 collections,
                 require_all_chunks=True,
+            )
+            await add_best_passages(
+                paper_results,
+                queries[0],
+                collections=collections,
+                vector_store=state.vector_store,
+                embedding_provider=provider,
             )
             papers = [
                 _fused_paper_payload(

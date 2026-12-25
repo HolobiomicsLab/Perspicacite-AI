@@ -67,7 +67,7 @@ often in a table.
    kb_name=...)`, `outline_only=True` first, then the section or the table.
 
 For the same amount of text, passages answer such questions better than the
-start of each paper, which is what the `advanced` recipe reads.
+start of each paper.
 
 ## basic
 
@@ -84,9 +84,9 @@ set `paper_context_chars=12000`, and read `passages` and `papers`.
 1. Queries: the question plus 3 rephrasings.
 2. Retrieve each one, fuse, keep 5 papers by the best passage of each, plus
    the protected passage of the original question.
-3. Read more of the kept papers. The server gives its LLM the start of each
-   of these papers, 12000 characters of it, which leaves out most results and
-   tables. For the one or two papers the answer rests on, call
+3. Read more of the kept papers. The server gives its LLM 12000 characters of
+   each: its record, its abstract and its best passages for the question. For
+   the one or two papers the answer rests on, call
    `get_paper_content(doi, kb_name=...)` with the passage's `kb_name` and
    read the full text. For the others, one
    `get_relevant_passages` with `paper_doi` and the point you are missing.

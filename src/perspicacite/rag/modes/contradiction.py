@@ -290,7 +290,7 @@ class ContradictionRAGMode(BaseRAGMode):
         if not chunks:
             yield StreamEvent.content("No relevant documents found.")
             return
-        context = "\n\n---\n\n".join(self._chunk_text(c)[:800] for c in chunks[:8])
+        context = "\n\n---\n\n".join(self._chunk_text(c)[:MAX_EXCERPT_CHARS] for c in chunks[:8])
         base_messages = self._build_messages(
             query=request.query,
             context=context,

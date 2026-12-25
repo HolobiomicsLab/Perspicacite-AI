@@ -359,3 +359,23 @@ async def test_retrieval_asks_for_more_than_one_passage_of_a_paper(monkeypatch):
     await mode._retrieve(RAGRequest(query="q", kb_name="kb", mode=RAGMode.CONTRADICTION), None, None)
 
     assert asked == {"top_k": 25, "max_per_paper": contradiction.EXCERPTS_PER_PAPER}
+
+
+@pytest.mark.asyncio
+async def test_with_too_few_papers_the_answer_still_reads_whole_passages():
+    from perspicacite.rag.modes.contradiction import ContradictionRAGMode
+
+    seen = []
+
+    class _Reader:
+        async def stream(self, messages, **kw):
+            seen.append(str(messages))
+            yield "ok"
+
+    request = RAGRequest(query="q", kb_name="kb", mode=RAGMode.CONTRADICTION)
+    passages = [_Chunk("a", "word " * 1000 + "THE-END")]
+    stream = ContradictionRAGMode(Config())._fallback_answer_stream(request, passages, _Reader())
+    async for _ in stream:
+        pass
+
+    assert "THE-END" in seen[0]

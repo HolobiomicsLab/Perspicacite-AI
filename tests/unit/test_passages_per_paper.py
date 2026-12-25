@@ -235,16 +235,19 @@ def test_another_model_keeps_its_route_and_the_configured_limits(monkeypatch):
 
 
 async def test_a_report_uses_the_model_of_its_kb(state, monkeypatch):
-    own = _embedder(SMALL)
+    own = SentenceTransformerEmbeddingProvider(SMALL)
     monkeypatch.setattr(kb_compat, "_load_provider", lambda name: {SMALL: own}[name])
+    config = Config()
+    config.knowledge_base.embedding_timeout_s = 300.0
     engine = RAGEngine(
-        MagicMock(), MagicMock(), state.embedding_provider, MagicMock(), Config(),
+        MagicMock(), MagicMock(), state.embedding_provider, MagicMock(), config,
         session_store=state.session_store,
     )
 
     for kb, provider in (("small", own), ("x", state.embedding_provider)):
         request = SimpleNamespace(kb_name=kb, kb_names=None)
         assert await engine._provider_for(request) is provider
+    assert own.timeout_s == 300.0
 
 
 def test_the_agentic_mode_does_not_keep_the_model_of_another_kb():
