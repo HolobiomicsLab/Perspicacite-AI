@@ -13,6 +13,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from perspicacite.models.search import SearchFilters
+    from perspicacite.rag.query_scope import PaperScopeResult
 
 logger = get_logger("perspicacite.retrieval.multi_kb")
 
@@ -148,6 +149,7 @@ class MultiKBRetriever:
         min_score: float | None = None,
         *,
         max_papers_cap: int | None = None,
+        paper_scope: PaperScopeResult | None = None,
         **_: Any,
     ) -> list[dict[str, Any]]:
         """Multi-KB two-pass retrieval: chunk hits → identify top papers
@@ -158,14 +160,20 @@ class MultiKBRetriever:
         kb_name, chunks, full_text``. This unblocks the multi-KB code path
         in BasicRAGMode (which previously returned "Unknown title, score 0.00"
         because the v1 delegate handed back chunk-shaped dicts).
+
+        ``paper_scope`` holds the papers the question names: they are read
+        first, found by the search or not.
         """
+        from perspicacite.rag.query_scope import NAMED_PAPER_SCORE, merge_scope_with_candidates
+
+        named = bool(paper_scope and paper_scope.forced_paper_ids)
         top_k = top_k or self.default_top_k
         min_score = self.default_min_score if min_score is None else min_score
         hard_cap = min(max_papers_cap or top_k, 5)
 
         # ── Pass 1: fan chunk-level vector search across collections ─────
         chunk_hits = await self.search(query, top_k=top_k, min_score=min_score)
-        if not chunk_hits:
+        if not chunk_hits and not named:
             return []
 
         # ── Group by paper_id, keep best score per paper + winning kb_name ─
@@ -190,38 +198,31 @@ class MultiKBRetriever:
                 paper_meta[pid] = hit.get("metadata")
                 paper_kb[pid] = kb_disp
 
-        if not paper_scores:
+        if not paper_scores and not named:
             return []
 
-        # Take the top ``hard_cap`` papers across all KBs.
-        candidate_order = sorted(
-            paper_scores.keys(), key=lambda p: -paper_scores[p]
-        )[:hard_cap]
+        # Take the top ``hard_cap`` papers across all KBs, those named first.
+        ranked = sorted(paper_scores, key=lambda p: -paper_scores[p])
+        candidate_order = merge_scope_with_candidates(ranked, paper_scores, paper_scope, hard_cap)
 
         # ── Pass 2: read each top paper in the KB that holds most of its text ─
-        from perspicacite.rag.utils import deduplicate_chunk_overlaps
+        held = await self._load_papers(kb_to_collection, candidate_order)
 
         results: list[dict[str, Any]] = []
         for pid in candidate_order:
-            held: dict[str, list[dict[str, Any]]] = {}
             # The KB of the best hit comes first, and wins when others hold as much.
-            for kb in dict.fromkeys([paper_kb[pid], *kb_to_collection]):
-                try:
-                    held[kb] = deduplicate_chunk_overlaps(
-                        await self.vector_store.get_chunks_by_paper_ids(kb_to_collection[kb], [pid])
-                    )
-                except Exception as e:
-                    logger.warning("multi_kb_pass2_failed", kb=kb, paper_id=pid, error=str(e))
-            if held:
-                paper_kb[pid] = max(held, key=lambda kb: sum(len(c["text"]) for c in held[kb]))
-            deduped = held.get(paper_kb[pid], [])
+            order = dict.fromkeys([paper_kb.get(pid), *held])
+            kbs = [kb for kb in order if pid in held.get(kb, {})]
+            if kbs:
+                paper_kb[pid] = max(kbs, key=lambda kb: sum(len(c["text"]) for c in held[kb][pid]))
+            deduped = held[paper_kb[pid]][pid] if kbs else []
 
             # What is said of the paper, its text tier included, comes from the KB that is read.
             meta = next((c["metadata"] for c in deduped if c["metadata"]), paper_meta.get(pid))
             full_text = " ".join(d.get("text", "") for d in deduped)
             results.append({
                 "paper_id": pid,
-                "paper_score": paper_scores[pid],
+                "paper_score": paper_scores.get(pid, NAMED_PAPER_SCORE),
                 "title": getattr(meta, "title", None) if meta else None,
                 "authors": getattr(meta, "authors", None) if meta else None,
                 "year": getattr(meta, "year", None) if meta else None,
@@ -238,6 +239,24 @@ class MultiKBRetriever:
             papers=len(results),
         )
         return results
+
+    async def _load_papers(
+        self, kb_to_collection: dict[str, str], paper_ids: list[str]
+    ) -> dict[str, dict[str, list[dict[str, Any]]]]:
+        """Return the passages of each paper in each KB, without what they share."""
+        from perspicacite.rag.utils import deduplicate_chunk_overlaps
+
+        held: dict[str, dict[str, list[dict[str, Any]]]] = {}
+        for kb, collection in kb_to_collection.items():
+            try:
+                chunks = await self.vector_store.get_chunks_by_paper_ids(collection, paper_ids)
+            except Exception as e:
+                logger.warning("multi_kb_pass2_failed", kb=kb, error=str(e))
+                continue
+            papers = held.setdefault(kb, {})
+            for chunk in deduplicate_chunk_overlaps(chunks):
+                papers.setdefault(chunk["paper_id"], []).append(chunk)
+        return held
 
 
 async def query_chunks_across_collections(

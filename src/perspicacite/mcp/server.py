@@ -6948,7 +6948,7 @@ async def search_fused_passages(
             AdvancedRAGMode,
             assemble_advanced_paper_results,
         )
-        from perspicacite.rag.reading import add_best_passages
+        from perspicacite.rag.reading import RECORD_CHARS, add_best_passages
         from perspicacite.retrieval.hybrid import resolve_hybrid_weights
 
         request = RAGRequest(
@@ -7007,13 +7007,14 @@ async def search_fused_passages(
                 collections,
                 require_all_chunks=True,
             )
-            await add_best_passages(
-                paper_results,
-                queries[0],
-                collections=collections,
-                vector_store=state.vector_store,
-                embedding_provider=provider,
-            )
+            if paper_context_chars > RECORD_CHARS:  # less holds no passage
+                await add_best_passages(
+                    paper_results,
+                    queries[0],
+                    collections=collections,
+                    vector_store=state.vector_store,
+                    embedding_provider=provider,
+                )
             papers = [
                 _fused_paper_payload(
                     paper,

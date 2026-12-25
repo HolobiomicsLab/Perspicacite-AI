@@ -15,7 +15,13 @@ from perspicacite.models.search import RetrievedChunk
 from perspicacite.rag.modes import basic
 from perspicacite.rag.modes.advanced import AdvancedRAGMode
 from perspicacite.rag.modes.basic import BasicRAGMode
-from perspicacite.rag.reading import ABSTRACT_CHARS, RECORD_CHARS, START_CHARS, text_to_read
+from perspicacite.rag.reading import (
+    ABSTRACT_CHARS,
+    RECORD_CHARS,
+    START_CHARS,
+    _locate,
+    text_to_read,
+)
 from perspicacite.retrieval.multi_kb import MultiKBRetriever
 
 ANSWER = "The yield is 42.7 %."
@@ -135,6 +141,14 @@ async def test_the_prompt_holds_the_end_of_a_long_abstract(shown):
     assert prompt.count(ANSWER) == 1
 
 
+async def test_an_abstract_kept_inside_the_record_is_read_to_its_end(shown):
+    text = "Title: A\nDOI: 10.1/a\n\nAbstract:\n" + _words("abstract", 200) + " " + ANSWER
+    record = _hit(0, text, 0.9, "metadata")
+
+    assert len(text) > START_CHARS
+    assert (await shown(_Store(x=[record, *BODY]), "x")).count(ANSWER) == 1
+
+
 async def test_a_long_list_of_authors_does_not_hide_the_abstract(shown):
     record = _hit(0, "Title: A\nAuthors: " + _words("author", 900), 0.95, "metadata")
 
@@ -162,6 +176,14 @@ async def test_a_paper_is_read_in_the_kb_that_holds_its_text(shown, names):
     store = _Store(x=[ABSTRACT], y=[ABSTRACT, *BODY, _hit(9, ANSWER, 0.4)])
 
     assert ANSWER in await shown(store, *names)
+
+
+async def test_the_passage_of_another_version_does_not_hide_the_answer(shown):
+    """Same index, other text: it is not the passage that was found."""
+    x = [*BODY, _hit(8, _words("x8"), 0.1), _hit(9, ANSWER + " " + _words("x9", 300), 0.8)]
+    y = [_hit(8, _words("y8", 300), 0.9)]
+
+    assert ANSWER in await shown(_Store(x=x, y=y), "x", "y")
 
 
 async def test_a_paper_is_described_by_the_kb_it_is_read_in():
@@ -225,6 +247,10 @@ async def test_a_named_paper_the_search_missed_is_read(shown):
     assert ANSWER in await shown(_Store(x=[*OTHERS, NAMED]), "x", query=QUESTION)
 
 
+async def test_a_named_paper_the_search_missed_is_read_in_the_kb_that_holds_it(shown):
+    assert ANSWER in await shown(_Store(x=OTHERS, y=[*OTHERS, NAMED]), "x", "y", query=QUESTION)
+
+
 async def test_a_named_paper_is_looked_up_in_the_kbs_that_are_searched():
     store = _Store(default=[NAMED], x=OTHERS, y=OTHERS)
     llm = _Llm()
@@ -275,7 +301,31 @@ def test_the_best_passage_comes_first_when_room_is_short():
 
     read = text_to_read(paper, START_CHARS + 6000)
 
-    assert (read.count("1"), read.count("2")) == (5000, 1000)
+    assert read.count("1") == 5000
+    assert 900 < read.count("2") < 1000
+    assert len(read) <= START_CHARS + 6000
+
+
+def test_passages_that_follow_each_other_are_not_cut_apart():
+    paper = _paper("s" * 5000, "ONE", "TWO", "z" * 9000, best=("TWO", "ONE"))
+
+    assert "ONE TWO" in text_to_read(paper, 8000)
+
+
+def _found(text: str, full_text: str, begin: int) -> str | None:
+    """Return what is read of the passage no. 1, stored from ``begin`` on."""
+    chunk = DocumentChunk(
+        id="c", text=text, metadata=ChunkMetadata(paper_id="a", chunk_index=1)
+    )
+    span = _locate(chunk, full_text, {(1, None): (begin, len(full_text))})
+    return span and full_text[slice(*span)]
+
+
+def test_a_passage_without_its_line_breaks_is_found_with_the_part_it_shares():
+    full_text = "before shared part the end"
+
+    assert _found("shared\npart the\nend", full_text, 19) == "shared part the end"
+    assert _found("something\nelse", full_text, 19) is None
 
 
 def test_a_very_long_abstract_leaves_room_for_the_passages():

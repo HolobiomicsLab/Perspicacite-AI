@@ -29,6 +29,8 @@ ABSTRACT_CHARS = 3000
 START_CHARS = 2000
 PASSAGES_PER_PAPER = 5
 _CUT = "\n[...]\n"
+# Knowledge bases built before 27 May 2026 keep the abstract inside the record.
+_ABSTRACT_IN_RECORD = "\n\nAbstract:\n"
 
 
 async def add_best_passages(
@@ -93,16 +95,23 @@ def _stored_passages(paper: dict[str, Any]) -> dict[tuple[Any, Any], Span]:
 
 
 def _locate(chunk: Any, full_text: str, stored: dict[tuple[Any, Any], Span]) -> Span | None:
-    """Return where a passage that was found stands in ``full_text``."""
+    """Return where a passage that was found stands in ``full_text``, None if it does not.
+
+    A stored passage loses the part it shares with the one before, and its line
+    breaks with it. It is then known by its end, and the shared part stands before.
+    """
     begin = full_text.find(chunk.text)
     if begin >= 0:
         return begin, begin + len(chunk.text)
-    # The part it shares with the passage before was removed, and its blanks with it.
-    return stored.get((chunk.metadata.chunk_index, chunk.metadata.section))
+    begin, end = stored.get((chunk.metadata.chunk_index, chunk.metadata.section), (0, 0))
+    found, kept = " ".join(chunk.text.split()), " ".join(full_text[begin:end].split())
+    if not kept or not found.endswith(kept):
+        return None
+    return max(0, begin - (len(found) - len(kept))), end
 
 
 def text_to_read(paper: dict[str, Any], max_chars: int) -> str:
-    """Return about ``max_chars`` of a paper: its start, then its best passages.
+    """Return at most ``max_chars`` of a paper: its start, then its best passages.
 
     The parts keep the order of the paper. Without ``best_passages``, or when the
     paper fits, this is its first ``max_chars`` characters.
@@ -118,15 +127,21 @@ def text_to_read(paper: dict[str, Any], max_chars: int) -> str:
             stop = min(end, begin + left)
             if begin < stop:
                 kept.append((begin, stop))
-                left -= stop - begin
+                left -= stop - begin + len(_CUT)
     return _join(full_text, sorted(kept))
 
 
 def _opening(paper: dict[str, Any]) -> list[Span]:
     """Return the record and the abstract of a paper, or its first characters."""
     for (_, section), (begin, end) in _stored_passages(paper).items():
-        if section == "abstract":
-            return [(0, RECORD_CHARS), (begin, min(end, begin + ABSTRACT_CHARS))]
+        if section == "metadata":
+            marker = paper["full_text"].find(_ABSTRACT_IN_RECORD, begin, end)
+            if marker < 0:
+                continue
+            begin = marker
+        elif section != "abstract":
+            continue
+        return [(0, RECORD_CHARS), (begin, min(end, begin + ABSTRACT_CHARS))]
     return [(0, START_CHARS)]
 
 
@@ -148,8 +163,10 @@ def _join(full_text: str, spans: list[Span]) -> str:
     parts: list[str] = []
     previous_end = 0
     for begin, end in spans:
-        if begin > previous_end:
+        if begin > previous_end + 1:
             parts.append(_CUT)
+        elif begin > previous_end:  # the space between two passages
+            parts.append(full_text[previous_end:begin])
         parts.append(full_text[begin:end])
         previous_end = end
     return "".join(parts)
