@@ -17,9 +17,12 @@ from perspicacite.rag.modes.advanced import AdvancedRAGMode
 from perspicacite.rag.modes.basic import BasicRAGMode
 from perspicacite.rag.reading import (
     ABSTRACT_CHARS,
+    PIECE_WORDS,
     RECORD_CHARS,
     START_CHARS,
     _locate,
+    _pieces,
+    _stems,
     text_to_read,
 )
 from perspicacite.retrieval.multi_kb import MultiKBRetriever
@@ -159,6 +162,37 @@ async def test_the_start_is_shown_once_when_it_is_also_the_best_passage(shown):
     body = [_hit(1, "OPENING-LINE " + _words("first"), 0.9), *BODY]
 
     assert (await shown(_Store(x=body), "x")).count("OPENING-LINE") == 1
+
+
+# ── short pieces ──────────────────────────────────────────────────────────
+
+
+async def test_the_answer_is_read_at_the_end_of_a_long_passage_that_ranks_last(shown):
+    last = _hit(9, _words("tail", 900) + " " + ANSWER, 0.01)
+
+    prompt = await shown(_Store(x=[RECORD, ABSTRACT, *BODY, last]), "x", query="Which yield?")
+
+    assert ANSWER in prompt
+
+
+async def test_a_question_without_a_word_of_the_paper_is_answered_from_the_best_passage(shown):
+    store = _Store(x=[RECORD, ABSTRACT, *BODY, _hit(9, ANSWER, 0.9)])
+
+    assert ANSWER in await shown(store, "x", query="Combien ?")
+
+
+def test_a_piece_ends_with_a_sentence_and_a_long_table_is_cut_all_the_same():
+    text = "Seven words stand in this one sentence. " * 100 + "cell " * 1000
+    pieces = [text[begin:end] for begin, end in _pieces(text, 0, len(text))]
+
+    assert "".join(pieces) == text
+    assert all(piece.endswith("sentence.") for piece in pieces[:4])
+    assert max(len(piece.split()) for piece in pieces) <= PIECE_WORDS * 3 // 2
+
+
+def test_words_are_compared_by_their_first_letters_in_english_and_in_french():
+    assert _stems("How are the metabolites annotated?") == ["metabo", "annota"]
+    assert _stems("L'annotation des métabolites") == ["annota", "metabo"]
 
 
 # ── several knowledge bases ───────────────────────────────────────────────

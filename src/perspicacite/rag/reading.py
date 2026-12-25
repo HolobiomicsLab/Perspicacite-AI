@@ -3,6 +3,8 @@
 A paper of a knowledge base runs to 40,000 characters and more, and a prompt
 holds a share of it. The start says what the paper is about. What answers the
 question is often further, in the passages that made the search keep the paper.
+A passage runs to a thousand words, and a prompt holds two of them. So the paper is
+read in short pieces, those of the best passages that share words with the question.
 
 Everything is cut out of the paper's ``full_text``, so nothing is read twice and
 the checks that compare an answer with ``full_text`` see all the model has read.
@@ -10,7 +12,11 @@ the checks that compare an answer with ``full_text`` see all the model has read.
 
 from __future__ import annotations
 
+import re
+import unicodedata
 from typing import TYPE_CHECKING, Any
+
+from rank_bm25 import BM25Okapi
 
 from perspicacite.logging import get_logger
 from perspicacite.models.search import SearchFilters
@@ -27,10 +33,26 @@ RECORD_CHARS = 1000
 ABSTRACT_CHARS = 3000
 # Read of a paper stored without an abstract.
 START_CHARS = 2000
-PASSAGES_PER_PAPER = 5
+# Enough to hold most papers whole: their pieces are ranked among themselves.
+PASSAGES_PER_PAPER = 20
+PIECE_WORDS = 150
+# A passage brings about five new pieces of a paper: the rest repeats the passage before.
+PIECES_PER_PASSAGE = 5
+# Flattens the first ranks, so that neither order decides alone.
+RANK_OFFSET = 10
+# Words are compared by their first letters: "annotated", "annotation" and the French "annoter".
+STEM_CHARS = 6
 _CUT = "\n[...]\n"
 # Knowledge bases built before 27 May 2026 keep the abstract inside the record.
 _ABSTRACT_IN_RECORD = "\n\nAbstract:\n"
+_COMMON_WORDS = re.compile(
+    "a|an|the|of|in|on|for|to|and|or|is|are|was|were|be|been|do|does|did|how|what|which|who|whom"
+    "|whose|when|where|why|with|by|from|as|at|that|this|these|those|it|its|they|their|he|she|we|our"
+    "|you|your|i|can|could|should|would|may|might|will|than|then|there|here|have|has|had|not|no|any"
+    "|some|all|more|most|such|other|into|over|under|between|about|used|use|using"
+    "|le|la|les|l|un|une|des|du|de|d|et|ou|en|dans|sur|pour|par|avec|sans|est|sont|quels?|quelles?"
+    "|comment|pourquoi|que|qui|quoi|dont|ce|cette|ces|ils?|elles?|se|sa|son|ses|leurs?|aux?"
+)
 
 
 async def add_best_passages(
@@ -60,7 +82,7 @@ async def add_best_passages(
         hits.sort(key=lambda hit: hit.score, reverse=True)
         stored = _stored_passages(paper)
         spans = [_locate(hit.chunk, paper["full_text"], stored) for hit in hits]
-        paper["best_passages"] = [span for span in spans if span]
+        paper["best_passages"] = _best_pieces(paper["full_text"], query, list(filter(None, spans)))
 
 
 async def _search_paper(
@@ -108,6 +130,65 @@ def _locate(chunk: Any, full_text: str, stored: dict[tuple[Any, Any], Span]) -> 
     if not kept or not found.endswith(kept):
         return None
     return max(0, begin - (len(found) - len(kept))), end
+
+
+def _best_pieces(full_text: str, query: str, passages: list[Span]) -> list[Span]:
+    """Cut the passages found in a paper in short pieces, those that answer ``query`` first.
+
+    Two orders are merged: the words a piece shares with the question, and the rank of the
+    passage it comes from. The second one still works when the question uses other words
+    than the paper, or another language.
+    """
+    pieces = [piece for run in _merged(passages) for piece in _pieces(full_text, *run)]
+    if not pieces:
+        return []
+    index = BM25Okapi([_stems(full_text[begin:end]) or [""] for begin, end in pieces])
+    scores = [max(score, 0) for score in index.get_scores(_stems(query))]
+    levels = sorted(set(scores), reverse=True)
+
+    def closeness(position: int) -> float:
+        middle = sum(pieces[position]) / 2
+        passage = next(n for n, (begin, end) in enumerate(passages) if begin <= middle <= end)
+        close = 1 / (RANK_OFFSET + PIECES_PER_PASSAGE * passage)
+        if scores[position]:
+            close += 1 / (RANK_OFFSET + levels.index(scores[position]))
+        return close
+
+    return [pieces[n] for n in sorted(range(len(pieces)), key=closeness, reverse=True)]
+
+
+def _merged(spans: list[Span]) -> list[Span]:
+    """Return the same text as ``spans``, in order, where no part is held twice."""
+    runs: list[Span] = []
+    for begin, end in sorted(spans):
+        if runs and begin < runs[-1][1]:
+            runs[-1] = runs[-1][0], max(runs[-1][1], end)
+        else:
+            runs.append((begin, end))
+    return runs
+
+
+def _pieces(text: str, begin: int, end: int) -> Iterator[Span]:
+    """Cut a part of a text in pieces of about ``PIECE_WORDS`` words that end with a sentence.
+
+    A table has no sentence: it is cut after half as many words again.
+    """
+    count = 0
+    for word in re.compile(r"\S+").finditer(text, begin, end):
+        count += 1
+        at_sentence_end = word[0].endswith((".", "!", "?"))
+        if count >= PIECE_WORDS and (at_sentence_end or count >= PIECE_WORDS * 3 // 2):
+            yield begin, word.end()
+            begin, count = word.end(), 0
+    if count:
+        yield begin, end
+
+
+def _stems(text: str) -> list[str]:
+    """Return the first letters of each word that carries meaning, without accents."""
+    plain = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode().lower()
+    words = re.findall(r"[a-z0-9]+", plain)
+    return [word[:STEM_CHARS] for word in words if not _COMMON_WORDS.fullmatch(word)]
 
 
 def text_to_read(paper: dict[str, Any], max_chars: int) -> str:
