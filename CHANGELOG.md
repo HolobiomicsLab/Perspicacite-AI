@@ -56,6 +56,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The `contradiction` mode reads up to two whole passages of each paper. It read the first 600
+  characters of one passage, about a tenth of it. On the 188 judged claims of the SciFact
+  development set, 80 % of the verdicts are right instead of 65 %, with Mistral Flash.
 - `get_relevant_passages` and `search_by_passage` return up to three passages of each paper instead
   of one, and as many passages as asked; `max_per_paper` sets the limit. The passage that holds only
   a paper's title and authors gives way to its text, and each passage of `get_relevant_passages`

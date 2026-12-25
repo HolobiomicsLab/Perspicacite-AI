@@ -388,7 +388,7 @@ you which recipe to open.
 | a precise question (a value, a condition, a table) | ten passages, at most three per paper; or the named paper only | answer from the passage that states it |
 | `basic` | one query | answer from the top passages |
 | `advanced` | the question plus three rephrasings, fused; then more of each kept paper | answer from what you read |
-| `contradiction` | 25 passages, grouped by paper | claims per paper, then agree / disagree / open |
+| `contradiction` | 25 passages, at most two per paper, grouped by paper | claims per paper, then agree / disagree / open |
 | `deep_research` | a plan of sub-questions, each retrieved, with a literature search where the KB falls short, then a search for contrary evidence | an evidence table, checked, then a synthesis |
 | `literature_survey` | a broad `search_literature` over several databases | themes from the abstracts, then papers to read |
 | `agentic` | whatever the plan needs | plan, act, summarise per paper, replan |

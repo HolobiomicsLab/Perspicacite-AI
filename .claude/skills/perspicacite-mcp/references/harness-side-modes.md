@@ -98,14 +98,15 @@ set `paper_context_chars=12000`, and read `passages` and `papers`.
 
 ## contradiction
 
-1. Retrieve 25 passages for the question, at most 4 per paper
-   (`get_relevant_passages(question, kb_name, k=25, max_per_paper=4)`), and
+1. Retrieve 25 passages for the question, at most 2 per paper
+   (`get_relevant_passages(question, kb_name, k=25, max_per_paper=2)`), and
    group them by paper.
 2. Fewer than 3 papers: give a normal answer and note that there are too few
    papers for an agreement analysis.
 3. For up to 8 papers, write 2 to 4 short claims each, relevant to the
-   question, from that paper's passages (the server reads up to 4 excerpts of
-   600 characters per paper).
+   question, from that paper's whole passages (the server reads up to 2 per
+   paper). The conclusion of a passage is often at its end: do not stop at its
+   first lines.
 4. Sort the claims into three groups: where the papers agree, where they
    disagree (which paper claims what), and what stays open.
 5. Write the brief with four sections in this order: **Net verdict** (first
