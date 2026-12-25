@@ -106,9 +106,10 @@ app at `http://localhost:3000` (streaming chat, KB management, database picker).
   Traces are stored and export as RO-Crate.
 - **Warnings instead of silent zeros.** A backend that is rate-limited, out of quota or missing a
   key says so in the result, so an agent can tell "no paper" from "no answer from the database".
-- **Many sources, one pipeline.** Semantic Scholar, OpenAlex, PubMed, Europe PMC, arXiv, HAL, DBLP,
-  Crossref, PubChem, INSPIRE, ADS, Google Scholar and Valency for search; PMC JATS, arXiv HTML,
-  bioRxiv, open-access PDFs, publisher APIs and your institutional access for full text.
+- **Many sources, one pipeline.** Semantic Scholar, OpenAlex, PubMed, Europe PMC, arXiv, DBLP,
+  PubChem, INSPIRE, ADS, Google Scholar and Valency for search; Crossref to complete references;
+  PMC JATS, arXiv HTML, bioRxiv, open-access PDFs, publisher APIs and your institutional access for
+  full text.
 - **RAG modes for different depths.** `basic`, `advanced` (query expansion, hybrid BM25 + vector),
   `agentic` (tool use, live search), `literature_survey` (field mapping) and `contradiction`
   (agreement, disagreement, open questions).

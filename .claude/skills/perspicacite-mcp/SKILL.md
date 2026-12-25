@@ -167,10 +167,8 @@ mode is off by default, and slow and costly where it is on.
 
 - `basic` — quick single-pass retrieval + synthesis, no rerank. Lowest latency
   (~12s). Good for a fast factual answer from a well-targeted KB.
-- `advanced` — query expansion + WRRF fusion + screening (default). **Best
-  single-claim retrieval mode** in eval (78% stress-bench hit-rate, 93% on hard
-  paraphrases, ~34s p50, zero errors). Use this unless you have a specific
-  reason not to.
+- `advanced` — query expansion + WRRF fusion + screening (default). Use this
+  unless you have a specific reason not to.
 - `deep_research` — a recipe you follow, not a server mode (see above). A
   server that has it off answers `mode_disabled: true` with the same recipe.
 - `contradiction` — surfaces agreement / disagreement / open questions across

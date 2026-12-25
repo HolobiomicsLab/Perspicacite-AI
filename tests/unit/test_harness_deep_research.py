@@ -117,6 +117,14 @@ async def test_the_page_offers_the_mode_only_when_it_is_on(enabled, monkeypatch)
     assert 'id="deep-research-modal"' in page
 
 
+@pytest.mark.parametrize("enabled", [True, False])
+async def test_the_server_tells_the_other_page_whether_it_runs_the_mode(enabled, monkeypatch):
+    health = importlib.import_module("perspicacite.web.routers.health")
+    monkeypatch.setattr(health.app_state, "config", config(enabled), raising=False)
+
+    assert (await health.health_check())["deep_research"] is enabled
+
+
 async def test_the_page_opens_without_a_configuration(monkeypatch):
     monkeypatch.setattr(web.app_state, "config", None, raising=False)
     assert '<option value="deep_research"' not in (await web.get_chat_interface()).body.decode()

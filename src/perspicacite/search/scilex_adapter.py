@@ -546,7 +546,7 @@ class SciLExAdapter:
     name = "scilex"
     description = (
         "SciLEx multi-database academic literature search "
-        "(Semantic Scholar, OpenAlex, PubMed, arXiv, HAL, DBLP)"
+        "(Semantic Scholar, OpenAlex, PubMed, arXiv, DBLP)"
     )
     domains: ClassVar[list[str]] = ["general", "biomedical", "cs"]
     # SciLEx is itself a multi-API fan-out (4+ databases x every year in the

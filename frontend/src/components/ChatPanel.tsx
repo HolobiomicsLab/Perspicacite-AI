@@ -18,6 +18,7 @@ import { estimateCostUsd, formatUsd } from "@/lib/cost";
 import { useLlmModelLabel } from "./useLlmModelLabel";
 import type { RAGMode } from "@/lib/modes";
 import { MODES, accentClasses } from "@/lib/modes";
+import { useOfferedModes } from "@/lib/useOfferedModes";
 import { DATABASES, knownDatabases, type DatabaseId } from "@/lib/databases";
 import { DatabaseGlyph } from "./DatabaseGlyph";
 import { conversations as convApi, databaseDefaults, kb as kbApi, type ConvMessage, type KBSummary } from "@/lib/api";
@@ -821,9 +822,10 @@ function CompactModePicker({
   onChange: (m: RAGMode) => void;
   disabled?: boolean;
 }) {
+  const modes = useOfferedModes(value, onChange);
   return (
     <div className="flex flex-wrap gap-1" role="radiogroup" aria-label="Mode">
-      {MODES.map((m) => {
+      {modes.map((m) => {
         const selected = value === m.id;
         const accent = accentClasses(m.accent);
         return (

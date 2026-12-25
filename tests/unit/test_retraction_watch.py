@@ -320,3 +320,31 @@ def test_search_results_carry_the_notice_wherever_the_doi_is(known):
     assert rw.flag_results(owner, results) is results
     assert ["retraction" in result for result in results] == [True, True, True, False, False]
     assert rw.flag_results(SimpleNamespace(), [{"doi": "10.1234/a"}]) == [{"doi": "10.1234/a"}]
+
+
+async def test_a_search_over_several_kbs_carries_the_notice(known, monkeypatch):
+    from perspicacite.mcp import server
+    from perspicacite.retrieval import multi_kb
+
+    listed = known(row("Retraction", "2/6/2010"))
+    hits = [
+        {"paper_id": doi, "text": "t", "metadata": {"doi": doi, "title": title}, "kb_name": "x"}
+        for doi, title in (("10.1234/a", LONG), ("10.1234/clean", "A sound paper"))
+    ]
+    settings = SimpleNamespace(enabled=True, path=listed.path, max_age_days=99)
+    metas = SimpleNamespace(get_kb_metadata=AsyncMock(return_value=SimpleNamespace(name="x")))
+    state = SimpleNamespace(
+        initialized=True,
+        config=SimpleNamespace(retraction_watch=settings),
+        session_store=metas,
+        vector_store=None,
+        embedding_provider=None,
+    )
+    monkeypatch.setattr(server, "mcp_state", state)
+    monkeypatch.setattr(server, "provider_for_kb", lambda *_: None)
+    monkeypatch.setattr(multi_kb, "check_embedding_compat", lambda _: None)
+    monkeypatch.setattr(multi_kb.MultiKBRetriever, "search", AsyncMock(return_value=hits))
+
+    found = json.loads(await server.search_knowledge_base(query="q", kb_names=["x", "y"]))
+
+    assert ["retraction" in result for result in found["results"]] == [True, False]
