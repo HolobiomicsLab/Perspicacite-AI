@@ -168,13 +168,21 @@ async def resolve_paper_scope_for_query(
     return PaperScopeResult(max_papers=cap)
 
 
+# Score of a paper the question names, when the search did not return it.
+NAMED_PAPER_SCORE = 0.55
+
+
 def merge_scope_with_candidates(
     candidate_order: list[str],
     paper_scores: dict[str, float],
     scope: PaperScopeResult | None,
     cap: int,
 ) -> list[str]:
-    """Merge forced paper IDs with vector-ranked candidates and apply ``cap``."""
+    """Merge forced paper IDs with vector-ranked candidates and apply ``cap``.
+
+    A forced paper may be missing from ``paper_scores``: read its score with
+    ``NAMED_PAPER_SCORE`` as the default.
+    """
     if not scope or not scope.forced_paper_ids:
         return candidate_order[:cap]
 

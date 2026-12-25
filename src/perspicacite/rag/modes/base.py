@@ -92,6 +92,27 @@ class BaseRAGMode(ABC):
         dkb._initialized = True
         return dkb
 
+    async def _add_best_passages(
+        self,
+        papers: list[dict[str, Any]],
+        query: str,
+        request: RAGRequest,
+        vector_store: Any,
+        embedding_provider: Any,
+    ) -> None:
+        """Give each selected paper its passages that answer ``query`` best."""
+        from perspicacite.models.kb import chroma_collection_name_for_kb
+        from perspicacite.rag.reading import add_best_passages
+
+        names = getattr(request, "kb_names", None) or [getattr(request, "kb_name", "default")]
+        await add_best_passages(
+            papers,
+            query,
+            collections=[chroma_collection_name_for_kb(name) for name in names],
+            vector_store=vector_store,
+            embedding_provider=embedding_provider,
+        )
+
     def _build_messages(
         self,
         query: str,

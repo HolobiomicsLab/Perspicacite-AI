@@ -12,7 +12,11 @@ from typing import TYPE_CHECKING, Any
 from perspicacite.llm.embeddings import EmbeddingFailedError
 from perspicacite.logging import get_logger
 from perspicacite.rag.paper_metadata_codec import decode_paper_metadata_json
-from perspicacite.rag.query_scope import PaperScopeResult, merge_scope_with_candidates
+from perspicacite.rag.query_scope import (
+    NAMED_PAPER_SCORE,
+    PaperScopeResult,
+    merge_scope_with_candidates,
+)
 from perspicacite.retrieval.chroma_store import _metadata_to_chunk
 from perspicacite.retrieval.passage_search import best_passages, candidates_for
 
@@ -465,7 +469,7 @@ DOI: {paper.doi or 'Unknown'}"""
 
         if paper_scope and paper_scope.forced_paper_ids and not hit_chunks:
             for pid in paper_scope.forced_paper_ids:
-                paper_scores[pid] = 0.55
+                paper_scores[pid] = NAMED_PAPER_SCORE
                 row = await self.vector_store.peek_paper_metadata_row(
                     self.collection_name, pid
                 )
@@ -537,7 +541,7 @@ DOI: {paper.doi or 'Unknown'}"""
             meta = paper_meta.get(pid)
             results.append({
                 "paper_id": pid,
-                "paper_score": paper_scores[pid],
+                "paper_score": paper_scores.get(pid, NAMED_PAPER_SCORE),
                 "title": getattr(meta, "title", None),
                 "authors": getattr(meta, "authors", None),
                 "year": getattr(meta, "year", None),
