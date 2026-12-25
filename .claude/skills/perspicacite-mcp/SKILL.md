@@ -58,7 +58,9 @@ Known databases: `valency`, `openalex`, `pubmed`, `europepmc`, `pubchem`,
 | A synthesized, cited answer | the search tools, then your own synthesis (§10); `generate_report` in the cases §10 lists |
 | A raw list of candidate papers | `search_literature` |
 | Passages similar to a sentence/paragraph you hold | `search_by_passage` |
-| Keyword passages from a KB | `get_relevant_passages(adaptive=True)` |
+| Which papers of a KB matter for a question | `search_knowledge_base`: each paper once, with its best passage |
+| Keyword passages from a KB | `get_relevant_passages(adaptive=True)`: up to `max_per_paper` passages of each paper, 3 by default |
+| What one paper of a KB says on a point | `get_relevant_passages(query, kb_name, paper_doi=...)`; for a table or a whole section, `get_paper_content` |
 | What the `advanced` mode retrieves, without its synthesis | `search_fused_passages` (newer servers; `get_usage_guide` lists it) |
 | Structured numeric parameters from passages | `extract_parameters_from_passages` |
 | Documented failure modes / limitations from passages | `extract_failure_modes_from_passages` |
@@ -383,9 +385,10 @@ you which recipe to open.
 
 | Mode | Retrieval you run | Reasoning you do |
 |-----------------------|-------------------|------------------|
+| a precise question (a value, a condition, a table) | ten passages, at most three per paper; or the named paper only | answer from the passage that states it |
 | `basic` | one query | answer from the top passages |
 | `advanced` | the question plus three rephrasings, fused; then more of each kept paper | answer from what you read |
-| `contradiction` | 25 passages, grouped by paper | claims per paper, then agree / disagree / open |
+| `contradiction` | 25 passages, at most two per paper, grouped by paper | claims per paper, then agree / disagree / open |
 | `deep_research` | a plan of sub-questions, each retrieved, with a literature search where the KB falls short, then a search for contrary evidence | an evidence table, checked, then a synthesis |
 | `literature_survey` | a broad `search_literature` over several databases | themes from the abstracts, then papers to read |
 | `agentic` | whatever the plan needs | plan, act, summarise per paper, replan |

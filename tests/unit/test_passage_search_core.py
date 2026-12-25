@@ -16,7 +16,7 @@ class _FakeRetriever:
         self._results = results
         self.calls: list[tuple] = []
 
-    async def search(self, query, top_k=10, filters=None):
+    async def search(self, query, top_k=10, filters=None, max_per_paper=1):
         self.calls.append((query, top_k, filters))
         return self._results
 

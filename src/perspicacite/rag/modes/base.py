@@ -56,8 +56,8 @@ class BaseRAGMode(ABC):
         """
         from perspicacite.models.kb import chroma_collection_name_for_kb
 
-        kb_names = getattr(request, "kb_names", None)
-        if kb_names and len(kb_names) > 1:
+        kb_names = list(dict.fromkeys(getattr(request, "kb_names", None) or []))
+        if len(kb_names) > 1:
             from types import SimpleNamespace
 
             from perspicacite.retrieval.multi_kb import MultiKBRetriever
@@ -91,6 +91,33 @@ class BaseRAGMode(ABC):
         dkb.kb_name = single_name
         dkb._initialized = True
         return dkb
+
+    @staticmethod
+    def _searched_collections(request: RAGRequest) -> list[str]:
+        """Return the collections of the knowledge bases the request names."""
+        from perspicacite.models.kb import chroma_collection_name_for_kb
+
+        names = getattr(request, "kb_names", None) or [getattr(request, "kb_name", "default")]
+        return [chroma_collection_name_for_kb(name) for name in dict.fromkeys(names)]
+
+    async def _add_best_passages(
+        self,
+        papers: list[dict[str, Any]],
+        query: str,
+        request: RAGRequest,
+        vector_store: Any,
+        embedding_provider: Any,
+    ) -> None:
+        """Give each selected paper its passages that answer ``query`` best."""
+        from perspicacite.rag.reading import add_best_passages
+
+        await add_best_passages(
+            papers,
+            query,
+            collections=self._searched_collections(request),
+            vector_store=vector_store,
+            embedding_provider=embedding_provider,
+        )
 
     def _build_messages(
         self,

@@ -1141,6 +1141,8 @@ def _filters_to_where(filters: SearchFilters) -> dict[str, Any] | None:
         # `source_skill=<bundle.yml:name>` so queries can filter to one
         # skill inside a composite KB.
         conditions.append({"source_skill": filters.source_skill})
+    if filters.paper_ids:
+        conditions.append({"paper_id": {"$in": filters.paper_ids}})
 
     if not conditions:
         return None

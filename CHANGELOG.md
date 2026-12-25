@@ -56,6 +56,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The `basic` and `advanced` modes show the model the passages that answer the question. They chose a
+  paper for its best passage, then read only the first 4,000 or 12,000 characters of it. They now
+  read its record, its abstract and its best passages, within 8,000 and 12,000 characters. On 150
+  precise questions, `basic` answers 39 % instead of 10 %, and `advanced` 63 % instead of 37 %.
+  `search_fused_passages` with `paper_context_chars` returns the same text.
+- The `contradiction` mode reads up to two whole passages of each paper. It read the first 600
+  characters of one passage, about a tenth of it. On the 188 judged claims of the SciFact
+  development set, 80 % of the verdicts are right instead of 65 %, with Mistral Flash.
+- `get_relevant_passages` and `search_by_passage` return up to three passages of each paper instead
+  of one, and as many passages as asked; `max_per_paper` sets the limit. The passage that holds only
+  a paper's title and authors gives way to its text, and each passage of `get_relevant_passages`
+  names its paper in `title`. `search_knowledge_base` still returns each paper once, and now says so.
 - Valency is the first default database when its key is set, on the web page, in every mode, in the
   knowledge base builder and in the MCP tools. Without a key, Europe PMC takes its place. OpenAlex
   and PubMed stay; Semantic Scholar and Google Scholar are searched only when named. Each query is
@@ -120,6 +132,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A question that names a paper, by its title in quotes or its DOI, no longer stops `basic` and
+  `advanced` with an error when the search did not return that paper. The paper is looked up in the
+  knowledge bases that are searched.
+- With several knowledge bases, `basic` reads a paper in the one that holds most of its text. It
+  could read the abstract kept in one and miss the full text kept in another.
+- `get_relevant_passages(paper_doi=...)` searches that paper only. The argument was accepted and
+  ignored.
+- `get_relevant_passages` and `search_by_passage` failed on every call that named several knowledge
+  bases.
+- A knowledge base made with another embedding model than the server's can be read again: these two
+  tools, `search_fused_passages`, `search_knowledge_base` over several knowledge bases, and the
+  reports of every mode embed the question with the model of the knowledge base. They failed with a
+  dimension error. The agentic chat of the web page still uses the server's model.
 - Elsevier full texts are read whole. Each paragraph used to stop at its first citation,
   italic or subscript, which lost half to four fifths of the text of the articles measured.
   Knowledge bases that already hold such papers keep the cut text until those papers are

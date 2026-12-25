@@ -85,24 +85,25 @@ class PaperScopeResult:
 
 async def resolve_paper_scope_for_query(
     query: str,
-    collection: str,
+    collections: str | list[str],
     vector_store: Any,
     *,
     max_papers_override: int | None = None,
     hard_cap: int = 5,
 ) -> PaperScopeResult:
-    """Match quoted titles / DOIs in ``query`` to KB papers via chunk metadata."""
+    """Match quoted titles / DOIs in ``query`` to papers of the KBs that are searched."""
+    searched = [collections] if isinstance(collections, str) else list(collections)
     quoted, dois = extract_paper_references(query)
     if not quoted and not dois:
         cap = min(hard_cap, max_papers_override or hard_cap)
         return PaperScopeResult(max_papers=cap)
 
     if not hasattr(vector_store, "list_paper_metadata"):
-        logger.warning("query_scope_no_list_paper_metadata", collection=collection)
+        logger.warning("query_scope_no_list_paper_metadata", collections=searched)
         cap = min(hard_cap, max_papers_override or hard_cap)
         return PaperScopeResult(max_papers=cap)
 
-    papers = await vector_store.list_paper_metadata(collection)
+    papers = [row for name in searched for row in await vector_store.list_paper_metadata(name)]
     if not papers:
         cap = min(hard_cap, max_papers_override or hard_cap)
         return PaperScopeResult(max_papers=cap)
@@ -168,13 +169,21 @@ async def resolve_paper_scope_for_query(
     return PaperScopeResult(max_papers=cap)
 
 
+# Score of a paper the question names, when the search did not return it.
+NAMED_PAPER_SCORE = 0.55
+
+
 def merge_scope_with_candidates(
     candidate_order: list[str],
     paper_scores: dict[str, float],
     scope: PaperScopeResult | None,
     cap: int,
 ) -> list[str]:
-    """Merge forced paper IDs with vector-ranked candidates and apply ``cap``."""
+    """Merge forced paper IDs with vector-ranked candidates and apply ``cap``.
+
+    A forced paper may be missing from ``paper_scores``: read its score with
+    ``NAMED_PAPER_SCORE`` as the default.
+    """
     if not scope or not scope.forced_paper_ids:
         return candidate_order[:cap]
 

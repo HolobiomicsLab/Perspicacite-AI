@@ -41,6 +41,9 @@ from perspicacite.rag.utils import (
 from perspicacite.rag.web_search import describe_search_warning
 logger = get_logger("perspicacite.rag.modes.basic")
 
+# What the answer prompt holds of each paper: its start and about one passage.
+PAPER_CONTEXT_CHARS = 8000
+
 # ---------------------------------------------------------------------------
 # HyDE model resolution
 # ---------------------------------------------------------------------------
@@ -353,7 +356,6 @@ class BasicRAGMode(BaseRAGMode):
         )
 
         dkb = self._build_kb_retriever(request, vector_store, embedding_provider)
-        collection = dkb.collection_name
         retrieval_query, refined = await compute_retrieval_query(request, llm)
         if refined:
             request.refined_query = refined  # type: ignore[misc]
@@ -372,7 +374,7 @@ class BasicRAGMode(BaseRAGMode):
 
         scope = await resolve_paper_scope_for_query(
             retrieval_query,
-            collection,
+            self._searched_collections(request),
             vector_store,
             max_papers_override=getattr(request, "max_papers_retrieval", None),
         )
@@ -389,6 +391,9 @@ class BasicRAGMode(BaseRAGMode):
                 top_k=self.initial_docs,
                 paper_scope=scope,
                 max_papers_cap=cap,
+            )
+            await self._add_best_passages(
+                paper_results, retrieval_query, request, vector_store, embedding_provider
             )
             logger.info("basic_two_pass", papers=len(paper_results), candidate_pool=self.initial_docs)
         else:
@@ -495,7 +500,9 @@ class BasicRAGMode(BaseRAGMode):
 
         # Step 2: Generate response using full paper context
         if paper_results:
-            context = format_paper_results_for_prompt(paper_results, max_chars_per_paper=4000)
+            context = format_paper_results_for_prompt(
+                paper_results, max_chars_per_paper=PAPER_CONTEXT_CHARS
+            )
         else:
             context = "No relevant papers found."
 
@@ -568,7 +575,6 @@ class BasicRAGMode(BaseRAGMode):
         yield StreamEvent.status("Basic RAG: Retrieving documents...")
 
         dkb = self._build_kb_retriever(request, vector_store, embedding_provider)
-        collection = dkb.collection_name
         retrieval_query, refined = await compute_retrieval_query(request, llm)
         if refined:
             request.refined_query = refined  # type: ignore[misc]
@@ -603,7 +609,7 @@ class BasicRAGMode(BaseRAGMode):
 
         scope = await resolve_paper_scope_for_query(
             retrieval_query,
-            collection,
+            self._searched_collections(request),
             vector_store,
             max_papers_override=getattr(request, "max_papers_retrieval", None),
         )
@@ -615,6 +621,9 @@ class BasicRAGMode(BaseRAGMode):
                 top_k=self.initial_docs,   # over-retrieve then cap — was top_k=cap (bug)
                 paper_scope=scope,
                 max_papers_cap=cap,
+            )
+            await self._add_best_passages(
+                paper_results, retrieval_query, request, vector_store, embedding_provider
             )
             logger.info("basic_stream_two_pass", papers=len(paper_results), candidate_pool=self.initial_docs)
         else:
@@ -883,7 +892,9 @@ class BasicRAGMode(BaseRAGMode):
         emit_phase(_phase_sink, phase="synthesize", state="running")
         yield StreamEvent.status("Basic RAG: Generating response...")
 
-        context = format_paper_results_for_prompt(paper_results, max_chars_per_paper=4000)
+        context = format_paper_results_for_prompt(
+                paper_results, max_chars_per_paper=PAPER_CONTEXT_CHARS
+            )
         hist = format_conversation_block(getattr(request, "conversation_history", None))
         user_body = (
             f"Documents:\n{context}\n\nQuestion: {request.query}\n\n"

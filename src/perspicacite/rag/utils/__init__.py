@@ -13,6 +13,7 @@ from perspicacite.rag.prompts import (
     UNTRUSTED_DOCUMENT_CLOSE,
     UNTRUSTED_DOCUMENT_OPEN,
 )
+from perspicacite.rag.reading import text_to_read
 
 
 def strip_bibtex_braces(s: str | None) -> str:
@@ -548,9 +549,9 @@ def format_paper_results_for_prompt(
             header += f" | DOI: {doi}"
         header += f" | relevance: {score:.2f}"
 
-        # Truncate full text
+        # Keep the start of the paper and the passages that answer the question
         if len(full_text) > max_chars_per_paper:
-            full_text = full_text[:max_chars_per_paper] + "\n[...truncated]"
+            full_text = text_to_read(paper, max_chars_per_paper) + "\n[...truncated]"
 
         # Header (trusted metadata) stays outside the untrusted markers; the
         # paper's full text is attacker-influenceable and goes inside.

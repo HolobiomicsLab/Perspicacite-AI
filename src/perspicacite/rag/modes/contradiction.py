@@ -41,6 +41,9 @@ logger = get_logger("perspicacite.rag.modes.contradiction")
 
 MIN_PAPERS_FOR_ANALYSIS = 3
 RETRIEVAL_TOP_K = 25
+# What the claim summary reads of each paper. A passage is about 1000 words.
+EXCERPTS_PER_PAPER = 2
+MAX_EXCERPT_CHARS = 8000
 
 
 class ContradictionRAGMode(BaseRAGMode):
@@ -62,7 +65,9 @@ class ContradictionRAGMode(BaseRAGMode):
     ) -> list[dict[str, Any]]:
         """Retrieve chunks from the KB (or multiple KBs), returning raw dicts from search()."""
         dkb = self._build_kb_retriever(request, vector_store, embedding_provider)
-        results = await dkb.search(request.query, top_k=RETRIEVAL_TOP_K)
+        results = await dkb.search(
+            request.query, top_k=RETRIEVAL_TOP_K, max_per_paper=EXCERPTS_PER_PAPER
+        )
         if getattr(request, "recency_weight", None):
             from perspicacite.retrieval.recency import apply_recency_weighting
 
@@ -140,7 +145,9 @@ class ContradictionRAGMode(BaseRAGMode):
         summaries: list[dict[str, Any]] = []
         for pid in list(by_paper.keys())[:cap]:
             chunks = by_paper[pid]
-            excerpts = "\n---\n".join(self._chunk_text(c)[:600] for c in chunks[:4])
+            excerpts = "\n---\n".join(
+                self._chunk_text(c)[:MAX_EXCERPT_CHARS] for c in chunks[:EXCERPTS_PER_PAPER]
+            )
             meta = self._chunk_meta(chunks[0])
             title = meta.get("title") or pid
             doi = meta.get("doi") or pid
@@ -283,7 +290,7 @@ class ContradictionRAGMode(BaseRAGMode):
         if not chunks:
             yield StreamEvent.content("No relevant documents found.")
             return
-        context = "\n\n---\n\n".join(self._chunk_text(c)[:800] for c in chunks[:8])
+        context = "\n\n---\n\n".join(self._chunk_text(c)[:MAX_EXCERPT_CHARS] for c in chunks[:8])
         base_messages = self._build_messages(
             query=request.query,
             context=context,

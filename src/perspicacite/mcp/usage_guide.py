@@ -115,8 +115,10 @@ _TOOL_ENTRIES: list[dict] = [
     {
         "name": "search_knowledge_base",
         "purpose": "Semantic search over papers in one or more KBs.",
-        "when_to_use": "Retrieve relevant papers already ingested into a KB.",
-        "key_knobs": ["kb_names", "k"],
+        "when_to_use": (
+            "Find which papers of a KB matter: each paper comes once, with its best passage."
+        ),
+        "key_knobs": ["kb_names", "top_k"],
     },
     {
         "name": "search_skill_kb",
@@ -133,13 +135,16 @@ _TOOL_ENTRIES: list[dict] = [
         "name": "search_by_passage",
         "purpose": "Retrieve KB passages similar to an arbitrary input text, with source/license records.",
         "when_to_use": "Find citable supporting passages for a given sentence/paragraph.",
-        "key_knobs": ["kb_names", "k", "min_score"],
+        "key_knobs": ["kb_names", "k", "min_score", "max_per_paper"],
     },
     {
         "name": "get_relevant_passages",
         "purpose": "Keyword-style passage retrieval with optional adaptive re-query.",
-        "when_to_use": "Pull passages for a search query; set adaptive on sparse KBs.",
-        "key_knobs": ["kb_names", "k", "paper_doi", "adaptive"],
+        "when_to_use": (
+            "Pull passages for a search query, up to max_per_paper of each paper; set "
+            "paper_doi to search one paper, and adaptive on sparse KBs."
+        ),
+        "key_knobs": ["kb_names", "k", "max_per_paper", "paper_doi", "adaptive"],
     },
     {
         "name": "search_fused_passages",

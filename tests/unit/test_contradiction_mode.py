@@ -322,3 +322,60 @@ async def test_contradiction_exported_from_modes():
     from perspicacite.rag.modes import ContradictionRAGMode
 
     assert ContradictionRAGMode is not None
+
+
+@pytest.mark.asyncio
+async def test_claims_are_written_from_whole_passages_of_each_paper():
+    from perspicacite.rag.modes.contradiction import ContradictionRAGMode
+
+    seen = []
+
+    class _Reader:
+        async def complete(self, messages, **kw):
+            seen.append(messages[0]["content"])
+            return "- claim"
+
+    passages = [_Chunk("a", "word " * 1000 + ending) for ending in ("END-1", "END-2", "END-3")]
+    mode = ContradictionRAGMode(Config())
+    await mode._summarize_claims({"a": passages}, "does X hold?", _Reader(), cap=8)
+
+    assert "END-1" in seen[0] and "END-2" in seen[0]
+    assert "END-3" not in seen[0]
+
+
+@pytest.mark.asyncio
+async def test_retrieval_asks_for_more_than_one_passage_of_a_paper(monkeypatch):
+    from perspicacite.rag.modes import contradiction
+
+    asked = {}
+
+    class _Kb:
+        async def search(self, query, **options):
+            asked.update(options)
+            return []
+
+    mode = contradiction.ContradictionRAGMode(Config())
+    monkeypatch.setattr(mode, "_build_kb_retriever", lambda *a: _Kb())
+    await mode._retrieve(RAGRequest(query="q", kb_name="kb", mode=RAGMode.CONTRADICTION), None, None)
+
+    assert asked == {"top_k": 25, "max_per_paper": contradiction.EXCERPTS_PER_PAPER}
+
+
+@pytest.mark.asyncio
+async def test_with_too_few_papers_the_answer_still_reads_whole_passages():
+    from perspicacite.rag.modes.contradiction import ContradictionRAGMode
+
+    seen = []
+
+    class _Reader:
+        async def stream(self, messages, **kw):
+            seen.append(str(messages))
+            yield "ok"
+
+    request = RAGRequest(query="q", kb_name="kb", mode=RAGMode.CONTRADICTION)
+    passages = [_Chunk("a", "word " * 1000 + "THE-END")]
+    stream = ContradictionRAGMode(Config())._fallback_answer_stream(request, passages, _Reader())
+    async for _ in stream:
+        pass
+
+    assert "THE-END" in seen[0]

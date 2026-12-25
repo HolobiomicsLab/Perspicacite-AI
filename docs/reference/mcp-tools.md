@@ -295,8 +295,9 @@ Keyword/query-style passage retrieval with an optional adaptive re-query when th
 | `kb_name` | string | `"default"` | Single-KB scope (default "default"). |
 | `kb_names` | array[string] or null | `null` | Optional multi-KB list (default None); all KBs must share the same embedding model. When len > 1 it supersedes ``kb_name``. |
 | `k` | integer | `10` | Top-k passages per attempt (default 10, max 50). |
-| `paper_doi` | string or null | `null` | Optional DOI scope-filter (default None; reserved, not yet enforced). |
+| `paper_doi` | string or null | `null` | Search this paper only (default None). ``max_per_paper`` then does not apply. An error says when the KB does not hold it. |
 | `adaptive` | boolean | `false` | When True (default False), retry once with a rephrased query if the first attempt returns no passages. |
+| `max_per_paper` | integer | `3` | Passages of one paper to return at most (default 3). |
 
 ### `ground_paper`
 
@@ -319,6 +320,7 @@ Retrieve KB passages semantically similar to an arbitrary input text (a sentence
 | `kb_names` | array[string] or null | `null` | Optional list of KBs to query together (default None). All must share the same embedding model; when len > 1 it supersedes ``kb_name``. |
 | `k` | integer | `5` | Top-k matches to return (default 5, max 50). |
 | `min_score` | number or null | `null` | Optional similarity floor in [0, 1] (default None); matches scoring below it are dropped. |
+| `max_per_paper` | integer | `3` | Passages of one paper to return at most (default 3). |
 
 ### `search_knowledge_base`
 

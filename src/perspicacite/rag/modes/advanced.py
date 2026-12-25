@@ -41,10 +41,12 @@ from perspicacite.rag.prompts import (
     get_mandatory_prompt,
 )
 from perspicacite.rag.query_scope import (
+    NAMED_PAPER_SCORE,
     PaperScopeResult,
     merge_scope_with_candidates,
     resolve_paper_scope_for_query,
 )
+from perspicacite.rag.reading import text_to_read
 from perspicacite.rag.relevancy import assess_query_complexity, reorder_documents_by_relevance
 from perspicacite.rag.utils import (
     deduplicate_chunk_overlaps,
@@ -166,13 +168,16 @@ async def assemble_advanced_paper_results(
         ordered,
         fail_on_error=require_all_chunks,
     )
+    for chunk in chunks:  # a paper the question names was not among the documents
+        metadata = getattr(chunk, "metadata", None)
+        paper_meta.setdefault(getattr(metadata, "paper_id", None), metadata)
     assembled = assemble_paper_chunks(chunks)
     if require_all_chunks and any(not assembled.get(paper_id) for paper_id in ordered):
         raise RuntimeError("Could not load chunks for every selected paper")
     return [
         {
             "paper_id": paper_id,
-            "paper_score": paper_scores[paper_id],
+            "paper_score": paper_scores.get(paper_id, NAMED_PAPER_SCORE),
             "title": getattr(paper_meta.get(paper_id), "title", None),
             "authors": getattr(paper_meta.get(paper_id), "authors", None),
             "year": getattr(paper_meta.get(paper_id), "year", None),
@@ -383,7 +388,7 @@ EVIDENCE EPISTEMICS: Only conclude a claim is REFUTED when a retrieved paper EXP
             request.refined_query = refined  # type: ignore[misc]
         scope = await resolve_paper_scope_for_query(
             retrieval_query,
-            kb_collection,
+            collection_names,
             vector_store,
             max_papers_override=getattr(request, "max_papers_retrieval", None),
         )
@@ -434,6 +439,9 @@ EVIDENCE EPISTEMICS: Only conclude a claim is REFUTED when a retrieved paper EXP
                 collection_names,
                 scope=scope,
                 max_papers=cap,
+            )
+            await self._add_best_passages(
+                paper_results, retrieval_query, request, vector_store, embedding_provider
             )
 
         # Apply optional recency weighting
@@ -577,7 +585,7 @@ EVIDENCE EPISTEMICS: Only conclude a claim is REFUTED when a retrieved paper EXP
         context_with_citations = ""
         sc: Counter[tuple[str, str]] = Counter()
         for p in paper_results:
-            text = (p.get("full_text") or "")[:ANSWER_PAPER_CONTEXT_CHARS]
+            text = text_to_read(p, ANSWER_PAPER_CONTEXT_CHARS)
             cit = p.get("title") or p.get("doi") or "Unknown"
             doi = p.get("doi") or ""
             url = f"https://doi.org/{doi}" if doi else ""
@@ -656,7 +664,7 @@ Sources:
             )
         scope = await resolve_paper_scope_for_query(
             retrieval_query,
-            kb_collection,
+            collection_names,
             vector_store,
             max_papers_override=getattr(request, "max_papers_retrieval", None),
         )
@@ -832,6 +840,9 @@ Sources:
                 collection_names,
                 scope=scope,
                 max_papers=cap,
+            )
+            await self._add_best_passages(
+                paper_results, retrieval_query, request, vector_store, embedding_provider
             )
 
         # Apply optional recency weighting
@@ -1418,7 +1429,7 @@ Provide a comprehensive answer based on the documents above."""
             context_with_citations = ""
             sc = Counter()
             for p in paper_results:
-                text = (p.get("full_text") or "")[:ANSWER_PAPER_CONTEXT_CHARS]
+                text = text_to_read(p, ANSWER_PAPER_CONTEXT_CHARS)
                 cit = p.get("title") or p.get("doi") or "Unknown"
                 doi = p.get("doi") or ""
                 url = f"https://doi.org/{doi}" if doi else ""

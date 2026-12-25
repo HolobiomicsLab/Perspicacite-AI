@@ -7,9 +7,13 @@ from typing import TYPE_CHECKING, Any
 
 from perspicacite.llm.embeddings import EmbeddingFailedError
 from perspicacite.logging import get_logger
+from perspicacite.retrieval.passage_search import best_passages, candidates_for
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
+
+    from perspicacite.models.search import SearchFilters
+    from perspicacite.rag.query_scope import PaperScopeResult
 
 logger = get_logger("perspicacite.retrieval.multi_kb")
 
@@ -87,13 +91,14 @@ class MultiKBRetriever:
         query: str,
         top_k: int | None = None,
         min_score: float | None = None,
+        filters: SearchFilters | None = None,
+        max_per_paper: int = 1,
     ) -> list[dict[str, Any]]:
         top_k = top_k or self.default_top_k
         min_score = self.default_min_score if min_score is None else min_score
         query_embeddings = await self.embedding_service.embed_query([query])
         query_embedding = query_embeddings[0]
-        merged: dict[str, dict[str, Any]] = {}  # paper_id -> best dict
-        orderless: list[dict[str, Any]] = []
+        hits: list[dict[str, Any]] = []
         for meta in self.kb_metas:
             coll = getattr(meta, "collection_name", None)
             if not coll:
@@ -102,7 +107,8 @@ class MultiKBRetriever:
                 results = await self.vector_store.search(
                     collection=coll,
                     query_embedding=query_embedding,
-                    top_k=top_k * 2,
+                    top_k=candidates_for(top_k, max_per_paper),
+                    filters=filters,
                 )
             except EmbeddingFailedError:
                 # A degenerate query fails against every collection, so skipping
@@ -126,15 +132,9 @@ class MultiKBRetriever:
                     "metadata": meta_obj,
                     "kb_name": kb_display,
                 }
-                if pid:
-                    prev = merged.get(pid)
-                    if prev is None or score > prev["score"]:
-                        merged[pid] = d
-                else:
-                    orderless.append(d)
-        combined = list(merged.values()) + orderless
-        combined.sort(key=lambda x: x["score"], reverse=True)
-        result = combined[:top_k]
+                hits.append(d)
+        hits.sort(key=lambda x: x["score"], reverse=True)
+        result = best_passages(hits, top_k, max_per_paper)
         logger.info(
             "multi_kb_search",
             kbs=[getattr(m, "name", "?") for m in self.kb_metas],
@@ -149,6 +149,7 @@ class MultiKBRetriever:
         min_score: float | None = None,
         *,
         max_papers_cap: int | None = None,
+        paper_scope: PaperScopeResult | None = None,
         **_: Any,
     ) -> list[dict[str, Any]]:
         """Multi-KB two-pass retrieval: chunk hits → identify top papers
@@ -159,25 +160,32 @@ class MultiKBRetriever:
         kb_name, chunks, full_text``. This unblocks the multi-KB code path
         in BasicRAGMode (which previously returned "Unknown title, score 0.00"
         because the v1 delegate handed back chunk-shaped dicts).
+
+        ``paper_scope`` holds the papers the question names: they are read
+        first, found by the search or not.
         """
+        from perspicacite.rag.query_scope import NAMED_PAPER_SCORE, merge_scope_with_candidates
+
+        named = bool(paper_scope and paper_scope.forced_paper_ids)
         top_k = top_k or self.default_top_k
         min_score = self.default_min_score if min_score is None else min_score
         hard_cap = min(max_papers_cap or top_k, 5)
 
         # ── Pass 1: fan chunk-level vector search across collections ─────
         chunk_hits = await self.search(query, top_k=top_k, min_score=min_score)
-        if not chunk_hits:
+        if not chunk_hits and not named:
             return []
 
         # ── Group by paper_id, keep best score per paper + winning kb_name ─
         paper_scores: dict[str, float] = {}
         paper_meta: dict[str, Any] = {}
         paper_kb: dict[str, str] = {}  # paper_id → kb_display name
-        paper_collection: dict[str, str] = {}  # paper_id → chroma collection
         # Map kb display name → collection name for the pass-2 fetch.
         kb_to_collection: dict[str, str] = {}
         for meta in self.kb_metas:
-            kb_to_collection[getattr(meta, "name", "")] = getattr(meta, "collection_name", "")
+            coll = getattr(meta, "collection_name", None)
+            if coll:
+                kb_to_collection[getattr(meta, "name", None) or coll] = coll
 
         for hit in chunk_hits:
             pid = hit.get("paper_id")
@@ -189,36 +197,32 @@ class MultiKBRetriever:
                 paper_scores[pid] = score
                 paper_meta[pid] = hit.get("metadata")
                 paper_kb[pid] = kb_disp
-                paper_collection[pid] = kb_to_collection.get(kb_disp, "")
 
-        if not paper_scores:
+        if not paper_scores and not named:
             return []
 
-        # Take the top ``hard_cap`` papers across all KBs.
-        candidate_order = sorted(
-            paper_scores.keys(), key=lambda p: -paper_scores[p]
-        )[:hard_cap]
+        # Take the top ``hard_cap`` papers across all KBs, those named first.
+        ranked = sorted(paper_scores, key=lambda p: -paper_scores[p])
+        candidate_order = merge_scope_with_candidates(ranked, paper_scores, paper_scope, hard_cap)
 
-        # ── Pass 2: fetch all chunks for each top paper from its own collection ─
+        # ── Pass 2: read each top paper in the KB that holds most of its text ─
+        held = await self._load_papers(kb_to_collection, candidate_order)
+
         results: list[dict[str, Any]] = []
         for pid in candidate_order:
-            coll = paper_collection.get(pid)
-            if not coll:
-                continue
-            try:
-                paper_chunks = await self.vector_store.get_chunks_by_paper_ids(coll, [pid])
-            except Exception as e:
-                logger.warning("multi_kb_pass2_failed", paper_id=pid, error=str(e))
-                paper_chunks = []
-            # Dedup overlap (chunks of one paper share overlap-window text).
-            from perspicacite.rag.utils import deduplicate_chunk_overlaps
-            deduped = deduplicate_chunk_overlaps(paper_chunks, overlap_words=50)
+            # The KB of the best hit comes first, and wins when others hold as much.
+            order = dict.fromkeys([paper_kb.get(pid), *held])
+            kbs = [kb for kb in order if pid in held.get(kb, {})]
+            if kbs:
+                paper_kb[pid] = max(kbs, key=lambda kb: sum(len(c["text"]) for c in held[kb][pid]))
+            deduped = held[paper_kb[pid]][pid] if kbs else []
 
-            meta = paper_meta.get(pid)
+            # What is said of the paper, its text tier included, comes from the KB that is read.
+            meta = next((c["metadata"] for c in deduped if c["metadata"]), paper_meta.get(pid))
             full_text = " ".join(d.get("text", "") for d in deduped)
             results.append({
                 "paper_id": pid,
-                "paper_score": paper_scores[pid],
+                "paper_score": paper_scores.get(pid, NAMED_PAPER_SCORE),
                 "title": getattr(meta, "title", None) if meta else None,
                 "authors": getattr(meta, "authors", None) if meta else None,
                 "year": getattr(meta, "year", None) if meta else None,
@@ -235,6 +239,24 @@ class MultiKBRetriever:
             papers=len(results),
         )
         return results
+
+    async def _load_papers(
+        self, kb_to_collection: dict[str, str], paper_ids: list[str]
+    ) -> dict[str, dict[str, list[dict[str, Any]]]]:
+        """Return the passages of each paper in each KB, without what they share."""
+        from perspicacite.rag.utils import deduplicate_chunk_overlaps
+
+        held: dict[str, dict[str, list[dict[str, Any]]]] = {}
+        for kb, collection in kb_to_collection.items():
+            try:
+                chunks = await self.vector_store.get_chunks_by_paper_ids(collection, paper_ids)
+            except Exception as e:
+                logger.warning("multi_kb_pass2_failed", kb=kb, error=str(e))
+                continue
+            papers = held.setdefault(kb, {})
+            for chunk in deduplicate_chunk_overlaps(chunks):
+                papers.setdefault(chunk["paper_id"], []).append(chunk)
+        return held
 
 
 async def query_chunks_across_collections(

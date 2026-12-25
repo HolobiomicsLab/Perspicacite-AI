@@ -193,7 +193,7 @@ async def test_search_knowledge_base_fans_out_via_multi_kb_retriever() -> None:
     state.initialized = True
     state.config = MagicMock()
     state.llm_client = MagicMock()
-    state.embedding_provider = MagicMock()
+    state.embedding_provider = MagicMock(model_name="text-embedding-3-small")
     state.vector_store = MagicMock()
     state.tool_registry = MagicMock()
     state.provenance_store = None
