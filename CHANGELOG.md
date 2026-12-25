@@ -65,7 +65,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   pieces, within the same limits. The passages found, up to 20 per paper instead of 5, are cut at the
   ends of sentences into pieces of about 150 words, and the pieces closest to the question are read.
   On the 1,451 questions of the QASPER test set, with Mistral Flash and the default local index, the
-  text read holds 79 % of the marked evidence instead of 66 %, and the answer score goes from 55.1 to
+  text read holds 79 % of the marked evidence instead of 66 %, and the answer score goes from 55.0 to
   59.6 (62.7 with the whole paper). On 36 questions about metabolomics methods, `basic` gives 28
   complete answers instead of 18, and `advanced` 32 instead of 29. One right answer became wrong: a
   figure caption was read without the sentence that gives the result. Existing indexes are kept.
