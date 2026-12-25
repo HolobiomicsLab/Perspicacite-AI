@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from xml.etree import ElementTree
 
 import pytest
@@ -70,6 +71,31 @@ def test_values_stay_under_their_heading_when_cells_span():
 
 def test_a_row_loses_its_empty_end_but_no_bar_of_its_own():
     assert _grid("<tr><td>1</td><td>|x - 1|</td><td/></tr><tr><td/><td/></tr>") == "1 | |x - 1| ||"
+
+
+def test_a_cell_goes_to_the_column_it_names():
+    grid = (
+        '<tgroup><colspec colname="a"/><colspec colname="b"/><colspec colname="c"/><tbody>'
+        "<row><entry>Drug</entry><entry>Ki</entry><entry>IC50</entry></row>"
+        '<row><entry colname="a">X</entry><entry colname="c">5.2</entry></row>'
+        '<row><entry colname="a" morerows="1">Y</entry>'
+        '<entry namest="b" nameend="c">7</entry></row>'
+        '<row><entry colname="c">8</entry></row></tbody></tgroup>'
+    )
+
+    assert article_xml.render(ElementTree.fromstring(grid)).splitlines() == [
+        "Drug | Ki | IC50 ||",
+        "X | | 5.2 ||",
+        "Y | 7 ||",
+        "| | 8 ||",
+    ]
+
+
+def test_long_runs_of_blanks_are_read_quickly():
+    start = time.perf_counter()
+    article_xml.render(ElementTree.fromstring(f"<sec>{'<p/>' * 40_000}<p>End.</p></sec>"))
+
+    assert time.perf_counter() - start < 5
 
 
 def test_a_malformed_span_counts_for_one():

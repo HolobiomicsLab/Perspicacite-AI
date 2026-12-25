@@ -2,8 +2,8 @@
 
 One renderer serves JATS (PMC, Europe PMC, bioRxiv) and Elsevier's own format.
 Blocks are set apart by a blank line, a table keeps one line per row with its
-cells separated by " | " and "||" at its end, and what the source holds only as
-a picture leaves a note in the text (see :func:`find_gaps`).
+cells separated by " | " and "||" at its end, and a table that the source holds
+only as a picture leaves a note in the text (see :func:`find_gaps`).
 
 A JATS article is more than its ``body``: its tables and figures may sit in
 ``floats-group`` and its appendices in ``back``. A ``sub-article`` or a
@@ -152,7 +152,7 @@ def _own_words(elem: Element) -> str:
 
 
 def _tidy(text: str) -> str:
-    text = re.sub(rf"\s*{_AFTER_LABEL}\s*", " ", text)
+    text = " ".join(part.strip() for part in text.split(_AFTER_LABEL))
     text = re.sub(r"[ \t]+", " ", text)
     text = re.sub(r" ?\n ?", "\n", text)
     return re.sub(r"\n{3,}", _BREAK, text).strip()
@@ -199,6 +199,9 @@ def _aligned_rows(rows: list[Element], columns: list[str]) -> Iterator[str]:
         line: list[str] = []
         for cell in _children(row, _CELL_TAGS):
             _skip_covered(line, covered)
+            while len(line) < _named_column(cell, columns):
+                line.append("")
+                _skip_covered(line, covered)
             height = _cell_height(cell)
             for position in range(_cell_width(cell, columns)):
                 covered[len(line)] = height - 1
@@ -219,6 +222,12 @@ def _skip_covered(line: list[str], covered: dict[int, int]) -> None:
 
 def _cell_text(cell: Element) -> str:
     return " ".join(render(cell).split())
+
+
+def _named_column(cell: Element, columns: list[str]) -> int:
+    """Return the position of the column a cell names, 0 when it names none."""
+    name = cell.get("colname") or cell.get("namest")
+    return columns.index(name) if name in columns else 0
 
 
 def _cell_width(cell: Element, columns: list[str]) -> int:

@@ -85,6 +85,14 @@ async def test_short_body_falls_back_to_the_document_without_repeating_it():
 
 
 @pytest.mark.asyncio
+async def test_the_table_of_a_short_letter_is_read():
+    content = await _content("<ce:para>Only paragraph of the body.</ce:para>", floats=TABLE)
+
+    assert content.startswith("Abstract stated outside the body.\n\nOnly paragraph of the body.")
+    assert content.endswith(f"Tables and figures\n\n{TABLE_TEXT}")
+
+
+@pytest.mark.asyncio
 async def test_document_without_paragraphs_reports_no_content():
     result = await _parse_elsevier_xml("<article><body/></article>", "10.1016/test")
 

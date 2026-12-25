@@ -128,7 +128,7 @@ async def get_content_from_elsevier(
             await client.aclose()
 
 
-def _outermost_paragraphs(parent: Element) -> list[str]:
+def _outermost_paragraphs(parent: Element, skipped: Element | None = None) -> list[str]:
     """Return the text of each paragraph under an element, in reading order.
 
     A paragraph nested in another one (a list item) is part of the outer
@@ -136,8 +136,10 @@ def _outermost_paragraphs(parent: Element) -> list[str]:
     """
     paragraphs: list[str] = []
     for child in parent:
+        if child is skipped:
+            continue
         if "para" not in local_name(child).lower():
-            paragraphs += _outermost_paragraphs(child)
+            paragraphs += _outermost_paragraphs(child, skipped)
         elif len(text := render(child)) > MIN_PARAGRAPH_CHARS:
             paragraphs.append(text)
     return paragraphs
@@ -155,12 +157,13 @@ def _article_text(root: Element) -> str:
     """
     body, floats = _first(root, "body"), _first(root, "floats")
     if body is None or len(_outermost_paragraphs(body)) < MIN_BODY_PARAGRAPHS:
-        return PARAGRAPH_BREAK.join(_outermost_paragraphs(root))
-    text = render(body)
-    if floats is None or not (float_text := render(floats)):
-        return with_coverage_note(text, [body])
-    whole = PARAGRAPH_BREAK.join([text, FLOATS_TITLE, float_text])
-    return with_coverage_note(whole, [body, floats])
+        text, read = PARAGRAPH_BREAK.join(_outermost_paragraphs(root, skipped=floats)), []
+    else:
+        text, read = render(body), [body]
+    if text and floats is not None and (float_text := render(floats)):
+        text = PARAGRAPH_BREAK.join([text, FLOATS_TITLE, float_text])
+        read.append(floats)
+    return with_coverage_note(text, read)
 
 
 async def _parse_elsevier_xml(xml_text: str, doi: str) -> ContentResult:
