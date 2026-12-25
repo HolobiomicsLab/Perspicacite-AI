@@ -11,6 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- What a text lacks is said in the text and in the answers. A table given only as a picture, or an
+  article read for less than 90 %, leaves a note; `get_paper_content` lists them in `text_gaps`,
+  and the tools that add papers to a knowledge base in `incomplete_texts`.
 - MCP tool `verify_quotes`: checks up to 100 quoted sentences against the papers they come from,
   without an LLM. It answers `exact`, `altered` with the authors' words and the difference,
   `not_found` or `not_checked`. It checks the wording, not that the quote supports a statement.
@@ -18,6 +21,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   lengths, `sections=["Results"]` gives only these sections.
 - `search.default_databases` sets the databases of a search that names none, and
   `GET /api/databases` tells the web page which ones to preselect and which ones lack a key.
+- `ingest_github_repo(background=True)` returns a job id at once, and the new MCP tool
+  `get_job_status` follows it, so an MCP client can ingest a repository that outlasts its
+  timeout (#44). Without the option the tool answers as before.
+- `GET /api/kb/{name}/stats` has a `scan_error` field: null when the collection was read, the
+  error text when it was not (#43).
 - `get_paper_content` can read a DOI's full-text chunks from a named knowledge base before
   falling back to the network; ordered `kb_names` return the first full-text copy.
 - MCP tool `search_fused_passages`: the passage selection of the `advanced` mode for a question
@@ -61,9 +69,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   dictionary as well.
 - arXiv papers found by Valency carry the DOI that arXiv registers, so that they can be merged with
   the same paper from another database, opened, and added to a knowledge base.
-- In the text of a PMC article, section titles and table cells are separated from what follows:
-  "12" and "34" in two cells no longer read "1234". Articles already in `data/papers` or in a
-  knowledge base keep their former text until they are fetched again.
+- Tables are read whole and in place, from PMC, Europe PMC, bioRxiv and Elsevier. "12" and "34" in
+  two cells no longer read "1234", each value stays under its heading when cells span, a row ends
+  with "||" so that rows stay apart in the passages of a knowledge base, and the tables, captions
+  and appendices that the XML keeps outside the body are read too. Sections include their tables,
+  and two sections with the same title no longer replace each other.
+- The PMC cache keeps the article's XML (`data/papers/PMC….xml.gz`), not the text read from it, so
+  a correction of the reader reaches the articles already downloaded. The `PMC….txt` files of
+  earlier versions are no longer read, and are not deleted. A knowledge base keeps its former text
+  until the article is added to it again.
 - A formula of an arXiv HTML page is read once, as LaTeX, instead of twice.
 - `suggest_databases` recommends only databases that this server can search. It no longer names
   `crossref`, which no search provider answers.
@@ -106,6 +120,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Elsevier full texts are read whole. Each paragraph used to stop at its first citation,
+  italic or subscript, which lost half to four fifths of the text of the articles measured.
+  Knowledge bases that already hold such papers keep the cut text until those papers are
+  ingested again (#51).
+- `/api/kb/{name}/stats` no longer reports an unreadable collection as an empty, healthy one,
+  and keeps the metadata counts when only the vectors cannot be read (#43).
+- A knowledge base keeps its creation date: reads made one up on each call, and each save
+  reset the stored one (#43).
 - Reports now stop at their wall-clock budget when a model or embedding provider does not
   answer. Cancellation is not retried, provider calls and threaded embeddings are bounded,
   and a timeout returns `success: false` while retaining sources already retrieved.

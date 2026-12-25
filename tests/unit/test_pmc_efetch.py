@@ -178,6 +178,38 @@ async def test_plain_text_cached_by_an_earlier_version_is_checked_again(tmp_path
     assert text is not None and "JOURNAL INFORMATION" not in text
 
 
+@pytest.mark.asyncio
+async def test_the_cache_keeps_the_xml_and_ignores_the_text_of_earlier_versions(
+    tmp_path, monkeypatch
+):
+    """Text kept on disk outlives the fault that glued its tables; the XML does not carry it."""
+    monkeypatch.setattr(pmc, "_CACHE_DIR", tmp_path)
+    glued = tmp_path / "PMC13640821.txt"
+    glued.write_text("glued 1234 " * 60, encoding="utf-8")
+    client = AsyncMock()
+    client.get = AsyncMock(side_effect=[_reply(200, _EFETCH_JATS)])
+
+    first = await _fetch(client)
+    second = await _fetch(client)
+
+    assert first == second and first[0].count("content") == 60
+    assert client.get.call_count == 1
+    assert glued.exists(), "files of earlier versions are left alone"
+
+
+@pytest.mark.asyncio
+async def test_a_damaged_cache_file_is_fetched_again(tmp_path, monkeypatch):
+    monkeypatch.setattr(pmc, "_CACHE_DIR", tmp_path)
+    (tmp_path / "PMC13640821.xml.gz").write_bytes(b"not a gzip file")
+    client = AsyncMock()
+    client.get = AsyncMock(side_effect=[_reply(200, _EFETCH_JATS)])
+
+    text, _ = await _fetch(client)
+
+    assert text is not None
+    assert pmc._read_cache("PMC13640821")[0] == text
+
+
 def test_titles_and_table_cells_are_not_glued_to_what_follows():
     from perspicacite.pipeline.download import pmc
 
@@ -190,5 +222,5 @@ def test_titles_and_table_cells_are_not_glued_to_what_follows():
     text = pmc._extract_text_from_xml(xml.encode())
     assert "Annotation\n\nThe number of analytes" in text
     assert "Rates\n\nBy lab." in text
-    assert "Lab | Found | Missed\nA | 12 | 34" in text
-    assert "1234" not in text and "2\n\nAnnotation" in text
+    assert "Lab | Found | Missed ||\nA | 12 | 34 ||" in text
+    assert "1234" not in text and "2 Annotation" in text

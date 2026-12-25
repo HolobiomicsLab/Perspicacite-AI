@@ -115,3 +115,20 @@ async def test_a_copy_without_headings_says_so_and_gives_no_misleading_outline()
     assert part["sections_not_found"] == ["Methods"]
     assert "full_text" not in part and part["outline"] == []
     assert "no section headings" in part["note"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("asked", [{}, {"outline_only": True}, {"sections": ["Results"]}])
+async def test_what_the_text_lacks_is_said_whatever_was_asked(asked):
+    from perspicacite.pipeline.download.article_xml import gap_note
+
+    note = gap_note("the values of Table 2, a picture in the source")
+    content = PaperContent(
+        success=True, doi="10.1/x", content_type="structured", full_text=f"{TEXT}\n\n{note}",
+        sections=SECTIONS, content_source="pmc",
+    )
+
+    answer = await _read(content, **asked)
+
+    assert answer["text_gaps"] == ["the values of Table 2, a picture in the source"]
+    assert "text_gaps" not in await _read(**asked)

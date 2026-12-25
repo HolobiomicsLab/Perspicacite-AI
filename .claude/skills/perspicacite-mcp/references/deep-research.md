@@ -54,7 +54,8 @@ looks for contrary evidence.
    `get_paper_content`. For a long paper, ask first for `outline_only=True`, then
    for the `sections` that bear on the point. An older server refuses these two
    arguments: call it without them. For a paper found in a knowledge base, pass
-   its `kb_name`.
+   its `kb_name`. When the answer has `text_gaps`, the text lacks what they name,
+   often a table given as a picture: say so, and never state its values.
 4. **Record** each finding as one row, then let the passage go:
 
    | Finding | DOI | Exact words | Read | Kind | Conditions | Confidence |

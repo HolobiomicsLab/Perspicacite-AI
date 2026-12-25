@@ -16,8 +16,11 @@ Fallback order after PMCID resolution:
 
 from __future__ import annotations
 
+import gzip
 import json
+import os
 import time
+import zlib
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
@@ -28,6 +31,7 @@ import httpx
 from perspicacite.config.credentials import contact_email, get_credential, redact
 from perspicacite.logging import get_logger
 
+from .article_xml import article_sections, article_text, local_name, render
 from .rate_limit import RateLimited, polite_get
 
 logger = get_logger("perspicacite.pipeline.download.pmc")
@@ -47,16 +51,10 @@ EUROPEPMC_MEMO_MAX_ENTRIES = 2048
 # ---------------------------------------------------------------------------
 
 _CACHE_DIR = Path("./data/papers")
-# First line of PMC's plain-text rendering of a record.
-_PLAIN_TEXT_HEADER = "JOURNAL INFORMATION"
 
 
-def _cache_path(pmcid: str) -> Path:
-    return _CACHE_DIR / f"{pmcid}.txt"
-
-
-def _cache_sections_path(pmcid: str) -> Path:
-    return _CACHE_DIR / f"{pmcid}_sections.json"
+def _cache_xml_path(pmcid: str) -> Path:
+    return _CACHE_DIR / f"{pmcid}.xml.gz"
 
 
 def _cache_refs_path(pmcid: str) -> Path:
@@ -64,42 +62,38 @@ def _cache_refs_path(pmcid: str) -> Path:
 
 
 def _read_cache(pmcid: str) -> tuple[str | None, dict[str, str] | None]:
-    """Return cached text + sections if available.
+    """Return the text and sections of the article kept on disk, if it is there.
 
-    A plain-text rendering kept by an earlier version is ignored: it reads the
-    same whether PMC holds the article or only its abstract.
+    The XML is kept, not the text read from it, so a correction of the reader
+    reaches every article already downloaded. The ``PMC….txt`` files written by
+    earlier versions hold tables run together: they are neither read nor removed.
     """
-    tp = _cache_path(pmcid)
-    if not tp.exists():
+    try:
+        xml_bytes = gzip.decompress(_cache_xml_path(pmcid).read_bytes())
+    except FileNotFoundError:
         return None, None
-    text = tp.read_text(encoding="utf-8")
-    if len(text.strip()) < 200 or text.lstrip().startswith(_PLAIN_TEXT_HEADER):
+    except (OSError, EOFError, zlib.error) as exc:
+        logger.warning("pmc_cache_unreadable", pmcid=pmcid, error=str(exc))
         return None, None
-    sp = _cache_sections_path(pmcid)
-    sections = None
-    if sp.exists():
-        try:
-            sections = json.loads(sp.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, ValueError):
-            pass
+    text = _extract_text_from_xml(xml_bytes)
+    if text is None:
+        return None, None
     logger.info("pmc_cache_hit", pmcid=pmcid, text_length=len(text))
-    return text, sections
+    return text, _extract_sections_from_xml(xml_bytes)
 
 
 def _write_cache(
     pmcid: str,
-    text: str,
-    sections: dict[str, str] | None,
+    xml_bytes: bytes,
     refs: list[dict] | None = None,
     doi: str | None = None,
 ) -> None:
-    """Persist text + sections + refs to disk."""
+    """Persist the article's XML and its references to disk."""
     _CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    _cache_path(pmcid).write_text(text, encoding="utf-8")
-    if sections:
-        _cache_sections_path(pmcid).write_text(
-            json.dumps(sections, ensure_ascii=False, indent=2), encoding="utf-8"
-        )
+    path = _cache_xml_path(pmcid)
+    partial = path.with_name(f"{path.name}.{os.getpid()}.part")
+    partial.write_bytes(gzip.compress(xml_bytes))
+    partial.replace(path)
     if refs:
         refs_json = json.dumps(refs, ensure_ascii=False, indent=2)
         # Write by PMCID
@@ -112,7 +106,7 @@ def _write_cache(
                     clean_doi = clean_doi[len(prefix):]
             doi_refs_path = _CACHE_DIR / f"{clean_doi.replace('/', '_')}_refs.json"
             doi_refs_path.write_text(refs_json, encoding="utf-8")
-    logger.info("pmc_cache_write", pmcid=pmcid, text_length=len(text))
+    logger.info("pmc_cache_write", pmcid=pmcid, xml_bytes=len(xml_bytes))
 
 # ---------------------------------------------------------------------------
 # S3 URL templates
@@ -159,51 +153,24 @@ def _efetch_xml_url(pmcid: str) -> str:
 # XML text extraction (JATS/NLM format)
 # ---------------------------------------------------------------------------
 
+# Below this, a body is a notice ("not archived here"), not an article.
+MIN_ARTICLE_TEXT_CHARS = 200
+
 _BODY_XPATHS = [".//article/body", ".//body", ".//pmc-articleset//body"]
 
 
-def _extract_text_from_xml(xml_bytes: bytes) -> str | None:
-    """Extract body text from JATS/NLM full-text XML."""
+def _parse_xml(xml_bytes: bytes) -> ElementTree.Element | None:
     try:
-        root = ElementTree.fromstring(xml_bytes)
+        return ElementTree.fromstring(xml_bytes)
     except ElementTree.ParseError:
         return None
 
-    body = None
-    for xpath in _BODY_XPATHS:
-        body = root.find(xpath)
-        if body is not None:
-            break
 
-    if body is None:
-        return None
-
-    pieces: list[str] = []
-
-    def _walk(el: ElementTree.Element):
-        tag = el.tag.split("}")[-1] if "}" in el.tag else el.tag
-        if tag in ("title", "label"):
-            pieces.append("\n\n")
-        if el.text:
-            pieces.append(el.text)
-        for child in el:
-            _walk(child)
-            if child.tail:
-                pieces.append(child.tail)
-        if tag in ("title", "p", "sec", "section"):
-            pieces.append("\n\n")
-        elif tag in ("td", "th"):
-            pieces.append(" | ")
-        elif tag == "tr":
-            pieces.append("\n")
-
-    _walk(body)
-    import re
-    text = "".join(pieces).strip()
-    text = re.sub(r"(?: \| *)+\n", "\n", text)
-    text = re.sub(r"\n{3,}", "\n\n", text)
-    text = re.sub(r" {2,}", " ", text)
-    return text if len(text) > 200 else None
+def _extract_text_from_xml(xml_bytes: bytes) -> str | None:
+    """Return the article's text from JATS XML, None when it holds too little."""
+    root = _parse_xml(xml_bytes)
+    text = article_text(root) if root is not None else None
+    return text if text and len(text) > MIN_ARTICLE_TEXT_CHARS else None
 
 
 def _lacks_article_text(xml_bytes: bytes) -> bool:
@@ -222,76 +189,15 @@ def _lacks_article_text(xml_bytes: bytes) -> bool:
 
 
 def _extract_sections_from_xml(xml_bytes: bytes) -> dict[str, str] | None:
-    """Extract structured sections from JATS/NLM full-text XML."""
-    try:
-        root = ElementTree.fromstring(xml_bytes)
-    except ElementTree.ParseError:
+    """Return the article's text by section title, its abstract included."""
+    root = _parse_xml(xml_bytes)
+    if root is None:
         return None
-
-    body = None
-    for xpath in _BODY_XPATHS:
-        body = root.find(xpath)
-        if body is not None:
-            break
-
-    if body is None:
-        return None
-
-    ns = ""
-    if "}" in root.tag:
-        ns = root.tag.split("}")[0] + "}"
-
-    def _find(el: ElementTree.Element, local: str):
-        hit = el.find(f"{ns}{local}") if ns else None
-        if hit is None:
-            hit = el.find(local)
-        if hit is None:
-            for child in el:
-                ctag = child.tag.split("}")[-1] if "}" in child.tag else child.tag
-                if ctag == local:
-                    hit = child
-                    break
-        return hit
-
-    sections: dict[str, str] = {}
-
-    def _walk_sections(el: ElementTree.Element, prefix: str = ""):
-        for sec in el:
-            stag = sec.tag.split("}")[-1] if "}" in sec.tag else sec.tag
-            if stag != "sec":
-                continue
-
-            title_el = _find(sec, "title")
-            sec_title = (title_el.text or "").strip() if title_el is not None else "Unknown Section"
-            full_title = f"{prefix} > {sec_title}" if prefix else sec_title
-
-            paras: list[str] = []
-            for child in sec:
-                ctag = child.tag.split("}")[-1] if "}" in child.tag else child.tag
-                if ctag == "p" or ctag not in ("sec", "title", "fig", "table-wrap", "xref", "ref-list"):
-                    ptext = "".join(child.itertext()).strip()
-                    if ptext:
-                        paras.append(ptext)
-
-            if paras:
-                sections[full_title] = "\n\n".join(paras)
-
-            _walk_sections(sec, full_title)
-
-    _walk_sections(body)
-
-    # Extract abstract
-    abstract_el = None
-    for xpath in (".//article/abstract", ".//abstract"):
-        abstract_el = root.find(xpath)
-        if abstract_el is not None:
-            break
-    if abstract_el is not None:
-        abstract_text = "".join(abstract_el.itertext()).strip()
-        if abstract_text:
-            sections["Abstract"] = abstract_text
-
-    return sections if sections else None
+    sections = article_sections(root)
+    abstract = next((elem for elem in root.iter() if local_name(elem) == "abstract"), None)
+    if sections and abstract is not None and (abstract_text := render(abstract)):
+        sections["Abstract"] = abstract_text
+    return sections or None
 
 
 def _all_text(el) -> str:
@@ -743,7 +649,7 @@ async def get_fulltext_from_pmc(
                         sections=len(sections) if sections else 0,
                         references=len(refs) if refs else 0,
                     )
-                    _write_cache(pmcid, text, sections, refs, doi=clean)
+                    _write_cache(pmcid, r_xml.content, refs, doi=clean)
                     return text, sections
                 abstract_only = _lacks_article_text(r_xml.content)
         except Exception as e:
@@ -791,7 +697,7 @@ async def get_fulltext_from_pmc(
                         sections=len(sections) if sections else 0,
                         references=len(refs) if refs else 0,
                     )
-                    _write_cache(pmcid, text, sections, refs, doi=clean)
+                    _write_cache(pmcid, r_ef.content, refs, doi=clean)
                     return text, sections
         except Exception as e:
             logger.info("pmc_efetch_xml_failed", doi=clean, error=redact(str(e)))

@@ -269,8 +269,8 @@ _TOOL_ENTRIES: list[dict] = [
     {
         "name": "ingest_github_repo",
         "purpose": "Ingest a GitHub repository's docs/code into a KB.",
-        "when_to_use": "Make a codebase or documentation repo searchable. Chunks markdown, Python docstrings, and notebooks. Use ingest_skill_bundle instead when the repo contains a bundle.yml.",
-        "key_knobs": ["url (required)", "kb_name (required)", "include", "exclude"],
+        "when_to_use": "Make a codebase or documentation repo searchable. Chunks markdown, Python docstrings, and notebooks. Use ingest_skill_bundle instead when the repo contains a bundle.yml. Pass background=True for a large repo.",
+        "key_knobs": ["url (required)", "kb_name (required)", "include", "exclude", "background"],
     },
     {
         "name": "ingest_skill_bundle",
@@ -376,6 +376,11 @@ _TOOL_ENTRIES: list[dict] = [
         "purpose": "Ingest a Zotero collection into a KB.",
         "when_to_use": "Load a single Zotero collection into a KB.",
         "key_knobs": [],
+    },
+    {
+        "name": "get_job_status",
+        "purpose": "Report the state and the result of a background job.",
+        "when_to_use": "After a tool returned a job_id, such as ingest_github_repo(background=True).",
     },
     {
         "name": "cancel_task",

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from .article_xml import find_gaps
+
 # Below this share of the text, the headings describe only a fragment (many
 # stored copies carry a single "abstract" heading) and an outline would mislead.
 _MIN_COVERAGE = 0.5
@@ -74,6 +76,8 @@ def present_paper(
     """Add to ``payload`` the text the caller asked for, without repeating it."""
     usable = usable_sections(sections, full_text)
     answer = {**payload, "full_text_length": len(full_text)}
+    if gaps := find_gaps(full_text):
+        answer["text_gaps"] = gaps
     if references:
         answer["references_count"] = len(references)
     if wanted or outline_only:

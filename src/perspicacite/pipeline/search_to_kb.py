@@ -523,6 +523,7 @@ async def ingest_dois_into_kb(
     from perspicacite.models.papers import Author, Paper, PaperSource
     from perspicacite.pipeline.checkpoint import CheckpointStore
     from perspicacite.pipeline.download import retrieve_paper_content
+    from perspicacite.pipeline.download.article_xml import incomplete_texts
     from perspicacite.pipeline.download.cookies import build_authenticated_client
     from perspicacite.rag.dynamic_kb import DynamicKnowledgeBase
 
@@ -706,6 +707,7 @@ async def ingest_dois_into_kb(
         "added_chunks": added_chunks,
         "skipped_duplicates": len(skipped),
         "failed": failed,
+        "incomplete_texts": incomplete_texts(papers_to_add),
         "pdf_download": dl,
     }
 

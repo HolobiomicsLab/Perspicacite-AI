@@ -258,6 +258,9 @@ _TOOL_ARGS: dict[str, dict[str, Any]] = {
     "cancel_task": {
         "task_id": "nonexistent-smoke-task-id",
     },
+    "get_job_status": {
+        "job_id": "nonexistent-smoke-job-id",
+    },
     "search_by_passage": {
         "text": "Attention is all you need.",
         "kb_name": "nonexistent-smoke-kb",

@@ -47,6 +47,9 @@ def _make_fake_app_state(kb=None, collection=None):
         vector_store.client.get_collection.return_value = collection
     else:
         vector_store.client.get_collection.side_effect = Exception("collection not found")
+    vector_store.with_collection.side_effect = lambda name, operation: operation(
+        vector_store.client.get_collection(name=name)
+    )
 
     return SimpleNamespace(
         session_store=session_store,
@@ -165,3 +168,64 @@ async def test_get_kb_stats_collection_error_handled():
     # Should not raise, should return something sensible
     assert "error" not in result or "collection" in result.get("error", "").lower()
     assert "chunk_count" in result or "paper_count" in result
+
+
+# ---------------------------------------------------------------------------
+# Tests: a failed read is not an empty KB (issue #43)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_get_kb_stats_reports_a_failed_scan():
+    """A collection that cannot be read says so and is never called complete."""
+    from perspicacite.web.routers import kb as kb_router
+
+    fake_state = _make_fake_app_state(kb=_make_fake_kb(), collection=None)
+
+    with patch.object(kb_router, "app_state", fake_state):
+        result = await kb_router.get_kb_stats("default")
+
+    assert result["scan_error"] == "collection not found"
+    assert result["scanned_chunks"] == 0
+    assert result["embedding_health"]["complete"] is False
+
+
+@pytest.mark.asyncio
+async def test_get_kb_stats_empty_collection_has_no_error():
+    """An empty KB is told apart from an unreadable one."""
+    from perspicacite.web.routers import kb as kb_router
+
+    empty = _make_fake_collection(chunk_count=0, metadatas=[])
+    fake_state = _make_fake_app_state(kb=_make_fake_kb(), collection=empty)
+
+    with patch.object(kb_router, "app_state", fake_state):
+        result = await kb_router.get_kb_stats("default")
+
+    assert result["scan_error"] is None
+    assert result["embedding_health"]["complete"] is True
+
+
+@pytest.mark.asyncio
+async def test_get_kb_stats_keeps_the_scan_when_only_the_vectors_fail():
+    """Metadata counts survive a failed vector read, which is reported."""
+    from perspicacite.web.routers import kb as kb_router
+
+    coll = _make_fake_collection(chunk_count=3)
+    listing = coll.get.return_value
+
+    def _get(include=None, **_):
+        if "embeddings" in include:
+            raise RuntimeError("Error creating hnsw segment reader: Nothing found on disk")
+        return listing
+
+    coll.get.side_effect = _get
+    fake_state = _make_fake_app_state(kb=_make_fake_kb(), collection=coll)
+
+    with patch.object(kb_router, "app_state", fake_state):
+        result = await kb_router.get_kb_stats("default")
+
+    assert result["chunk_count"] == 3
+    assert result["scanned_chunks"] == 3
+    assert "hnsw segment reader" in result["scan_error"]
+    assert result["embedding_health"]["complete"] is False
+    assert result["embedding_health"]["total_chunks"] == 3

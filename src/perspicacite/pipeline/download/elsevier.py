@@ -13,9 +13,11 @@ Optional headers (not set here) from the same spec: ``Authorization`` (OAuth),
 ``Accept: application/pdf`` is also supported by Elsevier for direct PDF bytes.
 """
 
+from xml.etree.ElementTree import Element
 
 import httpx
 
+from .article_xml import FLOATS_TITLE, find_gaps, local_name, render, with_coverage_note
 from .base import ROUTE_TIMEOUT, ContentResult, logger
 from .rate_limit import polite_get
 
@@ -26,6 +28,11 @@ ERROR_NO_CONTENT = "No content extracted from XML"
 ELSEVIER_REFUSALS = frozenset({ERROR_NOT_ENTITLED, ERROR_INVALID_DOI, ERROR_NO_CONTENT})
 # Start of the error text of any other 4xx answer ("HTTP 404").
 HTTP_CLIENT_ERROR_PREFIX = "HTTP 4"
+# Below this many body paragraphs the whole document is read instead.
+MIN_BODY_PARAGRAPHS = 3
+# Shorter paragraphs hold a lone figure or table reference.
+MIN_PARAGRAPH_CHARS = 10
+PARAGRAPH_BREAK = "\n\n"
 
 
 def is_elsevier_refusal(result: ContentResult) -> bool:
@@ -121,46 +128,56 @@ async def get_content_from_elsevier(
             await client.aclose()
 
 
+def _outermost_paragraphs(parent: Element, skipped: Element | None = None) -> list[str]:
+    """Return the text of each paragraph under an element, in reading order.
+
+    A paragraph nested in another one (a list item) is part of the outer
+    paragraph's text and is not returned a second time.
+    """
+    paragraphs: list[str] = []
+    for child in parent:
+        if child is skipped:
+            continue
+        if "para" not in local_name(child).lower():
+            paragraphs += _outermost_paragraphs(child, skipped)
+        elif len(text := render(child)) > MIN_PARAGRAPH_CHARS:
+            paragraphs.append(text)
+    return paragraphs
+
+
+def _first(root: Element, name: str) -> Element | None:
+    return next((elem for elem in root.iter() if local_name(elem) == name), None)
+
+
+def _article_text(root: Element) -> str:
+    """Return the body, then the tables and figures Elsevier keeps in ``floats``.
+
+    A body of one or two paragraphs is a notice or a letter: the paragraphs of
+    the whole document, abstract included, are read instead.
+    """
+    body, floats = _first(root, "body"), _first(root, "floats")
+    if body is None or len(_outermost_paragraphs(body)) < MIN_BODY_PARAGRAPHS:
+        text, read = PARAGRAPH_BREAK.join(_outermost_paragraphs(root, skipped=floats)), []
+    else:
+        text, read = render(body), [body]
+    if text and floats is not None and (float_text := render(floats)):
+        text = PARAGRAPH_BREAK.join([text, FLOATS_TITLE, float_text])
+        read.append(floats)
+    return with_coverage_note(text, read)
+
+
 async def _parse_elsevier_xml(xml_text: str, doi: str) -> ContentResult:
     """Parse Elsevier XML response and extract text content."""
     try:
         import xml.etree.ElementTree as ET
 
         root = ET.fromstring(xml_text)
-
-        extracted_text = []
-        body_found = False
-
-        # Try to find body and extract paragraphs
-        for elem in root.iter():
-            tag = elem.tag.split('}')[-1] if '}' in elem.tag else elem.tag
-
-            if tag == 'body':
-                body_found = True
-                for para_elem in elem.iter():
-                    para_tag = para_elem.tag.split('}')[-1] if '}' in para_elem.tag else para_elem.tag
-                    if 'para' in para_tag.lower() and para_elem.text:
-                        text = para_elem.text.strip()
-                        if text and len(text) > 10:
-                            extracted_text.append(text)
-                break
-
-        # Fallback: if no body found, look for paragraphs anywhere
-        if not body_found or len(extracted_text) < 3:
-            for elem in root.iter():
-                tag = elem.tag.split('}')[-1] if '}' in elem.tag else elem.tag
-                if 'para' in tag.lower() and elem.text:
-                    text = elem.text.strip()
-                    if text and len(text) > 10:
-                        extracted_text.append(text)
-
-        if extracted_text:
-            content_text = " ".join(extracted_text)
+        if content_text := _article_text(root):
             logger.info(
                 "elsevier_api_success",
                 doi=doi,
                 content_length=len(content_text),
-                paragraphs=len(extracted_text),
+                gaps=find_gaps(content_text),
             )
             return ContentResult(
                 success=True,

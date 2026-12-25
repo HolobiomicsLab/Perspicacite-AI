@@ -79,6 +79,7 @@ FAMILIES: dict[str, str] = {
     "get_claim_links": "claim-graph",
     "claim_graph_export": "claim-graph",
     "cancel_task": "operations",
+    "get_job_status": "operations",
     "get_usage_guide": "operations",
 }
 

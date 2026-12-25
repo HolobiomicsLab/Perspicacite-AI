@@ -13,7 +13,7 @@ from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
-from perspicacite.config.credentials import download_kwargs
+from perspicacite.config.credentials import download_kwargs, redact
 from perspicacite.integrations.local_docs import (
     LocalDocsDisabledError,
     LocalDocsValidationError,
@@ -916,6 +916,8 @@ async def add_papers_to_kb(name: str, request: KBAddPapersRequest):
 
 
 EMBEDDING_PROBE_LIMIT = 128
+# Chunks whose metadata one stats call reads at most.
+STATS_SCAN_CAP = 20_000
 
 
 def _fetch_vectors(coll, limit: int, offset: int) -> list:
@@ -965,29 +967,52 @@ def _probe_embedding_health(coll, total_chunks: int) -> dict:
     }
 
 
+def _read_collection(collection: str) -> tuple[list, int, dict, str | None]:
+    """Read what the stats route needs from a collection, saying when it cannot.
+
+    The metadata and the vectors are read apart: chroma can lose a
+    collection's vector index while its records stay readable.
+
+    Args:
+        collection: Chroma collection name.
+
+    Returns:
+        The chunk metadata (at most ``STATS_SCAN_CAP``), the number of chunks,
+        the embedding health, and the error that stopped a read, or None. After
+        an error the health is never ``complete``.
+    """
+    store = app_state.vector_store
+    metas: list = []
+    total = 0
+    try:
+        total = store.with_collection(collection, lambda c: c.count())
+        if total:
+            got = store.with_collection(
+                collection, lambda c: c.get(limit=STATS_SCAN_CAP, include=["metadatas"])
+            )
+            metas = got.get("metadatas") or []
+        health = store.with_collection(collection, lambda c: _probe_embedding_health(c, total))
+        return metas, total, health, None
+    except Exception as e:
+        logger.warning(f"kb stats: collection scan failed for {collection}: {e}")
+        health = {**_probe_embedding_health(None, 0), "total_chunks": total, "complete": False}
+        return metas, total, health, redact(str(e))
+
+
 @router.get("/api/kb/{name}/stats")
 async def get_kb_stats(name: str):
-    """Aggregate statistics for a KB, computed from ChromaDB metadata + the SQLite KB record."""
+    """Aggregate statistics for a KB, computed from ChromaDB metadata + the SQLite KB record.
+
+    ``scan_error`` is null when the collection was read, and the error text
+    when it was not: zero chunks with a ``scan_error`` is an unreadable KB,
+    zero chunks without one is an empty KB.
+    """
     if not app_state.session_store:
         return {"error": "System not initialized"}
     kb = await app_state.session_store.get_kb_metadata(name)
     if not kb:
         return {"error": f"Knowledge base '{name}' not found"}
-    scan_cap = 20000
-    embedding_health = _probe_embedding_health(None, 0)
-    try:
-        coll = app_state.vector_store.client.get_collection(name=kb.collection_name)
-        total_chunks = coll.count()
-        got = coll.get(
-            limit=min(total_chunks, scan_cap) if total_chunks else 0, include=["metadatas"]
-        )
-        metas = got.get("metadatas") or []
-        embedding_health = app_state.vector_store.with_collection(
-            kb.collection_name, lambda c: _probe_embedding_health(c, total_chunks)
-        )
-    except Exception as e:
-        logger.warning(f"kb stats: collection scan failed for {name}: {e}")
-        metas, total_chunks = [], 0
+    metas, total_chunks, embedding_health, scan_error = _read_collection(kb.collection_name)
     by_year: dict[str, int] = {}
     by_source: dict[str, int] = {}
     by_content_type: dict[str, int] = {}
@@ -1020,7 +1045,8 @@ async def get_kb_stats(name: str):
         "embedding_model": kb.embedding_model,
         "created_at": kb.created_at.isoformat() if kb.created_at else None,
         "scanned_chunks": len(metas),
-        "scan_capped": total_chunks > scan_cap if total_chunks else False,
+        "scan_capped": total_chunks > STATS_SCAN_CAP,
+        "scan_error": scan_error,
         "embedding_health": embedding_health,
     }
 
@@ -1719,8 +1745,8 @@ async def add_github_repo_async(name: str, payload: GithubIngestRequest) -> dict
 
     Poll ``GET /api/jobs/<job_id>`` until ``status='done'`` (``result`` has
     ``files_added`` / ``chunks_added``) or ``status='error'``. The target KB is
-    created by the pipeline if missing. Use this instead of the synchronous MCP
-    ``ingest_github_repo`` tool for large repos that exceed the client timeout.
+    created by the pipeline if missing. The MCP counterpart is
+    ``ingest_github_repo(background=True)``.
     """
     if app_state.job_registry is None:
         raise HTTPException(status_code=503, detail="jobs not configured")

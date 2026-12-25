@@ -2,6 +2,7 @@
 
 import contextlib
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +30,11 @@ def _kb_filter_sql(name_contains: str | None, min_papers: int) -> tuple[str, lis
     return " AND ".join(clauses), parameters
 
 
+def _utc_datetime(timestamp: str) -> datetime:
+    """Read a SQLite ``CURRENT_TIMESTAMP`` value, which is UTC without saying so."""
+    return datetime.fromisoformat(timestamp).replace(tzinfo=UTC)
+
+
 def _knowledge_base_from_row(row: aiosqlite.Row) -> KnowledgeBase:
     """Convert one SQLite metadata row to the public model."""
     from perspicacite.models.kb import ChunkConfig
@@ -39,9 +45,12 @@ def _knowledge_base_from_row(row: aiosqlite.Row) -> KnowledgeBase:
         collection_name=row["collection_name"],
         embedding_model=row["embedding_model"],
         chunk_config=ChunkConfig(**json.loads(row["chunk_config"])),
+        created_at=_utc_datetime(row["created_at"]),
+        updated_at=_utc_datetime(row["updated_at"]),
         paper_count=row["paper_count"],
         chunk_count=row["chunk_count"],
     )
+
 
 # SQL Schema
 SCHEMA = """
@@ -363,13 +372,21 @@ class SessionStore:
             return out
 
     async def save_kb_metadata(self, kb: KnowledgeBase) -> None:
-        """Save KB metadata."""
+        """Save KB metadata; an existing KB keeps its creation date."""
         async with aiosqlite.connect(self.db_path) as db:
             await db.execute(
                 """
-                INSERT OR REPLACE INTO kb_metadata
+                INSERT INTO kb_metadata
                 (name, description, collection_name, embedding_model, chunk_config, paper_count, chunk_count)
                 VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(name) DO UPDATE SET
+                    description = excluded.description,
+                    collection_name = excluded.collection_name,
+                    embedding_model = excluded.embedding_model,
+                    chunk_config = excluded.chunk_config,
+                    paper_count = excluded.paper_count,
+                    chunk_count = excluded.chunk_count,
+                    updated_at = CURRENT_TIMESTAMP
                 """,
                 (
                     kb.name,
@@ -396,18 +413,7 @@ class SessionStore:
             if not rows:
                 return None
 
-            r = rows[0]
-            from perspicacite.models.kb import ChunkConfig
-
-            return KnowledgeBase(
-                name=r["name"],
-                description=r["description"],
-                collection_name=r["collection_name"],
-                embedding_model=r["embedding_model"],
-                chunk_config=ChunkConfig(**json.loads(r["chunk_config"])),
-                paper_count=r["paper_count"],
-                chunk_count=r["chunk_count"],
-            )
+            return _knowledge_base_from_row(rows[0])
 
     async def list_kbs(
         self,
