@@ -47,12 +47,16 @@ def best_passages(
     """Keep the ``top_k`` best of the ranked ``hits``, ``max_per_paper`` at most of a paper.
 
     When several are allowed, the record of a paper (title, authors, year, DOI)
-    gives way to its text. A paper held by several KBs is read in the first one only.
+    gives way to its text, and a paper held by several KBs is read in one of them,
+    the one that gives the most of its text.
     """
-    with_text = (
-        {hit["paper_id"] for hit in hits if not _is_record(hit)} if max_per_paper > 1 else set()
+    texts = Counter(
+        (hit["paper_id"], hit.get("kb_name"))
+        for hit in hits
+        if max_per_paper > 1 and not _is_record(hit)
     )
-    home: dict[Any, Any] = {}
+    # most_common keeps the ranking order among equals.
+    home = {paper: kb for (paper, kb), _ in reversed(texts.most_common())}
     taken: Counter[Any] = Counter()
     kept: list[dict[str, Any]] = []
     for hit in hits:
@@ -60,7 +64,7 @@ def best_passages(
         if paper and (
             taken[paper] >= max_per_paper
             or home.setdefault(paper, hit.get("kb_name")) != hit.get("kb_name")
-            or (_is_record(hit) and paper in with_text)
+            or (_is_record(hit) and texts[paper, hit.get("kb_name")])
         ):
             continue
         taken[paper] += 1

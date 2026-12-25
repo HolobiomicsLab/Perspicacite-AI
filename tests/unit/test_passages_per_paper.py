@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from perspicacite.config.schema import Config
+from perspicacite.llm.embeddings import SentenceTransformerEmbeddingProvider
 from perspicacite.mcp import server as mcp_server
 from perspicacite.models.documents import ChunkMetadata, DocumentChunk
 from perspicacite.models.search import RetrievedChunk, SearchFilters
@@ -61,6 +62,21 @@ def test_a_paper_held_by_two_kbs_is_read_in_one_of_them():
     hits = [_hit("a", "a1", kb="x"), _hit("a", "a1", kb="y"), _hit("a", "a2", kb="x")]
 
     assert _texts(best_passages(hits, top_k=10, max_per_paper=3)) == ["a1", "a2"]
+
+
+def test_a_record_does_not_hide_the_text_another_kb_holds():
+    record = _hit("a", "Title: A", "metadata", kb="x")
+    hits = [record, _hit("a", "a1", kb="y"), _hit("a", "a2", kb="y")]
+
+    assert _texts(best_passages(hits, top_k=10, max_per_paper=3)) == ["a1", "a2"]
+
+
+def test_a_paper_is_read_where_most_of_its_text_is():
+    abstract = _hit("a", "abstract", "abstract", kb="x")
+    hits = [abstract, _hit("a", "a1", kb="y"), _hit("a", "a2", kb="y")]
+
+    assert _texts(best_passages(hits, top_k=10, max_per_paper=3)) == ["a1", "a2"]
+    assert _texts(best_passages(hits[:2], top_k=10, max_per_paper=3)) == ["abstract"]
 
 
 # ── the two retrievers ────────────────────────────────────────────────────
@@ -132,6 +148,7 @@ def state(monkeypatch):
             kb_x=CHUNKS, kb_y=[_chunk("10.1/c", "c1", 0.85)], kb_small=[_chunk("10.1/s", "s1", 0.9)]
         ),
         embedding_provider=_embedder(),
+        config=None,
     )
     monkeypatch.setattr(mcp_server, "_require_state", lambda: held)
     monkeypatch.setattr(mcp_server, "flag_results", lambda _state, results: results)
@@ -157,6 +174,17 @@ async def test_the_tools_search_several_kbs(state):
 
 async def test_paper_doi_keeps_one_paper_whatever_the_case(state):
     assert await _passages(kb_name="x", paper_doi="https://doi.org/10.1/a", k=9) == ["a1", "a2"]
+
+
+async def test_one_passage_of_one_paper_is_text_not_its_record(state):
+    record = _chunk("10.1/A", "Title: A", 0.95, "metadata")
+    state.vector_store = _store(kb_x=[record, *CHUNKS])
+
+    assert await _passages(kb_name="x", paper_doi="10.1/a", k=1) == ["a1"]
+
+
+async def test_a_kb_named_twice_is_searched_once(state):
+    assert await _passages(kb_names=["x", "x"]) == ["a1", "a2", "b1"]
 
 
 async def test_a_paper_that_is_not_there_is_an_error_not_an_empty_answer(state):
@@ -192,6 +220,18 @@ def test_the_servers_model_serves_the_kbs_it_indexed(stored, monkeypatch):
     server = _embedder()
 
     assert kb_compat.provider_for_kb(SimpleNamespace(embedding_model=stored), server) is server
+
+
+def test_another_model_keeps_its_route_and_the_configured_limits(monkeypatch):
+    kb_compat._load_provider.cache_clear()
+    config = Config()
+    config.knowledge_base.embedding_timeout_s = 300.0
+    kb = SimpleNamespace(embedding_model="st:intfloat/e5-base-v2")
+
+    provider = kb_compat.provider_for_kb(kb, _embedder(), config)
+
+    assert isinstance(provider, SentenceTransformerEmbeddingProvider)
+    assert provider.timeout_s == 300.0
 
 
 async def test_a_report_uses_the_model_of_its_kb(state, monkeypatch):

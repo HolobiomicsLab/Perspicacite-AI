@@ -8,13 +8,13 @@ from typing import Any
 from perspicacite.config.schema import Config
 from perspicacite.integrations import retraction_watch
 from perspicacite.llm.client import AsyncLLMClient
-from perspicacite.llm.embeddings import EmbeddingProvider, configure_embedding_bounds
+from perspicacite.llm.embeddings import EmbeddingProvider
 from perspicacite.logging import get_logger
 from perspicacite.models.rag import RAGMode, RAGRequest, RAGResponse, StreamEvent
 from perspicacite.provenance.collector import ProvenanceCollector
 from perspicacite.provenance.context import collecting
 from perspicacite.rag import harness_research
-from perspicacite.rag.kb_compat import provider_for_request
+from perspicacite.rag.kb_compat import apply_embedding_bounds, provider_for_request
 from perspicacite.rag.modes import (
     AdvancedRAGMode,
     AgenticRAGMode,
@@ -63,12 +63,7 @@ class RAGEngine:
         self.vector_store = vector_store
         self.embedding_provider = embedding_provider
         self.session_store = session_store
-        kb_config = config.knowledge_base
-        configure_embedding_bounds(
-            self.embedding_provider,
-            timeout_s=getattr(kb_config, "embedding_timeout_s", 60.0),
-            max_retries=getattr(kb_config, "embedding_max_retries", 2),
-        )
+        apply_embedding_bounds(self.embedding_provider, config)
         self.tool_registry = tool_registry
         self.config = config
         self.app_state = app_state
@@ -100,7 +95,10 @@ class RAGEngine:
     async def _provider_for(self, request: RAGRequest) -> Any:
         """Return the embedding provider of the model the request's KB was indexed with."""
         return await provider_for_request(
-            request, getattr(self, "session_store", None), self.embedding_provider
+            request,
+            getattr(self, "session_store", None),
+            self.embedding_provider,
+            getattr(self, "config", None),
         )
 
     async def query(

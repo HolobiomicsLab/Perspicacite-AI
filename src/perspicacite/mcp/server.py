@@ -1102,13 +1102,14 @@ async def _passage_retriever(state: Any, names: list[str]) -> Any:
     from perspicacite.rag.dynamic_kb import DynamicKnowledgeBase, KnowledgeBaseConfig
     from perspicacite.retrieval.multi_kb import MultiKBRetriever, check_embedding_compat
 
+    names = list(dict.fromkeys(names))
     metas = [await state.session_store.get_kb_metadata(name) for name in names]
     for name, meta in zip(names, metas, strict=True):
         if meta is None:
             raise ValueError(f"Knowledge base '{name}' not found")
     if len(names) > 1 and (problem := check_embedding_compat(metas)):
         raise ValueError(problem)
-    embedding = provider_for_kb(metas[0], state.embedding_provider)
+    embedding = provider_for_kb(metas[0], state.embedding_provider, state.config)
     if len(names) > 1:
         return MultiKBRetriever(state.vector_store, embedding, metas)
     kb = DynamicKnowledgeBase(
@@ -1733,7 +1734,7 @@ async def search_knowledge_base(
 
             retr = MultiKBRetriever(
                 vector_store=state.vector_store,
-                embedding_service=provider_for_kb(metas[0], state.embedding_provider),
+                embedding_service=provider_for_kb(metas[0], state.embedding_provider, state.config),
                 kb_metas=metas,
             )
             results = await retr.search(query, top_k=top_k)
@@ -1783,7 +1784,7 @@ async def search_knowledge_base(
         if not kb_meta:
             return _json_error(f"Knowledge base '{effective_kb_name}' not found")
 
-        _kb_embedding = provider_for_kb(kb_meta, state.embedding_provider)
+        _kb_embedding = provider_for_kb(kb_meta, state.embedding_provider, state.config)
         dkb = DynamicKnowledgeBase(
             state.vector_store,
             _kb_embedding,
@@ -6698,7 +6699,8 @@ async def get_relevant_passages(
                 text=text,
                 k=k,
                 filters=filters,
-                max_per_paper=max(k, 1) if paper_doi else max_per_paper,
+                # At least 2, so that the paper's text comes before its record.
+                max_per_paper=max(k, 2) if paper_doi else max_per_paper,
             )
 
         attempts: list[dict] = []
@@ -6961,7 +6963,9 @@ async def search_fused_passages(
             queries=queries,
             vector_store=state.vector_store,
             embedding_provider=provider_for_kb(
-                await state.session_store.get_kb_metadata(names[0]), state.embedding_provider
+                await state.session_store.get_kb_metadata(names[0]),
+                state.embedding_provider,
+                state.config,
             ),
             kb_name=collections[0],
             collection_names=collections,
