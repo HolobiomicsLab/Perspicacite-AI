@@ -6904,8 +6904,8 @@ async def search_fused_passages(
     candidate depth, per-paper cap, and original-query protection.
     Set paper_context_chars when the calling agent writes the synthesis itself
     and needs to read what the Advanced mode would have read for each paper:
-    its record, its abstract and its best passages for the first query, in the
-    order of the paper, 12000 characters in the mode's answer prompt.
+    its record, its abstract and the pieces of its passages closest to the first
+    query, in the order of the paper, 12000 characters in the mode's answer prompt.
 
     Args:
         queries: One to eight queries. Index 0 is the original question.
