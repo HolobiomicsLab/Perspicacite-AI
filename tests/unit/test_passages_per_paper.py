@@ -52,6 +52,25 @@ def test_a_paper_gives_no_more_than_its_share():
     assert _texts(best_passages(hits, top_k=2, max_per_paper=3)) == ["a1", "a2"]
 
 
+def test_without_a_limit_a_paper_gives_more_when_there_is_room():
+    a = [_hit("a", f"a{n}") for n in range(1, 7)]
+    b = _hit("b", "b1")
+
+    assert _texts(best_passages(a, top_k=5, max_per_paper=None)) == ["a1", "a2", "a3", "a4", "a5"]
+    assert _texts(best_passages([*a, b], top_k=4, max_per_paper=None)) == ["a1", "a2", "a3", "b1"]
+    # The passages that fill the list keep their place in the ranking.
+    assert _texts(best_passages([*a, b], top_k=5, max_per_paper=None)) == [
+        "a1", "a2", "a3", "a4", "b1",
+    ]
+
+
+def test_filling_the_list_brings_back_neither_a_record_nor_a_second_copy():
+    texts = [_hit("a", f"a{n}", kb=kb) for n in range(1, 5) for kb in ("x", "y")]
+    hits = [_hit("a", "Title: A", "metadata", kb="x"), *texts]
+
+    assert _texts(best_passages(hits, top_k=9, max_per_paper=None)) == ["a1", "a2", "a3", "a4"]
+
+
 def test_the_record_of_a_paper_gives_way_to_its_text():
     hits = [_hit("a", "Title: A", "metadata"), _hit("a", "a1"), _hit("b", "Title: B", "metadata")]
 
@@ -166,6 +185,17 @@ async def test_the_tools_return_several_passages_of_a_paper(state):
     assert await _passages(kb_name="x", max_per_paper=1) == ["a1", "b1"]
     found = json.loads(await mcp_server.search_by_passage(text="q", kb_name="x"))
     assert [match["chunk_text"] for match in found["results"]] == ["a1", "a2", "b1"]
+
+
+async def test_a_kb_of_one_paper_gives_as_many_passages_as_asked(state):
+    texts = [f"p{n}" for n in range(9)]
+    chunks = [_chunk("10.1/a", text, 0.9 - n / 100) for n, text in enumerate(texts)]
+    state.vector_store = _store(kb_x=chunks)
+
+    assert await _passages(kb_name="x", k=8) == texts[:8]
+    assert await _passages(kb_name="x", k=8, max_per_paper=3) == texts[:3]
+    found = json.loads(await mcp_server.search_by_passage(text="q", kb_name="x", k=8))
+    assert [match["chunk_text"] for match in found["results"]] == texts[:8]
 
 
 async def test_the_tools_search_several_kbs(state):

@@ -6526,7 +6526,7 @@ async def search_by_passage(
     kb_names: list[str] | None = None,
     k: int = 5,
     min_score: float | None = None,
-    max_per_paper: int = 3,
+    max_per_paper: int | None = None,
 ) -> str:
     """
     Retrieve KB passages semantically similar to an arbitrary input text
@@ -6553,7 +6553,8 @@ async def search_by_passage(
         k: Top-k matches to return (default 5, max 50).
         min_score: Optional similarity floor in [0, 1] (default None); matches
             scoring below it are dropped.
-        max_per_paper: Passages of one paper to return at most (default 3).
+        max_per_paper: Passages of one paper to return at most. By default
+            each paper gives 3, and more when that does not make ``k``.
 
     Returns:
         A JSON string. On success: {"success": True, "results": [{chunk_id,
@@ -6647,7 +6648,7 @@ async def get_relevant_passages(
     k: int = 10,
     paper_doi: str | None = None,
     adaptive: bool = False,
-    max_per_paper: int = 3,
+    max_per_paper: int | None = None,
 ) -> str:
     """
     Keyword/query-style passage retrieval with an optional adaptive re-query
@@ -6674,7 +6675,8 @@ async def get_relevant_passages(
             then does not apply. An error says when the KB does not hold it.
         adaptive: When True (default False), retry once with a rephrased query
             if the first attempt returns no passages.
-        max_per_paper: Passages of one paper to return at most (default 3).
+        max_per_paper: Passages of one paper to return at most. By default
+            each paper gives 3, and more when that does not make ``k``.
 
     Returns:
         A JSON string. On success: {"success": True, "passages": [{text, title,

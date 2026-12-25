@@ -92,7 +92,7 @@ class MultiKBRetriever:
         top_k: int | None = None,
         min_score: float | None = None,
         filters: SearchFilters | None = None,
-        max_per_paper: int = 1,
+        max_per_paper: int | None = 1,
     ) -> list[dict[str, Any]]:
         top_k = top_k or self.default_top_k
         min_score = self.default_min_score if min_score is None else min_score

@@ -14,7 +14,7 @@ from typing import Any, Protocol
 
 MAX_TEXT_CHARS = 4000
 MAX_K = 50
-# Passages of one paper a passage tool returns when the caller sets no limit.
+# Passages each paper gives first when the caller sets no limit.
 DEFAULT_MAX_PER_PAPER = 3
 # A cap per paper needs more candidates than passages to return.
 _CANDIDATES_PER_PASSAGE = 10
@@ -29,12 +29,12 @@ class _AsyncRetriever(Protocol):
         query: str,
         top_k: int = 10,
         filters: Any | None = None,
-        max_per_paper: int = 1,
+        max_per_paper: int | None = 1,
     ) -> list[dict[str, Any]]:
         ...
 
 
-def candidates_for(top_k: int, max_per_paper: int) -> int:
+def candidates_for(top_k: int, max_per_paper: int | None) -> int:
     """Return how many candidates to rank before :func:`best_passages`."""
     if max_per_paper == 1:
         return top_k * 2
@@ -42,36 +42,45 @@ def candidates_for(top_k: int, max_per_paper: int) -> int:
 
 
 def best_passages(
-    hits: list[dict[str, Any]], top_k: int, max_per_paper: int
+    hits: list[dict[str, Any]], top_k: int, max_per_paper: int | None
 ) -> list[dict[str, Any]]:
     """Keep the ``top_k`` best of the ranked ``hits``, ``max_per_paper`` at most of a paper.
+
+    With None, each paper gives ``DEFAULT_MAX_PER_PAPER`` passages at most, then
+    more when that leaves room: a KB of one paper still gives ``top_k`` passages.
 
     When several are allowed, the record of a paper (title, authors, year, DOI)
     gives way to its text, and a paper held by several KBs is read in one of them,
     the one that gives the most of its text.
     """
+    share = DEFAULT_MAX_PER_PAPER if max_per_paper is None else max_per_paper
     texts = Counter(
         (hit["paper_id"], hit.get("kb_name"))
         for hit in hits
-        if max_per_paper > 1 and not _is_record(hit)
+        if share > 1 and not _is_record(hit)
     )
     # most_common keeps the ranking order among equals.
     home = {paper: kb for (paper, kb), _ in reversed(texts.most_common())}
     taken: Counter[Any] = Counter()
-    kept: list[dict[str, Any]] = []
-    for hit in hits:
+    kept: list[int] = []
+    over_share: list[int] = []
+    for rank, hit in enumerate(hits):
         paper = hit["paper_id"]
         if paper and (
-            taken[paper] >= max_per_paper
-            or home.setdefault(paper, hit.get("kb_name")) != hit.get("kb_name")
+            home.setdefault(paper, hit.get("kb_name")) != hit.get("kb_name")
             or (_is_record(hit) and texts[paper, hit.get("kb_name")])
         ):
             continue
+        if paper and taken[paper] >= share:
+            over_share.append(rank)
+            continue
         taken[paper] += 1
-        kept.append(hit)
+        kept.append(rank)
         if len(kept) == top_k:
             break
-    return kept
+    if max_per_paper is None:
+        kept = sorted(kept + over_share[: top_k - len(kept)])
+    return [hits[rank] for rank in kept]
 
 
 def _is_record(hit: dict[str, Any]) -> bool:
@@ -151,7 +160,7 @@ async def search_passages(
     k: int = 5,
     min_score: float | None = None,
     filters: Any | None = None,
-    max_per_paper: int = DEFAULT_MAX_PER_PAPER,
+    max_per_paper: int | None = None,
 ) -> list[PassageMatch]:
     """Run a passage-level search against an already-constructed retriever.
 
@@ -164,7 +173,7 @@ async def search_passages(
     after retrieval.
     """
     _validate_text(text)
-    if max_per_paper < 1:
+    if max_per_paper is not None and max_per_paper < 1:
         raise ValueError("max_per_paper must be at least 1")
     capped_k = min(max(k, 1), MAX_K)
     raw_results = await retriever.search(
