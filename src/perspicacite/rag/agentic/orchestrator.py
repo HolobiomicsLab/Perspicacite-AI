@@ -13,6 +13,7 @@ from typing import Any, Optional
 from perspicacite.config.credentials import download_kwargs, openalex_params
 from perspicacite.logging import get_logger
 from perspicacite.models.kb import chroma_collection_name_for_kb
+from perspicacite.pipeline.download.biorxiv import is_biorxiv_doi
 from perspicacite.provenance.context import get_collector
 from perspicacite.rag.dynamic_kb import DynamicKnowledgeBase
 from perspicacite.rag.utils import format_references_academic
@@ -68,6 +69,16 @@ def _has_lxml() -> bool:
         return True
     except ImportError:
         return False
+
+
+def _source_cards(papers: list[dict]) -> list[dict]:
+    """Apply the web route's identity rule before assigning citation numbers."""
+    cards = {}
+    for paper in papers:
+        key = (paper.get("doi") or paper.get("id") or paper.get("title") or "").strip()
+        if key:
+            cards.setdefault(key, paper)
+    return list(cards.values())
 
 
 def _clean_papers_for_event(papers: list[dict]) -> list[dict]:
@@ -1107,9 +1118,13 @@ class AgenticOrchestrator:
         # Generate final answer
         yield {"type": "phase_transition", "phase": "synth"}
         yield {"type": "thinking", "message": "Synthesizing answer..."}
+        cards = _source_cards(papers)
         answer, citation_map = await self._generate_answer(
-            query=query, plan=plan, step_results=step_results, session=session, papers=papers
+            query=query, plan=plan, step_results=step_results, session=session, papers=cards
         )
+        if citation_map.get("compacted"):
+            entries = citation_map["cited"] + citation_map["uncited"]
+            cards = [cards[entry["original_index"] - 1] for entry in entries]
 
         overall_conf = session.evidence.overall_confidence() if session.evidence else None
 
@@ -1175,8 +1190,8 @@ class AgenticOrchestrator:
         #      subset. Kept as a separate event so the UI's "Add to KB"
         #      block (which calls /api/kb/{name}/papers) doesn't re-ingest
         #      papers that are already there.
-        if papers:
-            yield {"type": "papers_found", "papers": _clean_papers_for_event(papers)}
+        if cards:
+            yield {"type": "papers_found", "papers": _clean_papers_for_event(cards)}
         elif getattr(self, "_found_papers", None):
             # papers list was filtered to empty but raw retrievals exist —
             # surface them so the UI shows *something* (with the caveat that
@@ -1651,6 +1666,9 @@ class AgenticOrchestrator:
                                                     if meta_obj
                                                     else None,
                                                     "full_text": full_text,
+                                                    "content_type": getattr(
+                                                        meta_obj, "content_type", None
+                                                    ),
                                                     "source": "kb_search",
                                                 }
                                             )
@@ -1676,6 +1694,7 @@ class AgenticOrchestrator:
                                 doi = item.get("doi") or ""
                                 score = item.get("paper_score", 0)
                                 joined_full = item.get("full_text") or ""
+                                tier = item.get("content_type")
                                 fmt_cap = _kb_format_cap
                                 text_content = joined_full[:fmt_cap]
                                 pid = item.get("paper_id")
@@ -1689,6 +1708,7 @@ class AgenticOrchestrator:
                                 doi = getattr(meta, "doi", None) or "" if meta else ""
                                 score = item.get("score", 0)
                                 joined_full = item.get("text", "") or ""
+                                tier = getattr(meta, "content_type", None)
                                 fmt_cap = 1500
                                 text_content = joined_full[:fmt_cap]
                                 pid = (
@@ -1734,6 +1754,7 @@ class AgenticOrchestrator:
                                                 text_content[:4000] if text_content else ""
                                             ),
                                             "full_text": joined_full,
+                                            "content_type": tier,
                                             "source": "kb_search",
                                             "relevance_score": 4,
                                             "_step_id": step.id,
@@ -2440,6 +2461,11 @@ Generate your answer:"""
         cited_indices = {c["index"] for c in citation_map["cited"]}
         if cited_indices and cited_indices != set(range(1, len(papers) + 1)):
             answer, papers = self._compact_citations(answer, papers, cited_indices)
+            # Source cards follow the numbered bibliography, then uncited discoveries.
+            entries = citation_map["cited"] + citation_map["uncited"]
+            for index, entry in enumerate(entries, 1):
+                entry["original_index"] = entry["index"]
+                entry["index"] = index
             citation_map["compacted"] = True
             logger.info(
                 "agentic_citations_compacted",
@@ -2457,7 +2483,14 @@ Generate your answer:"""
         self._maybe_export_apa_docx(answer, papers)
         return answer, citation_map
 
-    _CITE_RE = re.compile(r"\[(\d+(?:\s*,\s*\d+)*)\]")
+    # Ignore code, labelled intervals and Markdown links in both passes.
+    _CITE_RE = re.compile(
+        r"`[^`]*`"
+        r"|\b(?:CI|IC|IQR|confidence interval|intervalle de confiance|range|vector|vecteur)"
+        r"\s*[:=]?\s*\[\d+(?:\s*,\s*\d+)*\]"
+        r"|(?P<space> ?)(?<![\\!])\[(?P<ids>\d+(?:\s*,\s*\d+)*)\](?!\()",
+        re.IGNORECASE,
+    )
 
     @classmethod
     def _verify_citations(
@@ -2476,7 +2509,9 @@ Generate your answer:"""
 
         found_refs: set[int] = set()
         for m in cls._CITE_RE.finditer(answer):
-            for num_str in m.group(1).split(","):
+            if m["ids"] is None:
+                continue
+            for num_str in m["ids"].split(","):
                 found_refs.add(int(num_str.strip()))
 
         valid_refs = found_refs & valid_range
@@ -2485,14 +2520,15 @@ Generate your answer:"""
         if invalid_refs:
 
             def _strip_invalid(m: re.Match) -> str:
-                nums = [int(s.strip()) for s in m.group(1).split(",")]
+                if m["ids"] is None:
+                    return m[0]
+                nums = [int(s.strip()) for s in m["ids"].split(",")]
                 kept = [n for n in nums if n in valid_range]
                 if not kept:
                     return ""
-                return "[" + ", ".join(str(n) for n in kept) + "]"
+                return m["space"] + "[" + ", ".join(str(n) for n in kept) + "]"
 
             answer = cls._CITE_RE.sub(_strip_invalid, answer)
-            answer = re.sub(r"  +", " ", answer)
             logger.warning(
                 "agentic_citations_invalid_stripped",
                 invalid_count=len(invalid_refs),
@@ -2557,9 +2593,11 @@ Generate your answer:"""
             compacted_papers.append(papers[old_idx - 1])
 
         def _renumber(m: re.Match) -> str:
-            nums = [int(s.strip()) for s in m.group(1).split(",")]
+            if m["ids"] is None:
+                return m[0]
+            nums = [int(s.strip()) for s in m["ids"].split(",")]
             renumbered = [old_to_new.get(n, n) for n in nums]
-            return "[" + ", ".join(str(n) for n in renumbered) + "]"
+            return m["space"] + "[" + ", ".join(str(n) for n in renumbered) + "]"
 
         answer = cls._CITE_RE.sub(_renumber, answer)
         return answer, compacted_papers
@@ -2639,11 +2677,12 @@ Generate your answer:"""
         )
         logger.info("agentic_single_paper_answer_generated", answer_chars=len(answer))
 
-        # Build citation map for single paper (always [1])
+        # The single source is implicit even without an inline marker.
+        answer, verified = self._verify_citations(answer, papers)
         citation_map: dict[str, Any] = {
             "cited": [{"index": 1, "title": title, "doi": doi}],
             "uncited": [],
-            "invalid_stripped": [],
+            "invalid_stripped": verified["invalid_stripped"],
             "total_papers": 1,
             "cited_count": 1,
             "single_paper": True,
@@ -3384,7 +3423,7 @@ Generate your answer:"""
     def _paper_quality_tuple(self, p: dict[str, Any]) -> tuple:
         """Higher is better: more in-corpus text, more abstract, citations, newer."""
         doi = self._normalize_doi_for_dedupe(p.get("doi"))
-        is_biorxiv = doi.startswith("10.1101") if doi else False
+        is_biorxiv = is_biorxiv_doi(doi)
         return (
             len(p.get("full_text") or ""),
             len(p.get("abstract") or ""),
@@ -3568,6 +3607,7 @@ Generate your answer:"""
 
         if result and result.success and result.full_text:
             paper["full_text"] = result.full_text
+            paper["content_type"] = result.content_type
             paper["pdf_downloaded"] = True
         else:
             paper["pdf_downloaded"] = False

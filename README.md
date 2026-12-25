@@ -110,14 +110,21 @@ app at `http://localhost:3000` (streaming chat, KB management, database picker).
   Crossref, PubChem, INSPIRE, ADS, Google Scholar and Valency for search; PMC JATS, arXiv HTML,
   bioRxiv, open-access PDFs, publisher APIs and your institutional access for full text.
 - **RAG modes for different depths.** `basic`, `advanced` (query expansion, hybrid BM25 + vector),
-  `deep_research` (planning and reflection over several cycles), `agentic` (tool use, live search),
-  `literature_survey` (field mapping) and `contradiction` (agreement, disagreement, open questions).
+  `agentic` (tool use, live search), `literature_survey` (field mapping) and `contradiction`
+  (agreement, disagreement, open questions).
+- **Deep research in your own agent.** Claude Code, Codex, Vibe or another agent plans, searches with
+  Perspicacité, checks the evidence and writes the answer. The [`perspicacite-mcp` skill](.claude/skills/perspicacite-mcp/SKILL.md)
+  holds the [recipe](.claude/skills/perspicacite-mcp/references/deep-research.md), and so does the server.
 - **Knowledge bases you keep.** BibTeX, DOIs, Zotero collections, local PDFs, GitHub repositories;
   citation-graph expansion; per-paper capsules (figures, references, code, supplementary files);
   export to BibTeX, Obsidian or back to Zotero.
 - **Any LLM.** Anthropic, OpenAI, DeepSeek, Gemini, OpenRouter, Ollama (local), or an agent CLI
   (Claude Code, Codex) as the model; ready-made presets in [`configs/`](configs/README.md).
 - **Local-first.** ChromaDB and SQLite on your disk, no telemetry.
+- **Retraction warnings.** Sources retracted or under an expression of concern are flagged at import
+  and in answers, never removed. On first start, Perspicacité downloads the public
+  [Retraction Watch list](https://gitlab.com/crossref/retraction-watch-data) (about 70 MB), then
+  refreshes it daily. Matching is local. Set `retraction_watch.enabled: false` to turn it off.
 
 ## Interfaces
 

@@ -22,8 +22,10 @@ from typing import Any
 from perspicacite.logging import get_logger
 from perspicacite.models.rag import RAGMode, RAGRequest, RAGResponse, SourceReference
 from perspicacite.provenance.context import get_collector
+from perspicacite.rag.agentic.orchestrator import AgenticOrchestrator
 from perspicacite.rag.modes.base import BaseRAGMode
 from perspicacite.rag.telemetry import emit_phase
+from perspicacite.rag.utils import format_references
 from perspicacite.retrieval.recency import apply_recency_weighting
 from perspicacite.search.scilex_adapter import SciLExAdapter
 
@@ -1623,6 +1625,8 @@ Respond with theme names separated by commas, or "None" if no match."""
                 year=p.year,
                 doi=p.doi,
                 relevance_score=_normalize(p.relevance_score),
+                # A survey reads abstracts only.
+                content_type="abstract" if p.abstract else None,
                 # Include the KB paper_id (e.g. "scifact:N") so downstream
                 # clients (eval harness, UI) can match KB papers that have no
                 # DOI.  Web-sourced papers carry a UUID or external ID here;
@@ -1698,6 +1702,16 @@ Respond with theme names separated by commas, or "None" if no match."""
             }
         )
 
+    def _with_references(self, report: str, papers: list[PaperCandidate]) -> str:
+        """Drop numbers of no paper and list the papers in the order the model saw them.
+
+        The source cards follow another order, so `[3]` could otherwise point to the wrong paper.
+        """
+        sources = self._convert_to_sources(papers)
+        records = [source.model_dump() for source in sources]
+        report, _ = AgenticOrchestrator._verify_citations(report, records)
+        return f"{report.strip()}\n\n{format_references(sources)}"
+
     async def _generate_survey_report(
         self,
         session: SurveySession,
@@ -1739,12 +1753,13 @@ Respond with theme names separated by commas, or "None" if no match."""
         )
 
         try:
-            return await llm.complete(
+            report = await llm.complete(
                 messages=[{"role": "user", "content": prompt}],
                 temperature=0.3,
                 max_tokens=1500,
                 stage="survey.synthesis",
             )
+            return self._with_references(report, selected_papers[:20])
         except Exception as _exc:  # noqa: BLE001
             logger.warning("literature_survey_synthesis_llm_failed", error=str(_exc))
             # Fall back to annotated template

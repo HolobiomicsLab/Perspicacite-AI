@@ -10,6 +10,8 @@ from perspicacite.pipeline.download.rate_limit import HOST_POLICIES, HostPolicy
 def test_is_biorxiv_doi():
     assert is_biorxiv_doi("10.1101/2021.01.01.425001")
     assert is_biorxiv_doi("https://doi.org/10.1101/2021.01.01.425001")
+    # Prefix of the preprints posted since December 2025.
+    assert is_biorxiv_doi("10.64898/2026.08.10.26360108")
     assert not is_biorxiv_doi("10.1038/s41467-022-33890-w")
     assert not is_biorxiv_doi("")
     assert not is_biorxiv_doi(None)

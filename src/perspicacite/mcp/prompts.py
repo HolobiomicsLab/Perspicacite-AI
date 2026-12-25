@@ -1,24 +1,25 @@
 """Canned MCP prompts (Wave 5.2).
 
-Pure string-builders. Each returns a list of ``{"role": "user",
-"content": "..."}`` messages that FastMCP surfaces in Claude Desktop's
-"/" menu and similar clients. The actual work happens when the model
-executes the tool calls embedded in the generated message.
+Pure string-builders. Each returns a list with one user message that FastMCP
+surfaces in Claude Desktop's "/" menu and similar clients. The actual work happens
+when the model executes the tool calls embedded in the message.
 """
 from __future__ import annotations
 
-from typing import Any
+from fastmcp.prompts import Message
+
+from perspicacite.rag.harness_research import recipe
 
 
-def _msg(text: str) -> dict[str, Any]:
-    return {"role": "user", "content": text}
+def _msg(text: str) -> Message:
+    return Message(text)
 
 
 def literature_review(
     topic: str,
     kb_name: str | None = None,
     max_papers: int = 30,
-) -> list[dict[str, Any]]:
+) -> list[Message]:
     """Run a literature review on a topic.
 
     If ``kb_name`` is given, search that KB. Otherwise call
@@ -38,9 +39,20 @@ def literature_review(
         _msg(
             f"I'd like a literature review on: **{topic}**.\n\n"
             f"{retrieval}\n\n"
-            "Then call `generate_report` with `synthesis_style=\"literature_review\"`. "
+            "Read the main ones with `get_paper_content`, then write the review yourself. "
             "Cover scope, methods, key findings, gaps, and recommended next reads. "
             "Cite every claim with the paper's DOI."
+        )
+    ]
+
+
+def deep_research(question: str, kb_name: str | None = None) -> list[Message]:
+    """The question, its knowledge base if any, and the recipe to follow."""
+    scope = f"\nStart from the knowledge base `{kb_name}`." if kb_name else ""
+    return [
+        _msg(
+            f"Carry out a deep research on this question: {question}{scope}\n\n"
+            f"Follow this recipe.\n\n{recipe()}"
         )
     ]
 
@@ -49,7 +61,7 @@ def compare_papers(
     paper_a: str,
     paper_b: str,
     kb_name: str | None = None,
-) -> list[dict[str, Any]]:
+) -> list[Message]:
     """Side-by-side comparison of two papers."""
     extra = f" Use KB `{kb_name}` as context if helpful." if kb_name else ""
     return [
@@ -66,7 +78,7 @@ def compare_papers(
     ]
 
 
-def summarize_kb(kb_name: str, max_papers: int = 50) -> list[dict[str, Any]]:
+def summarize_kb(kb_name: str, max_papers: int = 50) -> list[Message]:
     """Five-paragraph summary of a KB."""
     return [
         _msg(
@@ -82,7 +94,7 @@ def summarize_kb(kb_name: str, max_papers: int = 50) -> list[dict[str, Any]]:
     ]
 
 
-def ingest_dois(kb_name: str, dois: list[str]) -> list[dict[str, Any]]:
+def ingest_dois(kb_name: str, dois: list[str]) -> list[Message]:
     """Ingest a list of DOIs into a KB."""
     doi_lines = "\n".join(f"  - {d}" for d in dois)
     return [
@@ -98,7 +110,7 @@ def screen_topic(
     topic: str,
     kb_name: str,
     threshold: float = 0.6,
-) -> list[dict[str, Any]]:
+) -> list[Message]:
     """Screen a KB for papers relevant to a topic above a confidence threshold."""
     return [
         _msg(

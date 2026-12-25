@@ -26,6 +26,14 @@ def config() -> Config:
     return Config()
 
 
+@pytest.fixture(autouse=True)
+def _no_retraction_list(monkeypatch):
+    """The check is on by default. Tests neither download the list nor read a local one."""
+    from perspicacite.integrations import retraction_watch
+
+    monkeypatch.setattr(retraction_watch, "shared_list", lambda owner: None)
+
+
 # ---------------------------------------------------------------------------
 # Deterministic embedding provider (shared by e2e + integration suites)
 # ---------------------------------------------------------------------------

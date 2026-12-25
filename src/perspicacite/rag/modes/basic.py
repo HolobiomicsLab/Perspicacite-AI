@@ -16,7 +16,9 @@ from perspicacite.config.schema import MultimodalMode
 from perspicacite.llm.client import LLMCallResult
 from perspicacite.logging import get_logger
 from perspicacite.models.rag import RAGMode, RAGRequest, RAGResponse, SourceReference, StreamEvent
+from perspicacite.models.source_status import text_tier
 from perspicacite.provenance.context import get_collector
+from perspicacite.rag.citation_links import CitationLinks
 from perspicacite.rag.code_excerpts import collect_code_excerpts
 from perspicacite.rag.conversation_helpers import (
     build_user_message_with_history,
@@ -403,6 +405,7 @@ class BasicRAGMode(BaseRAGMode):
                         "year": getattr(meta, "year", None) if meta else None,
                         "doi": getattr(meta, "doi", None) if meta else None,
                         "full_text": r.get("text", ""),
+                        "content_type": getattr(meta, "content_type", None) if meta else None,
                         "kb_name": r.get("kb_name"),
                     }
                 )
@@ -485,6 +488,7 @@ class BasicRAGMode(BaseRAGMode):
                     chunk_text=p.get("chunk_text"),
                     abstract=p.get("abstract") or p.get("chunk_text"),
                     metadata=p.get("paper_metadata"),
+                    content_type=text_tier(p),
                 )
             )
 
@@ -515,6 +519,9 @@ class BasicRAGMode(BaseRAGMode):
             answer=answer, paper_results=paper_results, llm=llm,
             config=self.config,
         )
+
+        links = CitationLinks([*paper_results, *sources], request, mode="basic")
+        answer = links.resolve(answer)
 
         # Step 6: Append references section to answer using utility function
         if sources:
@@ -623,6 +630,7 @@ class BasicRAGMode(BaseRAGMode):
                         "year": getattr(meta, "year", None) if meta else None,
                         "doi": getattr(meta, "doi", None) if meta else None,
                         "full_text": r.get("text", ""),
+                        "content_type": getattr(meta, "content_type", None) if meta else None,
                         "kb_name": r.get("kb_name"),
                     }
                 )
@@ -844,6 +852,7 @@ class BasicRAGMode(BaseRAGMode):
                     chunk_text=p.get("chunk_text"),
                     abstract=p.get("abstract") or p.get("chunk_text"),
                     metadata=p.get("paper_metadata"),
+                    content_type=text_tier(p),
                 )
             )
         for source in sources:
@@ -888,9 +897,10 @@ class BasicRAGMode(BaseRAGMode):
         ]
 
         # Stream the LLM response
+        links = CitationLinks([*paper_results, *sources], request, mode="basic")
         answer_call = LLMCallResult()
         try:
-            async for chunk in llm.stream(
+            chunks = llm.stream(
                 messages=messages,
                 model=request.model,
                 provider=request.provider,
@@ -898,7 +908,8 @@ class BasicRAGMode(BaseRAGMode):
                 temperature=0.3,
                 stage="basic.answer",
                 call_result=answer_call,
-            ):
+            )
+            async for chunk in links.stream(chunks):
                 yield StreamEvent.content(chunk)
             answer_truncated = answer_call.truncated
         except Exception as e:
@@ -918,7 +929,7 @@ class BasicRAGMode(BaseRAGMode):
             except Exception as fallback_exc:
                 yield StreamEvent.llm_error(fallback_exc)
                 return
-            yield StreamEvent.content(answer)
+            yield StreamEvent.content(links.resolve(answer))
             answer_truncated = answer_call.truncated
 
         # The synchronous copyright-detection pass is intentionally NOT run on

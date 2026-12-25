@@ -444,3 +444,28 @@ async def download_supplementary_to_capsule(
     finally:
         if should_close:
             await client.aclose()
+
+
+_REVIEW_WINDOW = 3000
+_REVIEW_TEXT = re.compile(
+    r"remarks to the author|reviewers?['\u2019]? comments\b|reviewer\s*#\s*\d|anonymous referee"
+    r"|reviewer report|\A[\W\d]*(?:peer review (?:file|information)|review history)"
+    r"|\A.{0,200}(?:response|reply)[\s_]to[\s_](?:the[\s_])?reviewers?(?![a-z])",
+    re.IGNORECASE | re.DOTALL,
+)
+# The submission form in front of a manuscript draft may quote the exchange. The file is a draft.
+_DRAFT = re.compile(r"manuscript draft|manuscript number:", re.IGNORECASE)
+_REVIEW_LABEL = re.compile(r"reviewer_?\d*_?(?:report|comments)|response_to_reviewer", re.IGNORECASE)
+
+
+def is_peer_review(text: str, label: str = "") -> bool:
+    """Whether a supplementary file is the published exchange with the reviewers.
+
+    Journals post it next to the supplementary data. Its criticisms and replies are not
+    statements of the article, so they must not be read as its text. A submitted draft of the
+    article is not an exchange, even when its form quotes one.
+    """
+    if _REVIEW_LABEL.search(label):
+        return True
+    opening = text[:_REVIEW_WINDOW]
+    return not _DRAFT.search(opening) and bool(_REVIEW_TEXT.search(opening))

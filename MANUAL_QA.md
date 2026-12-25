@@ -28,7 +28,7 @@ Open the UI at http://localhost:8000 and hard-refresh (Cmd+Shift+R) to bypass ca
 
 ## Phase 5 UI — Feature 2: Paper Detail Panel + Pipeline-Step Badges
 
-- [ ] Run any query that returns sources (Basic, Advanced, Profound, or Agentic mode).
+- [ ] Run any query that returns sources (Basic, Advanced, or Agentic mode).
 - [ ] Each source row in the thinking panel shows a coloured badge:
   - Green "Structured" — paper has structured full text (JATS/HTML sections).
   - Blue "Full text" — paper has PDF-extracted full text.
@@ -125,7 +125,7 @@ These do not require the web UI.
 
 ## Multi-KB chat across all six modes (2026-05-13, cycle 3)
 
-For each of `basic`, `advanced`, `profound`, `contradiction`, `literature_survey`, `agentic`:
+For each of `basic`, `advanced`, `contradiction`, `literature_survey`, `agentic`:
 1. Open the chat panel, multi-select two KBs that share an embedding model.
 2. Enter a representative query.
 3. Confirm the answer streams to completion (no error event).
@@ -216,7 +216,7 @@ Capsule figure HTTP endpoints:
 Per-mode multimodal hook (run in each mode against a query that retrieves at least one chunk with `figure_refs`):
 - [ ] **Basic** — figures appear in the LLM input (verify via the worker's request log) and the answer references them by `pdf_pN_iM` id.
 - [ ] **Advanced** — same. Two-pass variant also wraps the synthesis call.
-- [ ] **Profound** — final-draft synthesis receives figures; intermediate reflection passes are text-only.
+- [ ] **Deep research** (only with `rag_modes.deep_research_enabled: true`) — final-draft synthesis receives figures; intermediate reflection passes are text-only.
 - [ ] **Agentic** — best-effort: when the orchestrator's `step_results` happens to contain DocumentChunks with `figure_refs`, the final answer is multimodal; otherwise text-only fallback. (Documented limitation: paper dicts are the common case, so most agentic answers will fall through to text-only until Cycle C threads chunks deeper.)
 - [ ] **Literature survey** — no LLM synthesis call exists today; the survey report is deterministic. Multimodal hook intentionally absent (marker comment in source).
 - [ ] **Contradiction** — both the streaming synthesis and the < MIN_PAPERS fallback receive figures when retrieved chunks carry `figure_refs`.

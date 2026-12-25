@@ -24,11 +24,42 @@ from typing import Any
 
 from perspicacite.logging import get_logger
 from perspicacite.models.rag import RAGMode, RAGRequest, RAGResponse, SourceReference, StreamEvent
+from perspicacite.models.source_status import text_tier
 from perspicacite.rag.agentic.context import agentic_request_overrides
 from perspicacite.rag.modes.base import BaseRAGMode
 from perspicacite.rag.telemetry import emit_phase
 
 logger = get_logger("perspicacite.rag.modes.agentic")
+
+
+def _source_reference(paper: dict) -> SourceReference:
+    """Preserve each citation slot even when optional source fields are malformed."""
+    title = str(paper.get("title") or "Untitled")
+    doi = paper.get("doi")
+    authors = paper.get("authors") or []
+    if isinstance(authors, list):
+        authors = [
+            (a.get("name") or a.get("family") or "") if isinstance(a, dict) else a
+            for a in authors
+        ]
+    try:
+        # Agentic relevance grades use 0-5, retrieval scores use 0-1.
+        grade = paper.get("relevance_score")
+        score = float(grade) / 5 if grade is not None else float(paper.get("score") or 0)
+        return SourceReference(
+            title=title,
+            doi=doi,
+            authors=authors,
+            year=paper.get("year"),
+            journal=paper.get("journal"),
+            url=paper.get("url"),
+            source=paper.get("source"),
+            relevance_score=score,
+            content_type=text_tier(paper),
+        )
+    except (ValueError, TypeError, OverflowError):
+        logger.debug("agentic_source_optional_metadata_invalid", paper_keys=list(paper))
+        return SourceReference(title=title, doi=doi if isinstance(doi, str) else None)
 
 
 class AgenticRAGMode(BaseRAGMode):
@@ -138,6 +169,7 @@ class AgenticRAGMode(BaseRAGMode):
         iterations = 0
         research_plan = []
         final_answer = ""
+        displayed_count = 0
         papers_found = []
 
         with agentic_request_overrides(
@@ -169,35 +201,21 @@ class AgenticRAGMode(BaseRAGMode):
 
                 elif event_type == "answer":
                     final_answer = event.get("content", "")
+                    citation_map = event.get("citations") or {}
+                    count_key = "cited_count" if citation_map.get("compacted") else "total_papers"
+                    displayed_count = citation_map.get(count_key, 0)
 
                 elif event_type == "papers_found":
                     papers = event.get("papers", [])
                     papers_found.extend(papers)
 
-        # Convert papers to SourceReference format
-        sources = []
-        seen = set()
-        for paper in papers_found:
-            title = paper.get("title", "Unknown")
-            if title in seen:
-                continue
-            seen.add(title)
-
-            sources.append(
-                SourceReference(
-                    title=title,
-                    authors=paper.get("authors", []),
-                    year=paper.get("year"),
-                    relevance_score=paper.get("relevance_score", 0) / 5.0,  # Normalize to 0-1
-                )
-            )
-
-        # Sort by relevance
-        sources.sort(key=lambda x: x.relevance_score or 0, reverse=True)
+        # Reordering or removing numbered papers would break inline references.
+        limit = max(self.max_papers, displayed_count)
+        sources = [_source_reference(p) for p in papers_found[:limit] if isinstance(p, dict)]
 
         return RAGResponse(
             answer=final_answer or "No answer generated",
-            sources=sources[: self.max_papers],
+            sources=sources,
             mode=RAGMode.AGENTIC,
             iterations=max(iterations, 1),
             research_plan=research_plan[:5],
@@ -275,44 +293,9 @@ class AgenticRAGMode(BaseRAGMode):
                 elif event_type == "papers_found":
                     papers = event.get("papers", []) or []
                     yield StreamEvent.status(f"Found {len(papers)} relevant papers")
-                    # Emit each paper as a SourceReference so SSE clients can
-                    # render source cards in agentic mode the same way they do
-                    # for basic / advanced / contradiction. Without this, the
-                    # agentic stream contains only status + content events and
-                    # no provenance — consistency bug B-5 in the 2026-05-25
-                    # mode-runner audit.
-                    for p in papers:
-                        if not isinstance(p, dict):
-                            continue
-                        try:
-                            from perspicacite.models.rag import SourceReference
-                            authors_raw = p.get("authors") or []
-                            authors: list[str] = []
-                            for a in authors_raw:
-                                if isinstance(a, str):
-                                    authors.append(a)
-                                elif isinstance(a, dict):
-                                    name = a.get("name") or a.get("family") or ""
-                                    if name:
-                                        authors.append(name)
-                            yield StreamEvent.source(
-                                SourceReference(
-                                    title=p.get("title") or "Untitled",
-                                    authors=authors,
-                                    year=p.get("year"),
-                                    journal=p.get("journal"),
-                                    doi=p.get("doi"),
-                                    url=p.get("url"),
-                                    source=p.get("source"),
-                                    relevance_score=float(p.get("relevance_score") or p.get("score") or 0.5),
-                                )
-                            )
-                        except Exception as exc:
-                            logger.debug(
-                                "agentic_source_emit_skipped",
-                                error=str(exc),
-                                paper_keys=list(p.keys()) if isinstance(p, dict) else None,
-                            )
+                    for paper in papers:
+                        if isinstance(paper, dict):
+                            yield StreamEvent.source(_source_reference(paper))
 
                 elif event_type == "completion":
                     _agentic_metadata = {

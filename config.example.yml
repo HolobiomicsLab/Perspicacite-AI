@@ -251,6 +251,10 @@ rag_modes:
     enable_reflection: false
     query_expansion: true
 
+  # Deep research runs in your own agent, with the recipe of the perspicacite-mcp skill
+  # (docs/concepts/rag-modes.md). true lets the server run its own mode again, with the
+  # settings below, to reproduce earlier results.
+  deep_research_enabled: false
   deep_research:    # renamed from "profound"
     max_iterations: 3
     use_hybrid: true
@@ -446,6 +450,17 @@ local_docs:
   # allowed_roots:
   #   - "/Users/me/Documents/research"
   #   - "/data/lab-notes"
+
+# =============================================================================
+# Retraction Watch — warn on retracted sources and expressions of concern
+# =============================================================================
+# On by default. Downloads the public list published by Crossref (about 70 MB) in the
+# background, then once a day. References are matched on this machine and never sent. No source
+# is removed. Set enabled to false to prevent the download.
+retraction_watch:
+  enabled: true
+  path: ./data/retraction_watch.sqlite
+  max_age_days: 1
 
 # =============================================================================
 # Capsule (per-paper artifact: figures, structured text blocks, mined resources)

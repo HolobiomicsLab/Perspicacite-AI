@@ -223,6 +223,7 @@ class MultiKBRetriever:
                 "authors": getattr(meta, "authors", None) if meta else None,
                 "year": getattr(meta, "year", None) if meta else None,
                 "doi": getattr(meta, "doi", None) if meta else None,
+                "content_type": getattr(meta, "content_type", None) if meta else None,
                 "kb_name": paper_kb.get(pid),
                 "chunks": deduped,
                 "full_text": full_text,

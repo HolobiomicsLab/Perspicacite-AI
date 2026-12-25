@@ -35,8 +35,9 @@ the code: [MCP tools](reference/mcp-tools.md), [CLI](reference/cli.md),
   your disk. The calls that leave your machine are the ones to the LLM provider you choose and
   to the literature databases you search. The default embedding model runs locally and needs no
   key.
-- **Six RAG modes.** `basic`, `advanced`, `deep_research`, `agentic`, `literature_survey` and
-  `contradiction` trade latency for depth. See [RAG modes](concepts/rag-modes.md).
+- **Five RAG modes.** `basic`, `advanced`, `agentic`, `literature_survey` and `contradiction`
+  trade latency for depth. Deep research runs in your own agent, with a recipe. See
+  [RAG modes](concepts/rag-modes.md).
 - **Warnings instead of silent empty results.** When a database is rate-limited, out of quota,
   missing a key or not configured, the result says so in a `warnings` list. An agent can tell
   "no paper matches" from "the database did not answer". See

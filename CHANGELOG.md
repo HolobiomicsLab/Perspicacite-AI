@@ -41,6 +41,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A PMC record that holds only the abstract is no longer taken for the full text. PMC archives
+  only the abstract of many bioRxiv and medRxiv preprints. The next sources are now tried, then the
+  paper is labelled as abstract only. Plain-text records kept in `data/papers` by an earlier
+  version are checked again. Knowledge bases already built are not changed.
+- bioRxiv and medRxiv preprints with the newer DOI prefix `10.64898` are recognised.
+- Citation links are checked against the retrieved sources in the basic, advanced, contradiction
+  and deep research modes. A wrong author or year is corrected, and a DOI that was not retrieved
+  loses its link and says so. A literature survey now lists its numbered papers in order.
+- Each source shows the text available (full text or abstract) and whether it is a preprint.
+- Sources retracted or under an expression of concern are flagged at import and in the answer,
+  never removed. The public Retraction Watch list is downloaded on first start (about 70 MB);
+  `retraction_watch.enabled: false` turns this off.
+- Published peer review files are no longer appended to the text of an article.
+- Deep research runs in the caller's agent. The server mode `deep_research` (alias `profound`) is
+  off by default and leaves the web menu; `rag_modes.deep_research_enabled: true` turns it on
+  again, for example to reproduce earlier results. The recipe is in the `perspicacite-mcp` skill
+  (`references/deep-research.md`), in the new MCP prompt `deep_research`, and in the answer of
+  `generate_report(mode="deep_research")`. The web app gives the request to paste into the agent.
+- The search tools of the MCP server (`search_knowledge_base`, `search_by_passage`,
+  `get_relevant_passages`, `search_fused_passages`, `search_literature`, `web_search`,
+  `get_paper_content`) add a `retraction` field to a source that was retracted or is under an
+  expression of concern, so that an agent that writes the answer itself sees it.
+- The MCP prompts reach the client again: FastMCP 3 refused their format. `literature_review` no
+  longer names an argument that `generate_report` does not have.
 - `generate_report` applies `max_total_seconds` to every mode; `basic` and `advanced` now
   default to a 180-second whole-report budget. Their final-answer cap is the shared
   `rag_modes.final_answer_max_tokens` setting, raised from 2,000 to 4,000 tokens by default.

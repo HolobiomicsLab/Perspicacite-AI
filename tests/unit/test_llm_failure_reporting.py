@@ -431,6 +431,7 @@ async def test_generate_report_empty_answer_uses_client_failure_marker(
     from perspicacite.models.rag import SourceReference, StreamEvent
 
     state = _report_state()
+    state.config.rag_modes.deep_research_enabled = True
 
     class EmptyFailedEngine(engine_module.RAGEngine):
         async def query_stream(self, *_args: object, **_kwargs: object):

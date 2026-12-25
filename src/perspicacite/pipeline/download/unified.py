@@ -384,24 +384,29 @@ async def _fill_gaps_from_crossref(
 
 
 async def _fill_abstract_from_europepmc(
-    disc: PaperDiscovery, client: httpx.AsyncClient
+    disc: PaperDiscovery, client: httpx.AsyncClient, *, remember_empty: bool = True
 ) -> None:
     """Take Europe PMC's abstract for a paper that still has none.
 
     Inputs: the discovery and the HTTP client. The abstract is stored on
     `disc`, without markup, and cached. An empty answer is remembered for
-    a day and a failed search for minutes, so neither is repeated at once.
+    a day and a failed search for minutes, so neither is repeated at once,
+    unless `remember_empty` is off.
     """
-    if disc.abstract or ROUTE_EUROPEPMC_ABSTRACT in active_failures(disc.doi):
+    if disc.abstract:
+        return
+    if remember_empty and ROUTE_EUROPEPMC_ABSTRACT in active_failures(disc.doi):
         return
     try:
         record = await find_europepmc_record(disc.doi, client)
     except EuropePMCSearchError as exc:
-        record_failure(disc.doi, ROUTE_EUROPEPMC_ABSTRACT, str(exc), TRANSIENT_FAILURE_TTL)
+        if remember_empty:
+            record_failure(disc.doi, ROUTE_EUROPEPMC_ABSTRACT, str(exc), TRANSIENT_FAILURE_TTL)
         return
     abstract = _strip_jats((record or {}).get("abstractText") or "")
     if not abstract:
-        record_failure(disc.doi, ROUTE_EUROPEPMC_ABSTRACT, "no_abstract")
+        if remember_empty:
+            record_failure(disc.doi, ROUTE_EUROPEPMC_ABSTRACT, "no_abstract")
         return
     disc.abstract = abstract
     update_cached_discovery(disc)
@@ -853,6 +858,10 @@ async def retrieve_paper_content(
             failures.record_attempts(ROUTE_LANDING, attempts[capture_start:])
 
         # ── STEP 4: ABSTRACT ONLY ───────────────────────────────────────
+        abstract_source = "openalex" if disc.title else "unknown"
+        if not disc.abstract and biorxiv_abstract_fallback is None:
+            await _fill_abstract_from_europepmc(disc, client, remember_empty=use_failure_cache)
+            abstract_source = "europepmc"
         if disc.abstract and len(disc.abstract.strip()) > MIN_PLAUSIBLE_ABSTRACT_CHARS:
             # success=True reports a successful *abstract* retrieval. Callers
             # that need body text must ask has_full_text(content_type); the
@@ -862,7 +871,7 @@ async def retrieve_paper_content(
                 doi=clean,
                 content_type=CONTENT_TYPE_ABSTRACT,
                 abstract=disc.abstract,
-                content_source="openalex" if disc.title else "unknown",
+                content_source=abstract_source,
                 metadata=_metadata_from_discovery(disc, clean),
             )
             # F-30: surface the per-tier attempts trail even on successful

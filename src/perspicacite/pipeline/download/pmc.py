@@ -47,6 +47,8 @@ EUROPEPMC_MEMO_MAX_ENTRIES = 2048
 # ---------------------------------------------------------------------------
 
 _CACHE_DIR = Path("./data/papers")
+# First line of PMC's plain-text rendering of a record.
+_PLAIN_TEXT_HEADER = "JOURNAL INFORMATION"
 
 
 def _cache_path(pmcid: str) -> Path:
@@ -62,12 +64,16 @@ def _cache_refs_path(pmcid: str) -> Path:
 
 
 def _read_cache(pmcid: str) -> tuple[str | None, dict[str, str] | None]:
-    """Return cached text + sections if available."""
+    """Return cached text + sections if available.
+
+    A plain-text rendering kept by an earlier version is ignored: it reads the
+    same whether PMC holds the article or only its abstract.
+    """
     tp = _cache_path(pmcid)
     if not tp.exists():
         return None, None
     text = tp.read_text(encoding="utf-8")
-    if len(text.strip()) < 200:
+    if len(text.strip()) < 200 or text.lstrip().startswith(_PLAIN_TEXT_HEADER):
         return None, None
     sp = _cache_sections_path(pmcid)
     sections = None
@@ -193,6 +199,21 @@ def _extract_text_from_xml(xml_bytes: bytes) -> str | None:
     text = re.sub(r"\n{3,}", "\n\n", text)
     text = re.sub(r" {2,}", " ", text)
     return text if len(text) > 200 else None
+
+
+def _lacks_article_text(xml_bytes: bytes) -> bool:
+    """True when readable JATS describes an article without holding its text.
+
+    PMC archives only the abstract of a preprint whose licence forbids more,
+    with no body or a body reduced to a notice. Unreadable XML gives False: it
+    says nothing about the article.
+    """
+    try:
+        root = ElementTree.fromstring(xml_bytes)
+    except ElementTree.ParseError:
+        return False
+    is_article = root.tag == "article" or root.find(".//article") is not None
+    return is_article and _extract_text_from_xml(xml_bytes) is None
 
 
 def _extract_sections_from_xml(xml_bytes: bytes) -> dict[str, str] | None:
@@ -699,6 +720,7 @@ async def get_fulltext_from_pmc(
             return cached_text, cached_sections
 
         # Step 3: Try S3 JATS XML (best quality, structured sections)
+        abstract_only = False
         xml_url = _s3_xml_url(pmcid)
         logger.info("pmc_s3_try_xml", doi=clean, pmcid=pmcid, url=xml_url)
         try:
@@ -718,15 +740,18 @@ async def get_fulltext_from_pmc(
                     )
                     _write_cache(pmcid, text, sections, refs, doi=clean)
                     return text, sections
+                abstract_only = _lacks_article_text(r_xml.content)
         except Exception as e:
             logger.info("pmc_s3_xml_failed", doi=clean, error=str(e))
 
-        # Step 4: Fallback — S3 plain text
+        # Step 4: Fallback — S3 plain text. It renders the same record, so it
+        # is skipped when the XML showed that the article is not in it, and
+        # never cached, since the text alone does not tell.
         txt_url = _s3_txt_url(pmcid)
-        logger.info("pmc_s3_try_txt", doi=clean, pmcid=pmcid, url=txt_url)
+        logger.info("pmc_s3_try_txt", doi=clean, pmcid=pmcid, url=txt_url, skipped=abstract_only)
         try:
-            r_txt = await client.get(txt_url)
-            if r_txt.status_code == 200 and r_txt.text:
+            r_txt = None if abstract_only else await client.get(txt_url)
+            if r_txt is not None and r_txt.status_code == 200 and r_txt.text:
                 text = r_txt.text.strip()
                 if text and len(text) > 200:
                     logger.info(
@@ -735,7 +760,6 @@ async def get_fulltext_from_pmc(
                         pmcid=pmcid,
                         text_length=len(text),
                     )
-                    _write_cache(pmcid, text, None)
                     return text, None
         except Exception as e:
             logger.info("pmc_s3_txt_failed", doi=clean, error=str(e))

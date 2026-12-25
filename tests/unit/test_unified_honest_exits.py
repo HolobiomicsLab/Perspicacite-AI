@@ -268,6 +268,33 @@ class TestThrottlingSignal:
         assert result.rate_limited_hosts == []
 
 
+    @pytest.mark.asyncio
+    async def test_the_abstract_europepmc_holds_is_the_last_resort(self, monkeypatch, tmp_path):
+        """No text anywhere and no abstract from discovery: Europe PMC's is used."""
+
+        async def _disc(*_a: Any, **_k: Any) -> PaperDiscovery:
+            return _discovery(doi="10.1/abstract-only", abstract=None)
+
+        abstract = "<p>An abstract that only Europe PMC holds, long enough to be kept as such.</p>"
+        monkeypatch.setattr("perspicacite.pipeline.download.discovery._CACHE_DIR", tmp_path)
+        monkeypatch.setattr(unified, "discover_paper_sources", _disc)
+        monkeypatch.setattr(unified, "get_fulltext_from_pmc", _no_pmc)
+        monkeypatch.setattr(unified, "get_content_from_europepmc", _no_epmc)
+        monkeypatch.setattr(
+            unified, "find_europepmc_record", AsyncMock(return_value={"abstractText": abstract})
+        )
+        monkeypatch.setattr(
+            "perspicacite.pipeline.download.crossref.enrich_from_crossref",
+            AsyncMock(return_value={}),
+        )
+
+        result = await unified.retrieve_paper_content("10.1/abstract-only")
+
+        assert result.content_type == CONTENT_TYPE_ABSTRACT
+        assert (result.full_text, result.content_source) == (None, "europepmc")
+        assert result.abstract == abstract.removeprefix("<p>").removesuffix("</p>")
+
+
 async def _no_pmc(*_a: Any, **_k: Any) -> tuple[None, None]:
     """PMC stub: this DOI is not in PMC."""
     return None, None

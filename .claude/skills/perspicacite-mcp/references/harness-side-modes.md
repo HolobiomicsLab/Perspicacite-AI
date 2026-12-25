@@ -99,18 +99,10 @@ set `paper_context_chars=12000`, and read `passages` and `papers`.
 
 ## deep_research
 
-1. Plan: split the question into a few steps, each with its own query.
-2. Per step: retrieve with the step's query plus 2 rephrasings, fused, 5
-   passages with at most 1 per paper. Judge whether the passages are enough
-   for the step and name what is missing. If they are not, run the literature
-   leg for the missing part and read the best hits with `get_paper_content`.
-   Note the step's finding and how sure you are.
-3. After two steps in a row that found nothing useful, revise the plan.
-4. Stop early once the question is answered with high confidence (the server's
-   threshold is 0.9). Otherwise run another cycle on what is still missing.
-   The server runs 1 cycle by default and never more than 5.
-5. Draft the answer from the step findings, check it once against the question
-   for gaps and unsupported statements, and correct it.
+This one has its own page: [deep-research.md](deep-research.md). It keeps the
+method of the server mode (plan, sufficiency check, plan review, early stop)
+and adds an evidence table, a search for contrary evidence and a check of each
+source.
 
 ## literature_survey
 

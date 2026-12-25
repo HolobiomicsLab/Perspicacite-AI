@@ -845,6 +845,15 @@ class RAGModesConfig(BaseModel):
         )
     )
 
+    deep_research_enabled: bool = Field(
+        default=False,
+        description=(
+            "Let the server run the deep_research mode. Off by default: the caller's agent "
+            "carries out deep research with the search tools and the recipe of the "
+            "perspicacite-mcp skill. Turn it on to reproduce earlier results."
+        ),
+    )
+
     # Profond: Multi-cycle research with planning (from v1).
     # Default 1 cycle — users opt in to deeper research via the
     # per-request override in the composer.
@@ -1005,6 +1014,18 @@ class LocalDocsConfig(BaseModel):
         for p in v:
             out.append(Path(p).expanduser().resolve())
         return out
+
+
+class RetractionWatchConfig(BaseModel):
+    """Warning on retracted sources, from a local copy of the public Retraction Watch list.
+
+    On by default. The list (about 70 MB to download) is fetched in the background, then again
+    once it is older than ``max_age_days``. References are matched locally and never sent.
+    """
+
+    enabled: bool = True
+    path: Path = Path("./data/retraction_watch.sqlite")
+    max_age_days: float = Field(default=1, gt=0)
 
 
 class CapsuleConfig(BaseModel):
@@ -1699,6 +1720,7 @@ class Config(BaseModel):
     zotero: ZoteroConfig = Field(default_factory=ZoteroConfig)
     local_docs: LocalDocsConfig = Field(default_factory=LocalDocsConfig)
     capsule: CapsuleConfig = Field(default_factory=CapsuleConfig)
+    retraction_watch: RetractionWatchConfig = Field(default_factory=RetractionWatchConfig)
     multimodal: MultimodalConfig = Field(default_factory=MultimodalConfig)
     external_resources: ExternalResourcesConfig = Field(default_factory=ExternalResourcesConfig)
     copyright_filter: CopyrightFilterConfig = Field(default_factory=CopyrightFilterConfig)

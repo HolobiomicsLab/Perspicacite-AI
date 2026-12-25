@@ -41,6 +41,7 @@ from fastapi.staticfiles import StaticFiles
 
 from perspicacite.config.credentials import redact
 from perspicacite.llm.embeddings import EmbeddingFailedError
+from perspicacite.rag import harness_research
 from perspicacite.web import auth
 from perspicacite.web.routers import (
     chat as chat_router,
@@ -82,6 +83,11 @@ logger = logging.getLogger("perspicacite.web")
 # parents[3] from __file__ is <repo>.
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _TEMPLATE_PATH = _REPO_ROOT / "templates" / "index.html"
+_DEEP_RESEARCH_SLOT = "<!-- deep_research_option -->"
+_DEEP_RESEARCH_OPTION = (
+    '<option value="deep_research" title="Iterates plan → retrieve → reflect up to 3 cycles. '
+    'For ambiguous or under-specified questions.">🔬 Deep Research</option>'
+)
 
 
 @asynccontextmanager
@@ -169,6 +175,8 @@ async def get_chat_interface():
     """Serve the chat interface."""
     if _TEMPLATE_PATH.exists():
         content = _TEMPLATE_PATH.read_text(encoding="utf-8")
+        if harness_research.is_on(getattr(app_state, "config", None)):
+            content = content.replace(_DEEP_RESEARCH_SLOT, _DEEP_RESEARCH_OPTION)
     else:
         content = "<h1>Perspicacité v2</h1><p>Template not found. Please ensure templates/index.html exists.</p>"
     return HTMLResponse(content=content)

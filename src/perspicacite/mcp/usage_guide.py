@@ -168,7 +168,7 @@ _TOOL_ENTRIES: list[dict] = [
     },
     {
         "name": "generate_report",
-        "purpose": "Run a full RAG report over a KB (basic/advanced/deep_research/agentic/literature_survey/contradiction; \"profound\" is a deprecated alias for deep_research).",
+        "purpose": "Run a full RAG report over a KB (basic/advanced/agentic/literature_survey/contradiction).",
         "when_to_use": "Synthesise an answer with citations from KB content.",
         "key_knobs": [
             "mode",
@@ -185,7 +185,7 @@ _TOOL_ENTRIES: list[dict] = [
         "response_fields": (
             "report, sources, papers_used, iteration_count, completion_reason, "
             "truncated, warnings, "
-            "diagnostic (cycles_completed/papers_retrieved for deep_research), "
+            "diagnostic, "
             "message_id, task_id, asb_metadata"
         ),
     },
@@ -445,7 +445,7 @@ _TOOL_ENTRIES: list[dict] = [
 _CAPABILITIES: list[str] = [
     "Live multi-database literature search with enrichment and rerank.",
     "Personal knowledge bases (KBs): build, ingest (DOIs/local/GitHub/Zotero), search, export.",
-    "RAG report generation in modes basic/advanced/deep_research/agentic/literature_survey/contradiction (\"profound\" still accepted as alias).",
+    "RAG report generation in modes basic/advanced/agentic/literature_survey/contradiction.",
     "Passage-level retrieval and citable source/license records.",
     "LLM extraction of numeric parameters and failure modes from passages.",
     "Citation-graph expansion and evidence-capsule building.",
@@ -453,7 +453,8 @@ _CAPABILITIES: list[str] = [
 
 _DECISION_RULES: list[str] = [
     "Translate non-English queries to English before searching.",
-    "Set optimize_query on for literature search unless you need a verbatim query.",
+    "Set optimize_query on for literature search unless you wrote the keyword query yourself "
+    "or need a verbatim one.",
     "For author searches, set optimize_query=false (or filter by ORCID/OpenAlex "
     "author id): the rewrite is tuned for topical recall and may drop bare "
     "surnames it does not recognise as scientific terms.",
@@ -468,7 +469,9 @@ _DECISION_RULES: list[str] = [
     "cannot hold the passages.",
     "For a paper found by a knowledge-base search, pass that passage's kb_name to "
     "get_paper_content so it reads the stored full text before trying the network.",
-    "Pick the mode (advanced default; deep_research for depth; contradiction for claim conflicts; \"profound\" is a deprecated alias for deep_research) "
+    "Carry out deep research yourself: follow the recipe that the deep_research prompt and "
+    "generate_report(mode=\"deep_research\") return. The server mode is off by default.",
+    "Pick the mode (advanced default; contradiction for claim conflicts) "
     "and screening (screen_method/screen_threshold) for generate_report.",
     "generate_report applies max_total_seconds to every mode. A budget expiry returns "
     "success=false with completion_reason=timeout and preserves retrieved sources.",
@@ -484,7 +487,7 @@ _KNOB_DEFAULTS: dict = {
     "optimize_query": "on for literature search",
     "screen_threshold": 0.0,
     "mode": "advanced",
-    "max_total_seconds": "180 s for basic/advanced; 540 s for deep_research; 600 s otherwise",
+    "max_total_seconds": "180 s for basic/advanced; 600 s otherwise",
 }
 
 

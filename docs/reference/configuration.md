@@ -28,6 +28,7 @@ Every setting Perspicacité reads from `config.yml`, generated from the pydantic
 | `zotero` | section | — | Zotero integration configuration. See [`zotero`](#zotero). |
 | `local_docs` | section | — | Server-side local-document ingestion configuration. See [`local_docs`](#local_docs). |
 | `capsule` | section | — | Per-paper capsule storage and build behaviour. See [`capsule`](#capsule). |
+| `retraction_watch` | section | — | Warning on retracted sources, from a local copy of the public Retraction Watch list. See [`retraction_watch`](#retraction_watch). |
 | `multimodal` | section | — | Multimodal RAG: figures-in-prompt + inline thumbnails in answers. See [`multimodal`](#multimodal). |
 | `external_resources` | section | — | V1 mining + V2 fetch-on-demand for paper-referenced external resources. See [`external_resources`](#external_resources). |
 | `copyright_filter` | section | — | Runtime check on synthesis output to catch verbatim copies of source-paper text. Defense-in-depth on top of the safeguard prompt that already nudges the LLM to paraphrase. See [`copyright_filter`](#copyright_filter). |
@@ -208,6 +209,7 @@ RAG mode configurations for benchmark comparison.
 | `route_threshold` | float (≥ 0.0, ≤ 1.0) | `0.1` | Drop KBs whose normalized score is below this. |
 | `basic` | RAGModeSettings | see section | See [`rag_modes.basic`](#rag_modesbasic). |
 | `advanced` | RAGModeSettings | see section | See [`rag_modes.advanced`](#rag_modesadvanced). |
+| `deep_research_enabled` | bool | `false` | Let the server run the deep_research mode. Off by default: the caller's agent carries out deep research with the search tools and the recipe of the perspicacite-mcp skill. Turn it on to reproduce earlier results. |
 | `profound` | RAGModeSettings | see section | See [`rag_modes.profound`](#rag_modesprofound). |
 | `deep_research` | RAGModeSettings or null | `null` | Settings for deep_research mode (renamed from profound). When None, falls back to the profound field for backward compat. See [`rag_modes.deep_research`](#rag_modesdeep_research). |
 | `agentic` | RAGModeSettings | see section | See [`rag_modes.agentic`](#rag_modesagentic). |
@@ -479,6 +481,16 @@ Per-paper capsule storage and build behaviour.
 | `auto_build_on_ingest` | bool | `true` |  |
 | `root` | path | `"data/capsules"` |  |
 | `min_version` | str | `"0.1"` |  |
+
+## `retraction_watch`
+
+Warning on retracted sources, from a local copy of the public Retraction Watch list.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `enabled` | bool | `true` |  |
+| `path` | path | `"data/retraction_watch.sqlite"` |  |
+| `max_age_days` | float (> 0) | `1` |  |
 
 ## `multimodal`
 

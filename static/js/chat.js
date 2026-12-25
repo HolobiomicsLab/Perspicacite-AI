@@ -244,10 +244,7 @@ async function sendQuery() {
                         if (src.doi) {
                             currentTurnPapers.add("doi:" + src.doi);
                         }
-                        const ct = src.content_type || 'none';
-                        const ctLabels = { structured: 'Structured', full_text: 'Full text', abstract: 'Abstract', none: '—' };
-                        const ctLabel = ctLabels[ct] || ct;
-                        const badgeHtml = '<span class="pipeline-badge pipeline-' + ct + '">' + ctLabel + '</span>';
+                        const badgeHtml = _sourceStatusHtml(src);
                         let kbTagHtml = '';
                         if (src.kb_name) {
                             kbTagHtml = '<span class="source-kb-tag">' + src.kb_name + '</span>';
@@ -823,6 +820,48 @@ function _escapeHtml(s) {
     return String(s)
         .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
         .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+/* Retraction Watch notice attached by the server. No badge does not mean reliable. */
+function _retractionBadgeHtml(notice) {
+    if (!notice) return '';
+    const labels = { retraction: 'Retracted', expression_of_concern: 'Expression of concern' };
+    const check = notice.match === 'title' ? ' · to check' : '';
+    const detail = [
+        'Retraction Watch' + (notice.date ? ', ' + notice.date : ''),
+        (notice.reasons || []).join('; '),
+        notice.corrected ? 'Correction published on ' + notice.corrected : '',
+        check ? 'Same title only: it may be another version of the paper' : '',
+    ].filter(Boolean).join('. ');
+    return '<span class="retraction-badge" title="' + _escapeHtml(detail) + '">⚠ ' +
+        _escapeHtml(labels[notice.kind] || 'Notice') + check + '</span> ';
+}
+
+/* Facts about a source: text available and kind of publication. Unknown is said, never guessed. */
+function _sourceStatusHtml(src) {
+    const texts = {
+        structured: ['Full text', 'The full text is available. The answer used passages from it.'],
+        full_text: ['Full text', 'The full text is available. The answer used passages from it.'],
+        abstract: ['Abstract only', 'Only the abstract is available'],
+        pdf: ['Local file', 'Read from a file you added'],
+        markdown: ['Local file', 'Read from a file you added'],
+        text: ['Local file', 'Read from a file you added'],
+        code: ['Code', 'Read from source code'],
+        none: ['Text unknown', 'The text available for this source was not recorded'],
+    };
+    const kinds = {
+        preprint: 'Preprint', journal_article: 'Journal article', book: 'Book', thesis: 'Thesis',
+        conference_paper: 'Conference paper', report: 'Report', video: 'Video', talk: 'Talk',
+        software: 'Software', dataset: 'Dataset',
+    };
+    const tier = texts[src.content_type] ? src.content_type : 'none';
+    const color = ['structured', 'full_text', 'abstract'].includes(tier) ? tier : 'none';
+    const kind = kinds[src.publication_type];
+    return _retractionBadgeHtml(src.retraction) +
+        '<span class="pipeline-badge pipeline-' + color + '" title="' + texts[tier][1] + '">' +
+        texts[tier][0] + '</span>' +
+        (kind ? ' <span class="publication-badge publication-' + src.publication_type + '">' +
+            kind + '</span>' : '');
 }
 
 function renderIntentResult(ev) {

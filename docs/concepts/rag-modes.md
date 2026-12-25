@@ -1,8 +1,8 @@
 # RAG Modes
 
-Perspicacité offers six RAG modes that trade off cost, depth, and latency against each
-other. Choosing the right mode for your question type is the single biggest lever on
-answer quality.
+Perspicacité offers five RAG modes, plus deep research carried out by your own agent. They
+trade off cost, depth, and latency against each other. Choosing the right mode for your
+question type is the single biggest lever on answer quality.
 
 ---
 
@@ -12,7 +12,7 @@ answer quality.
 |------|-----------|-------------|----------|-------------------|
 | Basic | `basic` | Single hybrid retrieval + synthesis | Well-curated KB, quick factual questions | 1 |
 | Advanced | `advanced` | Query expansion + WRRF fusion + reranking | Broader KB search, precision over recall | 2-3 |
-| Deep research | `deep_research` (alias `profound`) | Multi-cycle (up to 3 iterations) with self-evaluation | Complex questions, contradictory evidence | 3-5 |
+| Deep research | none, see [below](#deep-research-in-your-own-agent) | Your own agent, with the search tools and a recipe | Complex questions that need several papers combined | none on the server |
 | Agentic | `agentic` | Intent-based agent with tool use, up to 5 iterations | Questions needing live discovery beyond the KB | 5-15 |
 | Literature Survey | `literature_survey` | Broad search, theme clustering, AI recommendations | Mapping a research field, exploring a new topic | 10-50+ |
 | Contradiction | `contradiction` | Multi-paper claim clustering into agreement / disagreement / open | Comparing conflicting findings | 3-8 |
@@ -53,21 +53,26 @@ Use this when:
 
 ---
 
-## Deep research (`deep_research`, formerly `profound`)
+## Deep research, in your own agent
 
-Profound mode runs up to 3 retrieval-synthesis cycles. After each cycle it evaluates
-the partial answer against the original question, identifies gaps, and generates
-follow-up queries to fill them. Each iteration's retrieved chunks are accumulated and
-the final synthesis is over the full accumulated context.
+A question that splits into several parts and needs several papers combined is best carried
+out by the agent you already use: Claude Code, Codex, Vibe or another MCP client. The agent
+plans, searches with Perspicacité's tools, records each finding with its source, looks for
+contrary evidence, checks the sources and writes the answer. You can follow it and redirect it.
 
-Use this when:
-- The question is complex and no single retrieval pass covers it adequately
-- You expect the answer to require evidence from multiple sub-topics
-- You have budget for 3-5 LLM calls per answer
+The recipe is the same text everywhere:
 
-The multi-cycle approach is particularly effective for questions like "compare
-approach A and approach B across these three dimensions" where each dimension may
-require a separate retrieval pass.
+- in the `perspicacite-mcp` skill, `references/deep-research.md`;
+- in the MCP prompt `deep_research`, for clients that show prompts;
+- in the answer of `generate_report(mode="deep_research")`, for an agent without the skill.
+
+In the web app, **🔬 Deep research…** gives the request to paste into your agent. Without an
+agent, use Advanced for one question or Literature Survey to map a field.
+
+The server's own `deep_research` mode, formerly `profound`, is off by default. It planned,
+searched and rewrote over several cycles, and sent whole papers to the model at each step: one
+answer could take more than an hour. To reproduce earlier results, turn it on with
+`rag_modes.deep_research_enabled: true`.
 
 ---
 
@@ -124,12 +129,11 @@ Use this when:
 
 ```bash
 perspicacite -c config.yml query "your question" --kb my-kb --mode basic
-# modes: basic | advanced | deep_research | contradiction
+# modes: basic | advanced | contradiction
 ```
 
 (Literature Survey and Agentic modes are available via the REST API and web UI; the
-CLI `query` command covers basic, advanced, deep_research and contradiction.
-`profound` is still accepted as an alias of `deep_research`.)
+CLI `query` command covers basic, advanced and contradiction.)
 
 ### REST API
 
@@ -139,8 +143,7 @@ curl -sN -X POST http://127.0.0.1:8000/api/chat \
   -d '{"query": "your question", "kb_name": "my-kb", "mode": "literature_survey", "stream": true}'
 ```
 
-Mode values: `basic`, `advanced`, `deep_research`, `agentic`, `literature_survey`, `contradiction`
-(`profound` is accepted as an alias of `deep_research`).
+Mode values: `basic`, `advanced`, `agentic`, `literature_survey`, `contradiction`.
 
 ### MCP
 

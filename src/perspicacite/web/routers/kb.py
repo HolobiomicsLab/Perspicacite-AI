@@ -21,6 +21,7 @@ from perspicacite.integrations.local_docs import (
     ingest_local_documents,
     validate_local_path,
 )
+from perspicacite.integrations.retraction_watch import import_report
 from perspicacite.llm.embeddings import is_zero_vector
 from perspicacite.models.kb import (
     ChunkConfig,
@@ -276,11 +277,18 @@ async def _bibtex_ingest_worker(
                 "added_metadata_only": added_metadata_only,
                 "added_chunks": added,
                 "skipped": skipped,
+                **import_report(app_state, [(p.doi, p.title) for p in papers]),
             },
         )
     except Exception as exc:
         logger.error(f"bibtex_ingest_worker failed: {exc}", exc_info=True)
         await registry.fail(job_id, str(exc))
+
+
+def _doi_import_report(added: list, *others: list[dict]) -> dict[str, Any]:
+    """Retraction check of a DOI import, including references already held or not retrieved."""
+    rest = [(entry["doi"], None) for entries in others for entry in entries]
+    return import_report(app_state, [*((p.doi, p.title) for p in added), *rest])
 
 
 async def _dois_ingest_worker(
@@ -428,6 +436,7 @@ async def _dois_ingest_worker(
                 "failed": failed,
                 "metadata_only": metadata_only,
                 "pdf_download": dl,
+                **_doi_import_report(papers_to_add, skipped, failed),
             },
         )
     except Exception as exc:
@@ -538,7 +547,7 @@ async def _augment_with_pmc_supplementary(paper, app_state) -> dict:
     for papers without full text. Fully fail-soft — never raises into the
     ingest path. Returns a small stats dict for logging.
     """
-    stats = {"si_files": 0, "si_chars": 0, "si_skipped": 0}
+    stats = {"si_files": 0, "si_chars": 0, "si_skipped": 0, "si_peer_review": 0}
     doi = (getattr(paper, "doi", None) or getattr(paper, "id", None) or "").strip()
     if not doi or not getattr(paper, "full_text", None):
         return stats
@@ -552,7 +561,10 @@ async def _augment_with_pmc_supplementary(paper, app_state) -> dict:
         return stats
     try:
         from perspicacite.pipeline.download.pmc import get_supplementary_from_pmc
-        from perspicacite.pipeline.download.supplementary import fetch_supplementary_file
+        from perspicacite.pipeline.download.supplementary import (
+            fetch_supplementary_file,
+            is_peer_review,
+        )
         items = await get_supplementary_from_pmc(doi)
     except Exception as e:  # noqa: BLE001
         logger.info(f"pmc_si_discover_failed doi={doi} error={e}")
@@ -579,6 +591,9 @@ async def _augment_with_pmc_supplementary(paper, app_state) -> dict:
         if not text:
             stats["si_skipped"] += 1
             continue
+        if is_peer_review(text, label):
+            stats["si_peer_review"] += 1
+            continue
         caption = (it.get("caption") or "").strip()
         head = f"\n\n## Supplementary information: {label}\n"
         if caption:
@@ -590,7 +605,8 @@ async def _augment_with_pmc_supplementary(paper, app_state) -> dict:
         paper.full_text = (paper.full_text or "") + "\n\n# Supplementary Information (PMC-OA)\n" + "".join(blocks)
         logger.info(
             f"pmc_si_appended doi={doi} files={stats['si_files']} "
-            f"chars={stats['si_chars']} skipped={stats['si_skipped']}")
+            f"chars={stats['si_chars']} skipped={stats['si_skipped']} "
+            f"peer_review={stats['si_peer_review']}")
     return stats
 
 
@@ -865,6 +881,7 @@ async def add_papers_to_kb(name: str, request: KBAddPapersRequest):
             "added_chunks": 0,
             "skipped_duplicates": len(skipped_duplicates),
             "kb": name,
+            **import_report(app_state, [(p.doi, p.title) for p in request.papers]),
         }
 
     # Use DynamicKnowledgeBase to add papers to the collection
@@ -892,6 +909,7 @@ async def add_papers_to_kb(name: str, request: KBAddPapersRequest):
         "added_chunks": added,
         "skipped_duplicates": len(skipped_duplicates),
         "duplicates": skipped_duplicates,
+        **import_report(app_state, [(p.doi, p.title) for p in request.papers]),
         "pdf_download": download_stats,
         "kb": name,
     }
@@ -1316,6 +1334,7 @@ async def add_bibtex_to_kb(name: str, request: Request):
             "failed": dropped_entries,
             "metadata_only": metadata_only,
             "kb": name,
+            **import_report(app_state, [(p.doi, p.title) for p in papers]),
         }
 
     # Add papers to KB
@@ -1342,6 +1361,7 @@ async def add_bibtex_to_kb(name: str, request: Request):
         "added_metadata_only": added_metadata_only_count,
         "added_chunks": added,
         "total_entries": total_entries,
+        **import_report(app_state, [(p.doi, p.title) for p in papers]),
         "skipped_duplicates": len(skipped_existing),
         "failed": dropped_entries,
         "metadata_only": metadata_only,
@@ -1479,6 +1499,7 @@ async def add_dois_to_kb(name: str, request: KBAddDOIsRequest):
             "metadata_only": metadata_only,
             "pdf_download": dl,
             "kb": name,
+            **_doi_import_report(papers_to_add, skipped, failed),
         }
 
     dkb = DynamicKnowledgeBase(
@@ -1500,6 +1521,7 @@ async def add_dois_to_kb(name: str, request: KBAddDOIsRequest):
         "added_with_full_text": added_with_full_text,
         "added_metadata_only": added_metadata_only,
         "added_chunks": added,
+        **_doi_import_report(papers_to_add, skipped, failed),
         "skipped_duplicates": len(skipped),
         "failed": failed,
         "metadata_only": metadata_only,
@@ -1733,7 +1755,10 @@ async def add_pmc_supplementary(name: str, doi: str = Query(...)) -> dict:
         return {"error": f"Knowledge base '{name}' not found"}
     from perspicacite.models.papers import Paper, PaperSource
     from perspicacite.pipeline.download.pmc import get_supplementary_from_pmc
-    from perspicacite.pipeline.download.supplementary import fetch_supplementary_file
+    from perspicacite.pipeline.download.supplementary import (
+        fetch_supplementary_file,
+        is_peer_review,
+    )
     from perspicacite.rag.dynamic_kb import DynamicKnowledgeBase
 
     cfg = getattr(app_state.config, "pdf_download", None) if app_state.config else None
@@ -1765,7 +1790,7 @@ async def add_pmc_supplementary(name: str, doi: str = Query(...)) -> dict:
         if not data:
             continue
         text = await _si_bytes_to_text(data, url, mime, app_state.pdf_parser, max_chars)
-        if not text:
+        if not text or is_peer_review(text, label):
             continue
         papers.append(Paper(
             id=pid, title=f"Supplementary information: {label}", doi=None,

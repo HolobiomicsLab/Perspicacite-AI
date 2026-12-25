@@ -2,7 +2,7 @@
 
 # MCP tools
 
-The Perspicacité MCP server registers **57 tools**, 5 resources and 5 prompts. This page is generated from the live FastMCP registry, so the list and the parameter schemas match the code of this release. The server answers on `/mcp` when started with `perspicacite serve`; the `get_usage_guide` tool returns guidance on choosing tools and modes.
+The Perspicacité MCP server registers **57 tools**, 5 resources and 6 prompts. This page is generated from the live FastMCP registry, so the list and the parameter schemas match the code of this release. The server answers on `/mcp` when started with `perspicacite serve`; the `get_usage_guide` tool returns guidance on choosing tools and modes.
 
 | Family | Tools |
 |---|---|
@@ -264,7 +264,7 @@ Generate a synthesized research report from a knowledge base.
 |---|---|---|---|
 | `query` | string | required | Research question to answer |
 | `kb_name` | string | `"default"` | Knowledge base to query (single-KB path) |
-| `mode` | string | `"advanced"` | RAG mode (default "advanced"; an unknown value falls back to "advanced"). One of: - "basic": quick single-pass retrieval + synthesis, no rerank. - "advanced": screening + rerank with query expansion (default). - "deep_research": deep multi-cycle research with planning + reflection (recommended; "profound" is a deprecated alias that still works). - "contradiction": surfaces conflicting evidence across papers (agreement / disagreement / open questions). - "agentic": multi-step, intent-driven orchestration — delegates to the AgenticOrchestrator (tool use, iterative replanning). - "literature_survey": broad survey with theme clustering and paper recommendations. |
+| `mode` | string | `"advanced"` | RAG mode (default "advanced"; an unknown value falls back to "advanced"). One of: - "basic": quick single-pass retrieval + synthesis, no rerank. - "advanced": screening + rerank with query expansion (default). - "deep_research": off by default. The call then returns the recipe with which you carry out the research yourself (``mode_disabled``, ``recipe``). - "contradiction": surfaces conflicting evidence across papers (agreement / disagreement / open questions). - "agentic": multi-step, intent-driven orchestration — delegates to the AgenticOrchestrator (tool use, iterative replanning). - "literature_survey": broad survey with theme clustering and paper recommendations. |
 | `max_papers` | integer | `10` | Maximum papers to reference in the report |
 | `recency_weight` | number | `0.0` | Optional recency bias (0.0 = disabled, 1.0 = full recency). When > 0, retrieved chunks are re-scored toward more recent papers using exponential decay. |
 | `kb_names` | array[string] or null | `null` | Optional list of KBs to query together. All KBs must share the same embedding model. When provided and len > 1, supersedes kb_name. When exactly 1 entry, treated as single KB via kb_name. |
@@ -700,6 +700,7 @@ Return the Advanced mode's fused passages without LLM synthesis.
 | Prompt | Arguments | Description |
 |---|---|---|
 | `compare_papers` | `paper_a`, `paper_b`, `kb_name` (optional) | Compare two papers side-by-side. |
+| `deep_research` | `question`, `kb_name` (optional) | Carry out a deep research in your agent, with Perspicacité's search tools. |
 | `ingest_dois` | `kb_name`, `dois` | Ingest a list of DOIs into a KB. |
 | `literature_review` | `topic`, `kb_name` (optional), `max_papers` (optional) | Run a literature review on a topic, optionally against a KB. |
 | `screen_topic` | `topic`, `kb_name`, `threshold` (optional) | Screen a KB for papers relevant to a topic. |

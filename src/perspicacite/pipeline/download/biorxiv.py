@@ -38,7 +38,8 @@ if TYPE_CHECKING:
 logger = get_logger("perspicacite.pipeline.download.biorxiv")
 
 _BIORXIV_API_BASE = "https://api.biorxiv.org/details"
-_DOI_PREFIX_RE = re.compile(r"10\.1101/", re.IGNORECASE)
+# The second prefix is the one of the preprints posted since December 2025.
+_DOI_PREFIX_RE = re.compile(r"10\.(?:1101|64898)/", re.IGNORECASE)
 
 # The two API servers, tried in order. They share one host budget, so a 429
 # on the first is a reason to stop, not to move on to the second.
@@ -54,7 +55,7 @@ _YEAR_DIGITS = 4
 
 
 def is_biorxiv_doi(doi: str | None) -> bool:
-    """Return True iff *doi* looks like a bioRxiv / medRxiv DOI (prefix 10.1101/).
+    """Return True iff *doi* has a bioRxiv / medRxiv prefix (10.1101/ or 10.64898/).
 
     Handles bare DOIs and https://doi.org/... prefixed forms.
     Returns False for empty or None input.

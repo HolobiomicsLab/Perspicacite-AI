@@ -265,6 +265,11 @@ class AppState:
             cookie_domains=getattr(config.pdf_download, "cookie_domains", []) or [],
         )
 
+        from perspicacite.integrations import retraction_watch
+
+        if known := retraction_watch.shared_list(self):
+            known.refresh_in_background()
+
         self.initialized = True
         logger.info("System initialization complete!")
 

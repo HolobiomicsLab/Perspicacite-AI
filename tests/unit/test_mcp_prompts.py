@@ -51,3 +51,19 @@ def test_screen_topic_prompt_threshold_appears_in_body():
     body = _content(msgs)
     assert "0.75" in body
     assert "black holes" in body
+
+
+async def test_every_prompt_reaches_a_client():
+    """The tests above call the builders. This one goes through the server, as a client does."""
+    from fastmcp import Client
+
+    from perspicacite.mcp.server import mcp
+
+    values = {"dois": '["10.1/x"]'}
+    async with Client(mcp) as client:
+        prompts = await client.list_prompts()
+        assert "deep_research" in [prompt.name for prompt in prompts]
+        for prompt in prompts:
+            given = {a.name: values.get(a.name, "essai") for a in prompt.arguments if a.required}
+            answer = await client.get_prompt(prompt.name, given)
+            assert "essai" in answer.messages[0].content.text, prompt.name

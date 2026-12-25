@@ -24,7 +24,7 @@ tool_timeout_sec = 600
 
 `url` selects the streamable HTTP transport. `tool_timeout_sec` raises Codex's default tool
 timeout of 60 seconds: `search_literature` can take close to a minute, and `build_kb_from_search`
-or a `deep_research` report can take several.
+can take several.
 
 Or from the command line, then add `tool_timeout_sec` to the table it writes:
 

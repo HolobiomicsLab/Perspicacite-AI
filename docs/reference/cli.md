@@ -485,7 +485,7 @@ Query a knowledge base.
 | Option | Type | Default | Description |
 |---|---|---|---|
 | `--kb`, `-k` | text | `default` | Knowledge base to query |
-| `--mode`, `-m` | basic or advanced or deep_research or profound or contradiction | `basic` | RAG mode. agentic + literature_survey aren't supported by the CLI ask path. |
+| `--mode`, `-m` | basic or advanced or deep_research or profound or contradiction | `basic` | RAG mode. agentic + literature_survey aren't supported by the CLI ask path. deep_research is off by default: it runs in your own agent. |
 | `--provider`, `-p` | text | `anthropic` | LLM provider |
 | `--model` | text | — | LLM model |
 
