@@ -1,7 +1,7 @@
 // User-tunable preferences. Persisted to localStorage so they survive
 // reloads. Loaded by ChatPanel + reader pages.
 
-import { DEFAULT_DATABASES, type DatabaseId } from "./databases";
+import type { DatabaseId } from "./databases";
 import type { RAGMode } from "./modes";
 
 export type RelevanceMethod = "bm25" | "rerank" | "llm";
@@ -12,7 +12,7 @@ export type Preferences = {
   defaultMode: RAGMode;
   maxPapers: number;             // 1–25 (inline TopNPill + settings range)
   maxPapersToDownload: number;   // 1–50 (agentic)
-  defaultDatabases: DatabaseId[];
+  defaultDatabases: DatabaseId[] | null; // null = the server's defaults
   defaultKbName: string | null;
 
   // Relevance — surfaced via search_literature MCP today; kept here
@@ -32,7 +32,7 @@ export const DEFAULT_PREFS: Preferences = {
   defaultMode: "basic",
   maxPapers: 10,
   maxPapersToDownload: 10,
-  defaultDatabases: DEFAULT_DATABASES,
+  defaultDatabases: null,
   defaultKbName: null,
 
   relevanceMethod: "rerank",
@@ -47,13 +47,23 @@ export const DEFAULT_PREFS: Preferences = {
 
 const STORAGE_KEY = "perspicacite-prefs-v1";
 
+// Saving any setting used to store the former default, PubMed alone, as if the
+// user had chosen it. ``databasesChosen`` marks a real choice.
+type Stored = Partial<Preferences> & { databasesChosen?: boolean };
+
+function readStored(raw: string): Partial<Preferences> {
+  const { databasesChosen, ...stored } = JSON.parse(raw) as Stored;
+  const formerDefault =
+    !databasesChosen && stored.defaultDatabases?.join() === "pubmed";
+  return formerDefault ? { ...stored, defaultDatabases: null } : stored;
+}
+
 export function loadPreferences(): Preferences {
   if (typeof window === "undefined") return DEFAULT_PREFS;
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return DEFAULT_PREFS;
-    const parsed = JSON.parse(raw) as Partial<Preferences>;
-    return { ...DEFAULT_PREFS, ...parsed };
+    return { ...DEFAULT_PREFS, ...readStored(raw) };
   } catch {
     return DEFAULT_PREFS;
   }
@@ -64,7 +74,11 @@ export function savePreferences(prefs: Partial<Preferences>): Preferences {
   const current = loadPreferences();
   const next: Preferences = { ...current, ...prefs };
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    const stored: Stored = {
+      ...next,
+      databasesChosen: next.defaultDatabases !== null,
+    };
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(stored));
   } catch {
     // localStorage may be unavailable (Safari private mode, etc).
   }

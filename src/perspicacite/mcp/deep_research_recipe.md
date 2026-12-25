@@ -45,13 +45,16 @@ looks for contrary evidence.
 2. **Judge.** A passage counts when it states the point, not when it is about
    the topic. One primary source that states it directly is the minimum. Two
    independent papers are better.
-3. **Literature**, only for what is missing. Call `search_literature` with
-   keywords you wrote and `optimize_query=False`, since the server's rewriting
-   is for a question left as it is. Start `databases` from `suggest_databases`
-   and add those your field uses, such as `arxiv` for computing. Read titles
-   and abstracts, then open the few papers that matter with
-   `get_paper_content`, and read the sections that bear on the point. For a
-   paper found in a knowledge base, pass its `kb_name`.
+3. **Literature**, only for what is missing. Take `databases` from
+   `suggest_databases`: it names those this server can search, what each one
+   covers and how to write its query. Do not replace its first name by one you
+   know better. Call `search_literature` with a query you wrote and
+   `optimize_query=False`, since the server's rewriting is for a question left as
+   it is. Read titles and abstracts, then open the few papers that matter with
+   `get_paper_content`. For a long paper, ask first for `outline_only=True`, then
+   for the `sections` that bear on the point. An older server refuses these two
+   arguments: call it without them. For a paper found in a knowledge base, pass
+   its `kb_name`.
 4. **Record** each finding as one row, then let the passage go:
 
    | Finding | DOI | Exact words | Read | Kind | Conditions | Confidence |
@@ -99,17 +102,23 @@ does not refute it.
 1. Each statement you are about to write has a row. Compare numbers, units,
    names and conditions with the exact words, and keep the authors'
    reservations.
-2. Describe a study as it describes itself. Do not call it a replication,
+2. Check the *Exact words* of all rows in one call to `verify_quotes`. Correct
+   each `altered` quote from its `source_text`, and look again at the finding: a
+   changed word can change it. Drop a `not_found` quote unless you find it in the
+   text. On a server without this tool, compare the main ones yourself. A
+   correct quote does not prove that the paper supports your sentence: read it.
+3. Describe a study as it describes itself. Do not call it a replication,
    independent or validated unless it says so.
-3. Each DOI was returned by a tool during this research. Authors and year are
-   those the tool gave: the `papers` of a fused search, `search_by_passage` or
-   `search_literature`. Nothing comes from memory.
-4. A result with a `retraction` field was retracted or is under an expression
+4. Each DOI was returned by a tool during this research. Authors and year are
+   those the tool gave: the `papers` of a fused search, `search_by_passage`,
+   `search_literature` or `get_paper_content`. Do not search again for them.
+   Nothing comes from memory.
+5. A result with a `retraction` field was retracted or is under an expression
    of concern. Do not rest a conclusion on it. If you mention it, give its
    status. The field is absent when there is no notice, and also when the
    server does not check. So never write that all sources were checked.
-5. Mark preprints and sources read only as an abstract.
-6. Papers from the same team or on the same data count as one line of evidence.
+6. Mark preprints and sources read only as an abstract.
+7. Papers from the same team or on the same data count as one line of evidence.
    A preprint and its published version are one paper: cite the published one.
 
 ## 6. Write
@@ -126,11 +135,33 @@ does not refute it.
 Keep it as short as the question allows, often 600 to 1000 words without the
 references. Offer the evidence table separately.
 
+## 7. For an important question: two runs, then a comparison
+
+Two runs on the same question do not find the same evidence. In trials, each
+one missed a main source that the other had. Do this when a decision or a
+publication rests on the answer, or when the user asks for it. It takes about
+twice as long and twice the budget: say so before you start.
+
+1. **Two separate runs.** Give the same question to two subagents or two
+   sessions. Each follows this recipe with its own budget and does not see the
+   other. If you can, use another model for one of them.
+2. **Compare the conclusions.** Sort them: found by both, found by one only, in
+   disagreement. Agreement is not proof, since both used the same databases.
+3. **Read again what carries the answer.** For a main finding that only one run
+   has, read the passage in the paper. For a disagreement, read both sources:
+   two numbers often measure two different things. Limits: 4 literature
+   searches and 6 papers opened.
+4. **Keep the rest, marked.** A secondary finding that you did not read again
+   stays with its source and the words "not rechecked". Do not drop a source
+   only because the budget is spent.
+5. **Write one answer** as in section 6. End with what each run had missed, what
+   you corrected and what was not rechecked.
+
 ## When something fails
 
-- **A database is rate-limited or down** (`warnings` or `errors_by_database`,
-  even when `success` is true): leave it out of the next searches, continue
-  with the others and name it in the answer.
+- **A database is rate-limited, paused or down** (`warnings` or
+  `errors_by_database`, even when `success` is true): leave it out of the next
+  searches, continue with the others and name it in the answer.
 - **The full text cannot be reached:** use the abstract and say so.
 - **Knowledge base search returns an error:** the embedding service is down.
   Work from the literature and tell the user.

@@ -306,6 +306,10 @@
     color: white;
     border-color: var(--primary);
 }
+.db-option.missing-key {
+    border-style: dashed;
+    opacity: 0.6;
+}
 .db-option input {
     display: none;
 }

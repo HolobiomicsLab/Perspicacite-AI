@@ -56,7 +56,7 @@ class SearchRequest(BaseModel):
     """Request for literature search."""
 
     query: str
-    apis: list[str] = Field(default_factory=lambda: ["semantic_scholar", "openalex", "pubmed"])
+    apis: list[str] = Field(default_factory=lambda: ["openalex", "pubmed"])
     max_results: int = Field(default=20, ge=1, le=100)
     year_min: int | None = None
     year_max: int | None = None

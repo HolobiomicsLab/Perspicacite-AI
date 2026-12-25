@@ -1,0 +1,152 @@
+"""Exact words are checked against the paper, without a model."""
+
+from __future__ import annotations
+
+import json
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+import pytest
+
+from perspicacite.config.schema import Config
+from perspicacite.mcp import server as mcp_server
+from perspicacite.pipeline.download.base import PaperContent
+from perspicacite.rag.quote_check import check_quote
+
+TEXT = (
+    "We tested 24 mice. The treated group gained 3.5 g (p < 0.05), whereas the con-\n"
+    "trol group did not.  “Yield” rose by 12 % in cold meth\u00adanol — but only at pH 7.\n"
+    "Further work is needed to confirm that the effect lasts beyond six weeks in older animals. "
+    "This remains [12, 14\u201316] an open question in older animals."
+)
+
+
+@pytest.mark.parametrize(
+    "quote",
+    [
+        "The treated group gained 3.5 g (p < 0.05), whereas the control group did not.",
+        "the treated group gained 3.5 g (p &lt; 0.05)",
+        '"Yield" rose by 12% in cold methanol - but only at pH 7',
+        "We tested 24 mice … the effect lasts beyond six weeks",
+        "We tested 24 mice. [...] the effect lasts beyond six weeks",
+        "The treated group [of mice] gained 3.5 g",
+        "This remains an open question in older animals",
+    ],
+)
+def test_same_words_despite_typography_and_line_breaks(quote):
+    assert check_quote(quote, TEXT).status == "exact"
+
+
+@pytest.mark.parametrize(
+    ("quote", "written", "source"),
+    [
+        ("The treated group gained 5.3 g (p < 0.05), whereas the control group", "5.3", "3.5"),
+        ("The treated group gained 3.5 g (p > 0.05), whereas the control group", ">", "<"),
+        ("Further work is needed to prove that the effect lasts beyond six weeks", "prove", "confirm"),
+    ],
+)
+def test_a_changed_word_number_or_sign_is_shown(quote, written, source):
+    result = check_quote(quote, TEXT)
+    assert result.status == "altered"
+    assert result.differences == [{"quote": written, "source": source}]
+    assert source in result.source_text
+
+
+def test_a_dropped_negation_is_an_alteration():
+    result = check_quote("whereas the control group did", TEXT)
+    assert result.status == "exact"  # a shorter quote is still the authors' words
+    result = check_quote("The treated group gained 3.5 g whereas the control group did not", TEXT)
+    assert result.status == "altered"
+
+
+def test_parts_must_follow_the_order_of_the_text():
+    quote = "the effect lasts beyond six weeks … We tested 24 mice"
+    assert check_quote(quote, TEXT).status != "exact"
+
+
+def test_an_invented_sentence_is_not_found():
+    result = check_quote("Aspirin doubled the survival of patients with sepsis in this cohort", TEXT)
+    assert result.status == "not_found" and not result.differences
+
+
+def test_words_too_few_to_check():
+    assert check_quote("the effect", TEXT).status == "too_short"
+
+
+def test_a_long_paper_is_checked_quickly():
+    import time
+
+    long_text = ("Lorem ipsum dolor sit amet the of and in a. " * 6000) + TEXT
+    start = time.perf_counter()
+    result = check_quote("The treated group gained 5.3 g (p < 0.05), whereas the control group", long_text)
+    assert result.status == "altered"
+    assert time.perf_counter() - start < 10
+
+
+# --- the tool ----------------------------------------------------------------
+
+
+async def _verify(quotes, contents):
+    state = SimpleNamespace(initialized=True, config=Config(), pdf_parser=None, retractions=None)
+    read = AsyncMock(side_effect=lambda doi, **_: contents[doi])
+    with (
+        patch.object(mcp_server, "_require_state", return_value=state),
+        patch("perspicacite.pipeline.download.retrieve_paper_content", read),
+    ):
+        return json.loads(await mcp_server.verify_quotes(quotes)), read
+
+
+def _paper(doi, **kwargs):
+    return PaperContent(success=True, doi=doi, **kwargs)
+
+
+@pytest.mark.asyncio
+async def test_the_tool_reads_each_paper_once_and_reports_each_quote():
+    contents = {
+        "10.1/a": _paper("10.1/a", content_type="structured", full_text=TEXT, abstract="A short summary of the work."),
+        "10.1/b": _paper("10.1/b", content_type="abstract", abstract="Cold methanol extracts more metabolites."),
+    }
+    answer, read = await _verify(
+        [
+            {"doi": "10.1/a", "quote": "We tested 24 mice."},
+            {"doi": "10.1/a", "quote": "A short summary of the work"},
+            {"doi": "10.1/a", "quote": "The treated group gained 5.3 g (p < 0.05)"},
+            {"doi": "https://doi.org/10.1/B", "quote": "Cold methanol extracts more metabolites"},
+            {"doi": "10.1/b", "quote": "A sentence that only the full text could hold"},
+        ],
+        contents,
+    )
+    assert read.await_count == 2
+    assert [row["status"] for row in answer["quotes"]] == [
+        "exact", "exact", "altered", "exact", "not_checked",
+    ]
+    assert answer["quotes"][3]["read"] == "abstract"
+    assert "abstract" in answer["quotes"][4]["reason"]
+    assert answer["summary"] == {"exact": 3, "altered": 1, "not_checked": 1}
+
+
+@pytest.mark.asyncio
+async def test_a_paper_that_cannot_be_read_does_not_stop_the_others():
+    async def read(doi, **_):
+        if doi == "10.1/a":
+            raise RuntimeError("no network")
+        return _paper(doi, content_type="structured", full_text=TEXT)
+
+    state = SimpleNamespace(initialized=True, config=Config(), pdf_parser=None, retractions=None)
+    with (
+        patch.object(mcp_server, "_require_state", return_value=state),
+        patch("perspicacite.pipeline.download.retrieve_paper_content", read),
+    ):
+        raw = await mcp_server.verify_quotes(
+            [{"doi": "10.1/a", "quote": "We tested 24 mice."}, {"doi": "10.1/c", "quote": "We tested 24 mice."}]
+        )
+    rows = json.loads(raw)["quotes"]
+    assert [row["status"] for row in rows] == ["not_checked", "exact"]
+
+
+@pytest.mark.asyncio
+async def test_a_malformed_request_is_refused():
+    answer, _ = await _verify([{"quote": "no doi here"}], {})
+    assert answer["success"] is False
+    answer, _ = await _verify([{"doi": "10.1/a", "quote": "x y z"}] * 101, {})
+    assert answer["success"] is False

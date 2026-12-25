@@ -38,8 +38,18 @@ citation/quote you show back to the user.
 `suggest_databases` runs a fast deterministic heuristic (no LLM, ~25ms) —
 always worth calling when the domain is unfamiliar. Pass its `recommended`
 list directly as `databases=[...]` to `search_literature` or `generate_report`.
-Known databases: `semantic_scholar`, `openalex`, `pubmed`, `europepmc`,
-`arxiv`, `pubchem`, `crossref`, `inspire`.
+Known databases: `valency`, `openalex`, `pubmed`, `europepmc`, `pubchem`,
+`inspire`, `arxiv`, `semantic_scholar`.
+
+- Without `databases`, a search asks `valency` when the server has its key,
+  then OpenAlex and PubMed. `valency` covers PubMed, arXiv and the preprint
+  servers and searches by meaning: write a short sentence, not keywords. It
+  sends the query to a company in the United States, so name other databases
+  for a confidential subject.
+- `semantic_scholar` without a key and `arxiv` often take 30 s for nothing.
+  Name them only for a reason. `arxiv` matches the whole query as one phrase.
+- A `source_paused` warning names databases that refused a recent call. They
+  were skipped; go on with the others.
 
 # 4. Tool-choice decision table
 
@@ -351,7 +361,8 @@ One such result is enough to switch. Then:
 |------|------|---------|
 | KB passages | `search_knowledge_base`, `search_by_passage`, `get_relevant_passages`, `search_fused_passages` | none; they need the KB's embedding provider, not the LLM |
 | Candidate papers | `search_literature` | `optimize_query=False`; write the keyword query yourself; `relevance_method="bm25"` or `"rerank"` |
-| Full text, metadata, references | `get_paper_content`, `get_paper_references` | none |
+| Full text, metadata, references | `get_paper_content`, `get_paper_references` | for a long paper, `outline_only=True`, then `sections=[...]` |
+| Checking exact words | `verify_quotes` (newer servers) | the wording only, not that the quote supports your sentence |
 | Screening | `screen_papers` | `method="bm25"`, then judge the borderline papers yourself |
 | KB routing | `route_kbs` | `method="bm25"` |
 | Building a KB | `add_dois_to_kb`, `build_kb_from_search`, `expand_kb_via_citations` | no `screen_method="llm"` |

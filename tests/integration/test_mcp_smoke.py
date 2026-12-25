@@ -126,6 +126,9 @@ _TOOL_ARGS: dict[str, dict[str, Any]] = {
     "get_paper_content": {
         "doi": "10.1234/fake-smoke-doi",
     },
+    "verify_quotes": {
+        "quotes": [{"doi": "10.1234/fake-smoke-doi", "quote": "four words or more"}],
+    },
     "get_paper_references": {
         "doi": "10.1234/fake-smoke-doi",
     },

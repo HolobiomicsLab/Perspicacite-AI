@@ -55,6 +55,14 @@ def _forget_europepmc_searches():
 
 
 @pytest.fixture(autouse=True)
+def _forget_paused_sources():
+    """A source paused by one test must still be asked by the next one."""
+    from perspicacite.search import source_pause
+
+    source_pause.clear_pauses()
+
+
+@pytest.fixture(autouse=True)
 def _mock_app_state_initialized(monkeypatch):
     """Prevent app_state.initialize() from running in unit tests.
 

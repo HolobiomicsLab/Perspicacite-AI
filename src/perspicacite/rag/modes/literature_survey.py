@@ -26,6 +26,7 @@ from perspicacite.rag.agentic.orchestrator import AgenticOrchestrator
 from perspicacite.rag.modes.base import BaseRAGMode
 from perspicacite.rag.telemetry import emit_phase
 from perspicacite.rag.utils import format_references
+from perspicacite.rag.web_search import describe_search_warning
 from perspicacite.retrieval.recency import apply_recency_weighting
 from perspicacite.search.scilex_adapter import SciLExAdapter
 
@@ -381,6 +382,9 @@ class LiteratureSurveyRAGMode(BaseRAGMode):
                         rewritten=_ev.get("rewritten", ""),
                         by=_ev.get("by", "keyword_optimizer"),
                     )
+                elif _k == "provider_warning":
+                    if _note := describe_search_warning(_ev):
+                        yield StreamEvent.status(_note)
                 elif _k == "provider_progress" and _ev.get("phase") == "start":
                     _provs = ", ".join(
                         p.replace("_", " ").title() for p in _ev.get("providers", [])
@@ -702,10 +706,6 @@ class LiteratureSurveyRAGMode(BaseRAGMode):
         Uses SciLEx to search across selected databases. ``telemetry`` lets the
         streaming caller surface query rewriting + per-DB results to SSE.
         """
-        # Default databases if none specified
-        if not databases:
-            databases = ["semantic_scholar", "openalex", "pubmed"]
-
         # Rewrite the query via the shared optimizer (Haiku) before searching.
         _app_state = app_state
 

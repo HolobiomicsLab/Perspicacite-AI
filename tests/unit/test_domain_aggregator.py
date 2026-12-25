@@ -374,7 +374,7 @@ async def test_default_fanout_removes_pubmed_from_scilex():
 
     assert pubmed.call_count == 1
     assert scilex.call_count == 1
-    assert captured["apis"] == ["openalex", "semantic_scholar"]
+    assert captured["apis"] == ["openalex"]
 
 
 def test_build_aggregator_reads_ncbi_api_key_from_environment(monkeypatch):

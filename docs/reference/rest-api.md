@@ -2,7 +2,7 @@
 
 # REST API
 
-The web server exposes 55 operations on 49 paths. This page is generated from the FastAPI app's OpenAPI schema, so it matches the code of this release. A running server serves the same schema at `/openapi.json` and interactive documentation at `/docs`.
+The web server exposes 56 operations on 50 paths. This page is generated from the FastAPI app's OpenAPI schema, so it matches the code of this release. A running server serves the same schema at `/openapi.json` and interactive documentation at `/docs`.
 
 Once an API token is configured, every `/api/*` route requires `Authorization: Bearer <token>`; see [Configuration](configuration.md#auth).
 
@@ -17,7 +17,7 @@ Mounted sub-applications, not described by the OpenAPI schema:
 | [Capsules](#capsules) | 2 |
 | [Chat](#chat) | 2 |
 | [Conversations](#conversations) | 10 |
-| [Databases](#databases) | 1 |
+| [Databases](#databases) | 2 |
 | [Health](#health) | 1 |
 | [Knowledge bases](#knowledge-bases) | 23 |
 | [Literature survey](#literature-survey) | 3 |
@@ -159,6 +159,10 @@ Return all provenance records for a conversation.
 | `conv_id` | path | string | yes |  |
 
 ## Databases
+
+### `GET /api/databases`
+
+Tell the page which databases to preselect and which ones lack a key.
 
 ### `GET /api/databases/custom`
 

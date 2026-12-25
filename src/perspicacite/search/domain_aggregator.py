@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 from perspicacite.config.credentials import contact_email, get_credential
 from perspicacite.logging import get_logger
 from perspicacite.search.domain_classifier import DomainClassifier
+from perspicacite.search.source_pause import pause_remaining, paused_warning
 
 if TYPE_CHECKING:
     from perspicacite.models.papers import Paper
@@ -29,9 +30,18 @@ _SCILEX_SUB_PROVIDERS = frozenset({
 # Public database names need not equal the implementation slot name.
 _PROVIDER_NAME_ALIASES = {"dblp": "dblp_sparql"}
 
-# SciLEx's default fan-out minus PubMed. Use this when the standalone PubMed
-# provider is selected so one search never sends the same query to PubMed twice.
-_SCILEX_DEFAULT_APIS_WITH_DIRECT_PUBMED = ("openalex", "semantic_scholar")
+# Providers that already search PubMed. SciLEx's own PubMed route, slower and
+# limited to exact phrases, is used in a search without named databases only
+# when none of them runs.
+_PUBMED_PROVIDERS = frozenset({"pubmed", "valency", "europepmc"})
+
+
+def _default_scilex_apis(provider_names: set[str]) -> list[str]:
+    """What SciLEx searches when no database is named.
+
+    Semantic Scholar runs only when named: see ``default_sources``.
+    """
+    return ["openalex"] if provider_names & _PUBMED_PROVIDERS else ["openalex", "pubmed"]
 
 
 class ProviderHealthTracker:
@@ -89,10 +99,13 @@ class DomainAwareAggregator:
         *,
         provider_timeout_s: float = 20.0,
         max_results_per_provider: int = 25,
+        default_databases: list[str] | None = None,
     ) -> None:
         self._providers = providers
         self._timeout_s = provider_timeout_s
         self._max_per = max_results_per_provider
+        # ``search.default_databases``: replaces routing by domain when set.
+        self._default_databases = list(default_databases or [])
         self._classifier = DomainClassifier()
         self._health = ProviderHealthTracker()
         self.last_warnings: list[dict[str, Any]] = []
@@ -113,9 +126,6 @@ class DomainAwareAggregator:
         domain_set = set(domains)
         selected = []
         for p in self._providers:
-            if getattr(p, "opt_in", False):
-                # Opt-in providers (small paid/free quotas) run only when named.
-                continue
             p_domains = set(getattr(p, "domains", ["general"]))
             if "general" in p_domains or p_domains & domain_set:
                 name = getattr(p, "name", repr(p))
@@ -173,6 +183,32 @@ class DomainAwareAggregator:
                 unavailable.append(database)
 
         return selected, scilex_apis, unavailable
+
+    def _leave_out_paused(
+        self, providers: list[Any], scilex_apis: list[str]
+    ) -> tuple[list[Any], list[str]]:
+        """Drop the sources that refused a recent call, and record them."""
+        names = [getattr(p, "name", "") for p in providers]
+        paused = {
+            name: left
+            for name in [*names, *scilex_apis]
+            if (left := pause_remaining(name)) is not None
+        }
+        if not paused:
+            return providers, scilex_apis
+        self.last_warnings.append(paused_warning(paused))
+        for name, left in paused.items():
+            self.last_errors_by_database[name] = (
+                f"not asked: it refused a recent call ({left} s left)"
+            )
+        logger.info("search_sources_left_out", paused=paused)
+        apis = [api for api in scilex_apis if api not in paused]
+        kept = [
+            p
+            for p, name in zip(providers, names, strict=True)
+            if name not in paused and (name != "scilex" or apis)
+        ]
+        return kept, apis
 
     async def _call_provider(
         self,
@@ -246,7 +282,7 @@ class DomainAwareAggregator:
         elif apis is not None:
             selected_names = list(apis)
         else:
-            selected_names = None
+            selected_names = self._default_databases or None
 
         self.last_warnings = []
         self.last_errors_by_database = {}
@@ -275,6 +311,11 @@ class DomainAwareAggregator:
             domains = self._classifier.classify(query)
             providers = self._select_providers(domains)
 
+        names = {getattr(p, "name", "") for p in providers}
+        if "scilex" in names and not scilex_apis:
+            scilex_apis = _default_scilex_apis(names)
+        providers, scilex_apis = self._leave_out_paused(providers, scilex_apis or [])
+
         if not providers:
             logger.warning(
                 "no_providers_selected",
@@ -282,10 +323,6 @@ class DomainAwareAggregator:
                 databases=selected_names,
             )
             return []
-
-        has_direct_pubmed = any(
-            getattr(provider, "name", "") == "pubmed" for provider in providers
-        )
 
         tasks = []
         for p in providers:
@@ -304,10 +341,7 @@ class DomainAwareAggregator:
                 extra["collect_deadline_s"] = (
                     self._tier_timeout(tier) * _SCILEX_DEADLINE_FRACTION
                 )
-                if scilex_apis:
-                    extra["apis"] = scilex_apis
-                elif has_direct_pubmed:
-                    extra["apis"] = list(_SCILEX_DEFAULT_APIS_WITH_DIRECT_PUBMED)
+                extra["apis"] = scilex_apis
             tasks.append(
                 self._call_provider(
                     p,
@@ -464,9 +498,8 @@ def build_aggregator(config: Any) -> DomainAwareAggregator:
             logger.warning("build_aggregator_ads_unavailable", error=str(exc))
 
     if "-valency" not in enabled_raw:
-        # Opt-in: registered whenever a token exists (even with an explicit
-        # ``enabled_providers`` list), but queried only when ``databases`` names
-        # it (the free tier is about 100 calls a day). ``"-valency"`` turns it off.
+        # Registered whenever a token exists, even with an explicit
+        # ``enabled_providers`` list. ``"-valency"`` turns it off.
         try:
             from perspicacite.search.valency_search import ValencySearchProvider
 
@@ -554,5 +587,8 @@ def build_aggregator(config: Any) -> DomainAwareAggregator:
         names=[getattr(p, "name", "?") for p in providers],
     )
     return DomainAwareAggregator(
-        providers, provider_timeout_s=timeout, max_results_per_provider=max_per,
+        providers,
+        provider_timeout_s=timeout,
+        max_results_per_provider=max_per,
+        default_databases=getattr(search_cfg, "default_databases", None),
     )

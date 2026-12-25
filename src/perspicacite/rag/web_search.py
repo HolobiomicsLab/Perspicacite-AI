@@ -1,8 +1,10 @@
 """Shared web aggregator search helper for RAG modes."""
 
+import math
 from typing import Any
 
 from perspicacite.logging import get_logger
+from perspicacite.search.default_sources import default_databases
 
 logger = get_logger("perspicacite.rag.web_search")
 
@@ -25,6 +27,26 @@ async def _emit_telemetry(sink: Any, event: dict) -> None:
         sink.append(event)
     except Exception:
         pass
+
+
+_REFUSALS = {
+    "quota_exhausted": "quota spent",
+    "auth_failed": "key refused",
+    "error": "no answer",
+}
+
+
+def describe_search_warning(event: dict) -> str:
+    """Tell the reader in one line which database gave nothing, or return ""."""
+    warning = event.get("warning") or {}
+    kind = str(warning.get("kind") or "")
+    if kind == "source_paused":
+        names = ", ".join(name.replace("_", " ").title() for name in warning["databases"])
+        minutes = math.ceil(warning["retry_after_s"] / 60)
+        return f"Not searched: {names} (refused a recent call; asked again in {minutes} min)."
+    name = str(warning.get("database") or "").replace("_", " ").title()
+    reason = next((text for end, text in _REFUSALS.items() if kind.endswith(end)), "")
+    return f"{name}: {reason}." if name and reason else ""
 
 
 async def run_web_aggregator_search(
@@ -51,8 +73,9 @@ async def run_web_aggregator_search(
     the caller (``_web_fallback_papers``).  When called directly (e.g. from
     tests), they are derived from ``databases`` on the fly.
     """
+    config = getattr(app_state, "config", None) if app_state is not None else None
     # --- resolve provider sets when not pre-computed ---
-    _apis = apis or (databases or ["semantic_scholar", "openalex", "pubmed"])
+    _apis = apis or databases or default_databases(config)
     if scilex_apis is None or allowed_provider_names is None:
         SCILEX_BACKED = {"semantic_scholar", "openalex", "pubmed", "arxiv"}
         PROVIDER_NAMES = {
@@ -63,11 +86,9 @@ async def run_web_aggregator_search(
             "google_scholar": "google_scholar",
             "dblp_sparql": "dblp_sparql",
         }
-        _selected = {(d or "").lower() for d in (databases or [])}
+        _selected = {(d or "").lower() for d in _apis}
         scilex_apis = [d for d in _selected if d in SCILEX_BACKED]
         extra_providers = {PROVIDER_NAMES[d] for d in _selected if d in PROVIDER_NAMES}
-        if not scilex_apis and not extra_providers:
-            scilex_apis = ["semantic_scholar", "openalex", "pubmed"]
         allowed_provider_names = set(extra_providers)
         if scilex_apis:
             allowed_provider_names.add("scilex")
@@ -141,7 +162,6 @@ async def run_web_aggregator_search(
     await _emit_telemetry(telemetry, optimization_event)
 
     # --- aggregator / SciLEx call ---
-    config = getattr(app_state, "config", None) if app_state is not None else None
     try:
         if config is not None:
             from perspicacite.search.domain_aggregator import build_aggregator
@@ -223,8 +243,8 @@ async def run_web_aggregator_search(
                 })
             search_filter = (
                 {"databases": databases}
-                if databases is not None
-                else {"apis": scilex_apis or _apis}
+                if databases
+                else {"apis": _apis}
             )
             web_papers = await aggregator.search(
                 query=effective_query,

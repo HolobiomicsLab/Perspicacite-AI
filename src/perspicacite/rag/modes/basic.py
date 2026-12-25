@@ -38,6 +38,7 @@ from perspicacite.rag.utils import (
     get_doc_citation,
     get_system_prompt,
 )
+from perspicacite.rag.web_search import describe_search_warning
 logger = get_logger("perspicacite.rag.modes.basic")
 
 # ---------------------------------------------------------------------------
@@ -719,6 +720,9 @@ class BasicRAGMode(BaseRAGMode):
                             rewritten=_ev.get("rewritten", ""),
                             by=_ev.get("by", "keyword_optimizer"),
                         )
+                    elif _k == "provider_warning":
+                        if _note := describe_search_warning(_ev):
+                            yield StreamEvent.status(_note)
                     elif _k == "provider_progress" and _ev.get("phase") == "start":
                         _provs = ", ".join(
                             p.replace("_", " ").title() for p in _ev.get("providers", [])

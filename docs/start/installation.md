@@ -80,6 +80,17 @@ Placeholder addresses such as `you@example.com` count as unset.
 PERSPICACITE_CONTACT_EMAIL=you@example.org   # replace with your own address
 ```
 
+For literature search, a free [Valency](https://www.valency.io/) key is recommended. One call
+covers PubMed, arXiv and the preprint servers, and Valency is then asked first by default:
+
+```bash
+VALENCY_API_KEY=...   # create it in your Valency account, under Settings > Access tokens
+```
+
+A free account allows 100 calls a day, for personal research. Each query is sent to Valency
+Systems, Inc. (United States). Without this key, searches use Europe PMC, OpenAlex and PubMed,
+which need none.
+
 Where keys can live, in order of precedence:
 
 1. variables exported in the shell that starts the server;

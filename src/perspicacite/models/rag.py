@@ -51,7 +51,7 @@ class SourceReference(BaseModel):
     # surfaced in the UI's source card next to the "details" button.
     source: str | None = None
     # When ``source`` is the SciLEx meta-wrapper, this lists the APIs that
-    # were actually queried (e.g. ["semantic_scholar", "openalex", "pubmed"]).
+    # were actually queried (e.g. ["openalex", "pubmed"]).
     # SciLEx doesn't expose per-paper provenance so we can only say which
     # APIs were called, not which one returned this specific paper.
     source_apis: list[str] | None = None
@@ -180,9 +180,8 @@ class RAGRequest(BaseModel):
     databases: list[str] | None = Field(
         default=None,
         description=(
-            "List of databases to search. None means the legacy default "
-            "(semantic_scholar, openalex, pubmed) — every call site already "
-            "guards with ``request.databases or [...]``."
+            "List of databases to search. None means the server's defaults: see "
+            "``perspicacite.search.default_sources``."
         ),
     )
     conversation_history: list[dict[str, str]] | None = Field(

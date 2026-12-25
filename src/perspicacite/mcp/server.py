@@ -545,12 +545,16 @@ async def search_literature(
         year_min: Earliest publication year (inclusive)
         year_max: Latest publication year (inclusive)
         article_type: Filter by type ("review", "article", "conference")
-        databases: Exact databases to search: ``semantic_scholar``,
-            ``openalex``, ``pubmed``, ``arxiv``, ``europepmc``,
+        databases: Exact databases to search: ``valency``, ``openalex``,
+            ``pubmed``, ``europepmc``, ``semantic_scholar``, ``arxiv``,
             ``crossref``, ``google_scholar``, ``pubchem``, ``inspire``,
-            ``dblp``, ``ads`` and ``valency`` (legacy alias ``dblp_sparql``
-            is also accepted). Explicit selections never fall back to another
-            database; unavailable names are returned in ``warnings``.
+            ``dblp`` and ``ads`` (legacy alias ``dblp_sparql`` is also
+            accepted). Explicit selections never fall back to another
+            database; unavailable names are returned in ``warnings``. Without
+            this argument the search goes to ``valency`` when its key is set,
+            OpenAlex, PubMed and the databases of the query's field, but not to
+            ``semantic_scholar``. A database that refused a call is not asked
+            again for a few minutes: it comes back as ``source_paused``.
 
             Access and quota notes: each key has one ``keys.<name>`` field
             in config.yml and env aliases (``perspicacite keys`` lists them;
@@ -559,9 +563,10 @@ async def search_literature(
             about 100 searches per day; set ``OPENALEX_API_KEY`` or buy
             prepaid credits for more. PubMed allows 3 requests/s without
             ``NCBI_API_KEY`` and 10 requests/s with one. ADS needs
-            ``ADS_API_KEY``. ``valency`` is opt-in: it runs only when named
-            here, needs ``VALENCY_API_KEY`` and has a small free quota
-            (about 100 calls a day). Reliable Google Scholar access needs
+            ``ADS_API_KEY``. ``valency`` searches PubMed, arXiv and the
+            preprint servers by meaning, so a plain sentence works better than
+            keywords; it needs ``VALENCY_API_KEY`` (free account: 100 calls a
+            day) and sends the query to a company in the United States. Reliable Google Scholar access needs
             ``SERPAPI_API_KEY``; headless scraping can hit CAPTCHA, which this tool
             never solves or bypasses. The other databases need no key, though
             upstream courtesy limits still apply. ``crossref`` returns an
@@ -614,6 +619,7 @@ async def search_literature(
         return state
 
     from perspicacite.rag.telemetry import ResponseMetadataCollector
+    from perspicacite.search.default_sources import default_databases
     from perspicacite.search.domain_aggregator import build_aggregator
     from perspicacite.search.scilex_adapter import KNOWN_DATABASES
 
@@ -866,7 +872,7 @@ async def search_literature(
         databases_queried = (
             requested_databases
             if requested_databases is not None
-            else _actual_providers or ["pubmed", "openalex", "semantic_scholar"]
+            else _actual_providers or default_databases(state.config)
         )
         all_dbs_failed = (
             bool(errors_by_db) and len(errors_by_db) >= len(databases_queried) and not results
@@ -927,8 +933,7 @@ async def general_web_search(
     """General-web search via DuckDuckGo HTML interface + headless Chromium.
 
     Distinct from ``search_literature`` / ``web_search`` which both target
-    academic databases (semantic_scholar, openalex, pubmed, arxiv,
-    google_scholar). Use this when you need software docs, GitHub repos,
+    academic databases (valency, openalex, pubmed, europepmc, ...). Use this when you need software docs, GitHub repos,
     vendor blogs, README pages, or any other non-academic web content
     — e.g., to find a tool's documentation site after the paper mentions
     the tool name but not the URL.
@@ -1132,11 +1137,10 @@ async def _read_paper_content_from_kbs(
     state: Any,
     doi: str,
     kb_scope: list[tuple[str, str]],
-    *,
-    include_sections: bool,
-) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
-    """Return the first marked full-text KB copy and ordered lookup attempts."""
+) -> tuple[dict[str, Any] | None, dict[str, str], list[dict[str, Any]]]:
+    """Return the first marked full-text KB copy, its sections and the lookup attempts."""
     from perspicacite.pipeline.download.base import has_full_text, is_abstract_only
+    from perspicacite.pipeline.download.section_view import citation_fields
     from perspicacite.rag.modes.advanced import assemble_paper_chunks
 
     attempts: list[dict[str, Any]] = []
@@ -1166,18 +1170,16 @@ async def _read_paper_content_from_kbs(
         attempts.append({"source": "knowledge_base", "status": "hit", "kb_name": name})
         payload: dict[str, Any] = {
             "doi": doi,
+            **citation_fields(next((r for r in rows if r.get("paper_id") == paper_id), None)),
             "content_type": "full_text",
             "content_source": "knowledge_base",
             "kb_name": name,
             "full_text": paper["full_text"],
-            "full_text_length": len(paper["full_text"]),
             "chunk_count": len(paper["chunks"]),
             "attempts": attempts,
         }
-        if include_sections and (sections := _sections_from_kb_chunks(paper["chunks"])):
-            payload["sections"] = sections
-        return payload, attempts
-    return None, attempts
+        return payload, _sections_from_kb_chunks(paper["chunks"]), attempts
+    return None, {}, attempts
 
 
 def _kb_content_attempt(kb_name: str, reason: str) -> dict[str, Any]:
@@ -1190,28 +1192,60 @@ def _kb_content_attempt(kb_name: str, reason: str) -> dict[str, Any]:
     }
 
 
+async def _retrieve_paper(state: Any, doi: str) -> Any:
+    """Fetch one paper through the unified network pipeline."""
+    from perspicacite.pipeline.download import retrieve_paper_content
+    from perspicacite.pipeline.download.cookies import build_authenticated_client
+
+    pdf_kwargs: dict[str, Any] = _download_kwargs(state.config)
+    async with build_authenticated_client(
+        cookies_path=pdf_kwargs["cookies_path"], timeout=120.0,
+    ) as client:
+        return await retrieve_paper_content(
+            doi,
+            http_client=client,
+            pdf_parser=state.pdf_parser,
+            **pdf_kwargs,
+        )
+
+
 @mcp.tool()
 async def get_paper_content(
     doi: str,
-    include_sections: bool = True,
+    include_sections: bool = False,
     kb_name: str | None = None,
     kb_names: list[str] | None = None,
+    sections: list[str] | None = None,
+    outline_only: bool = False,
 ) -> str:
     """
-    Fetch full text and structured sections for a paper by DOI.
+    Fetch the text of a paper by DOI: whole, or only some of its sections.
 
     When the paper came from a knowledge-base search, pass the passage's
     ``kb_name`` to read that stored copy first. Otherwise, or when the named KB
     has no marked full text, the unified network pipeline runs as before.
 
+    A whole paper is often 50,000 to 200,000 characters. To read less, ask for
+    the outline first (``outline_only=True``), then for the sections that bear on
+    your question (``sections=["Results", "Limitations"]``). Sections can leave
+    out tables and captions: read the whole text when a number is missing.
+
     Args:
         doi: Paper DOI (e.g., "10.1234/example")
-        include_sections: Whether to include section breakdowns
+        include_sections: Also return the whole text a second time, cut into
+            a ``{title: text}`` dictionary. Doubles the size of the answer.
         kb_name: Optional single knowledge base to read before the network
         kb_names: Optional ordered knowledge bases; the first full-text copy wins
+        sections: Return only the sections whose title contains one of these
+            words, case ignored. "Methods" also brings "Methods > Statistics".
+        outline_only: Return only the abstract and the section titles with their
+            lengths.
 
     Returns:
-        JSON with content_type, source, full text, attempts, and optional sections.
+        JSON with title, authors (ten at most), year, journal, content_type,
+        source, attempts, and either ``full_text`` with
+        an ``outline`` of its sections, or the ``sections`` asked for. Titles
+        that match nothing are in ``sections_not_found``.
     """
     state = _require_state()
     if isinstance(state, str):
@@ -1222,64 +1256,58 @@ async def get_paper_content(
     except ValueError as exc:
         return _json_error(str(exc))
 
-    from perspicacite.pipeline.download import retrieve_paper_content
     from perspicacite.pipeline.download.base import (
         CONTENT_TYPE_ABSTRACT,
         has_full_text,
         is_abstract_only,
     )
-    from perspicacite.pipeline.download.cookies import build_authenticated_client
+    from perspicacite.pipeline.download.section_view import citation_fields, present_paper
 
+    asked: dict[str, Any] = {
+        "include_sections": include_sections,
+        "wanted": sections,
+        "outline_only": outline_only,
+    }
     kb_attempts: list[dict[str, Any]] = []
     try:
         if kb_scope:
-            kb_result, kb_attempts = await _read_paper_content_from_kbs(
-                state,
-                doi,
-                kb_scope,
-                include_sections=include_sections,
+            kb_result, kb_sections, kb_attempts = await _read_paper_content_from_kbs(
+                state, doi, kb_scope
             )
             if kb_result is not None:
-                return _json_ok(flag_results(state, [kb_result])[0])
+                resp = present_paper(
+                    kb_result,
+                    full_text=kb_result.pop("full_text"),
+                    sections=kb_sections,
+                    abstract=kb_sections.get("abstract"),
+                    **asked,
+                )
+                return _json_ok(flag_results(state, [resp])[0])
 
-        pdf_kwargs: dict[str, Any] = _download_kwargs(state.config)
-
-        async with build_authenticated_client(
-            cookies_path=pdf_kwargs["cookies_path"], timeout=120.0,
-        ) as client:
-            result = await retrieve_paper_content(
-                doi,
-                http_client=client,
-                pdf_parser=state.pdf_parser,
-                **pdf_kwargs,
-            )
-
+        result = await _retrieve_paper(state, doi)
         attempts = [*kb_attempts, *result.attempts]
 
         if result.success and has_full_text(result.content_type):
-            # F-26 (audit 2026-05-17): include the full text body so callers
-            # can actually consume the content. The previous shape only
-            # exposed full_text_length, which let consumers see "the paper
-            # exists" but not read it. We do still expose the length for
-            # quick budgeting.
-            resp: dict[str, Any] = {
-                "doi": doi,
-                "content_type": result.content_type,
-                "content_source": result.content_source,
-                "full_text": result.full_text or "",
-                "full_text_length": len(result.full_text or ""),
-                "attempts": attempts,
-            }
-            if include_sections and result.sections:
-                resp["sections"] = result.sections
-            if result.references:
-                resp["references_count"] = len(result.references)
-                resp["references"] = result.references
+            resp = present_paper(
+                {
+                    "doi": doi,
+                    **citation_fields(result.metadata),
+                    "content_type": result.content_type,
+                    "content_source": result.content_source,
+                    "attempts": attempts,
+                },
+                full_text=result.full_text or "",
+                sections=result.sections,
+                abstract=result.abstract,
+                references=result.references,
+                **asked,
+            )
             return _json_ok(flag_results(state, [resp])[0])
 
         if is_abstract_only(result.content_type):
             resp = {
                 "doi": doi,
+                **citation_fields(result.metadata),
                 "content_type": CONTENT_TYPE_ABSTRACT,
                 "content_source": result.content_source,
                 "abstract": result.abstract,
@@ -1297,6 +1325,114 @@ async def get_paper_content(
         logger.error("mcp_get_paper_content_error", doi=doi, error=str(e))
         error_extra = {"attempts": kb_attempts} if kb_scope else {}
         return _json_error(f"Content retrieval failed: {e}", **error_extra)
+
+
+# =============================================================================
+# Tool 2b: verify_quotes
+# =============================================================================
+
+_MAX_QUOTES = 100
+_QUOTE_READERS = 4
+
+
+async def _texts_to_check(
+    state: Any, doi: str, kb_scope: list[tuple[str, str]]
+) -> list[tuple[str, str]]:
+    """Return the readable texts of a paper as ``(full_text | abstract, text)``."""
+    from perspicacite.pipeline.download.base import has_full_text
+
+    if kb_scope:
+        stored, _, _ = await _read_paper_content_from_kbs(state, doi, kb_scope)
+        if stored is not None:
+            return [("full_text", stored["full_text"])]
+    paper = await _retrieve_paper(state, doi)
+    texts = []
+    if paper.full_text and has_full_text(paper.content_type):
+        texts.append(("full_text", paper.full_text))
+    if paper.abstract:
+        texts.append(("abstract", paper.abstract))
+    return texts
+
+
+def _check_in_texts(quote: str, texts: list[tuple[str, str]]) -> dict[str, Any]:
+    """Check one quote in the full text, then in the abstract; keep the best outcome."""
+    from perspicacite.rag.quote_check import check_quote
+
+    if not texts:
+        return {"status": "not_checked", "reason": "the paper could not be read"}
+    ranks = {"exact": 0, "altered": 1, "not_found": 2, "too_short": 3}
+    checks = [(read, check_quote(quote, text)) for read, text in texts]
+    read, best = min(checks, key=lambda pair: ranks[pair[1].status])
+    if best.status == "not_found" and all(name == "abstract" for name, _ in texts):
+        return {
+            "status": "not_checked",
+            "reason": "only the abstract could be read, and the quote is not in it",
+        }
+    return {**best.as_dict(), "read": read}
+
+
+@mcp.tool()
+async def verify_quotes(
+    quotes: list[dict[str, str]],
+    kb_name: str | None = None,
+    kb_names: list[str] | None = None,
+) -> str:
+    """
+    Check that quoted sentences are really in the papers they are taken from.
+
+    Reads each paper once and compares the words, numbers and comparison signs.
+    Case, punctuation, line breaks and typography are ignored. No LLM is used.
+    It checks the wording only, not that the quote supports your statement.
+
+    Args:
+        quotes: Up to 100 items ``{"doi": "10.1234/x", "quote": "exact words"}``.
+            Use "..." where you left words out.
+        kb_name: Optional knowledge base whose stored copy is read first
+        kb_names: Optional ordered knowledge bases; the first full-text copy wins
+
+    Returns:
+        JSON with one row per quote, in the same order, and a ``summary`` count.
+        ``status`` is ``exact``; ``altered``, with the authors' own words in
+        ``source_text`` and the ``differences``; ``not_found``; ``too_short``
+        (under four words); or ``not_checked`` with a ``reason``. ``read`` says
+        whether the full text or the abstract was read.
+    """
+    from collections import Counter
+
+    state = _require_state()
+    if isinstance(state, str):
+        return state
+    if not quotes or len(quotes) > _MAX_QUOTES:
+        return _json_error(f"Give 1 to {_MAX_QUOTES} quotes.")
+    if not all(item.get("doi") and item.get("quote") for item in quotes):
+        return _json_error("Each item needs a 'doi' and a 'quote'.")
+    try:
+        kb_scope = await _resolve_paper_content_kbs(state, kb_name, kb_names)
+    except ValueError as exc:
+        return _json_error(str(exc))
+
+    slots = asyncio.Semaphore(_QUOTE_READERS)
+
+    async def read(doi: str) -> list[tuple[str, str]]:
+        async with slots:
+            try:
+                return await _texts_to_check(state, doi, kb_scope)
+            except Exception as exc:
+                logger.warning("mcp_verify_quotes_read_failed", doi=doi, error=str(exc))
+                return []
+
+    keys = [_normalize_content_doi(item["doi"]) for item in quotes]
+    papers = list(dict.fromkeys(keys))
+    texts = dict(zip(papers, await asyncio.gather(*map(read, papers)), strict=True))
+    rows = [
+        {
+            "doi": item["doi"],
+            "quote": item["quote"],
+            **_check_in_texts(item["quote"], texts[key]),
+        }
+        for item, key in zip(quotes, keys, strict=True)
+    ]
+    return _json_ok({"quotes": rows, "summary": dict(Counter(row["status"] for row in rows))})
 
 
 # =============================================================================
@@ -2138,7 +2274,7 @@ async def generate_report(
             clamped. None means the mode's default applies.
         databases: Optional list of search databases (e.g. ["arxiv", "pubmed"]).
             Unknown names are dropped with a warning. None means the mode's
-            default fan-out (semantic_scholar, openalex, pubmed) applies.
+            default databases apply (see ``suggest_databases``).
         extract_claims: When True, run the indicium claim-extraction pipeline
             over the cited sources after the report is generated and attach the
             result as an ``indicia`` list in the response payload. Defaults to
@@ -4751,8 +4887,8 @@ async def build_kb_from_search(
 ) -> str:
     """Build or enrich a KB from a SciLEx multi-database search.
 
-    Runs ``query`` against Semantic Scholar / OpenAlex / PubMed / arXiv
-    (configurable), applies year / citation / abstract filters, then
+    Runs ``query`` against the server's default databases (or those named in
+    ``databases``), applies year / citation / abstract filters, then
     fetches PDFs and ingests them into ``kb_name``. Creates the KB
     when it doesn't exist (unless ``create_if_missing=False``).
 
@@ -4766,8 +4902,9 @@ async def build_kb_from_search(
         query: Free-text research question (used verbatim by SciLEx).
         kb_name: Target KB; created if missing and ``create_if_missing``.
         max_results: Max hits to pull from SciLEx (1–100).
-        databases: SciLEx APIs to query (default: semantic_scholar,
-            openalex, pubmed). Other options: arxiv, ieee, springer, dblp.
+        databases: Databases to query, by the names ``search_literature``
+            accepts. Default: valency when its key is set, otherwise europepmc,
+            then openalex, and pubmed when a contact address is set.
         min_year / max_year: Drop hits outside this range.
         min_citations: Drop hits below this citation count (uses
             citation_count when SciLEx provides it; treats missing as 0).
@@ -6072,9 +6209,9 @@ async def web_search(
 ) -> str:
     """Live academic web search across user-selected databases.
 
-    Wraps the shared aggregator pipeline (semantic_scholar, openalex,
-    pubmed, arxiv via SciLEx + standalone google_scholar, europepmc,
-    core, etc.) with Crossref enrichment + MiniLM rerank. Returns a
+    Wraps the shared aggregator pipeline (openalex, pubmed, arxiv,
+    semantic_scholar via SciLEx + standalone valency, google_scholar,
+    europepmc, core, etc.) with Crossref enrichment + MiniLM rerank. Returns a
     JSON-encoded payload with ``success``, ``papers``, ``warnings``, query
     optimization outcome, and ``telemetry_summary`` (per-provider hit counts).
 
@@ -6084,9 +6221,9 @@ async def web_search(
 
     Args:
         query: free-text scientific query
-        databases: list of provider names (default: semantic_scholar,
-            openalex, pubmed). Pass google_scholar / europepmc / core
-            for the standalone aggregator providers.
+        databases: list of provider names. Default: valency when its key is
+            set, otherwise europepmc, then openalex, and pubmed when a contact
+            address is set. ``search.default_databases`` replaces this list.
         max_results: cap on returned papers (1-50)
         enrich: when True (default) runs Crossref enrichment on the
             returned papers — fills missing abstracts and canonicalises
@@ -7669,25 +7806,30 @@ async def suggest_databases(query: str, hints: list[str] | None = None) -> str:
     the query (plus optional ``hints``); no LLM is involved, so the same input
     always yields the same output. Examples: biomedical → pubmed/europepmc;
     machine learning / physics → arxiv; high-energy physics → inspire;
-    chemistry → pubchem. A broad default (semantic_scholar, openalex, crossref)
-    is always included so a recommendation is never empty.
+    chemistry → pubchem. The server's default databases are always included, so
+    a recommendation is never empty: valency when its key is set, otherwise
+    europepmc, then openalex, and pubmed when a contact address is set.
 
     Args:
         query: The research question or topic to search for.
         hints: Optional extra terms (e.g. ["chemistry"]) to steer the topic match.
 
     Returns:
-        JSON {"success": True, "recommended": [...], "reasoning": "...",
-        "all_known": [...]} where ``all_known`` is the sorted set of every
-        database name accepted by ``search_literature``.
+        JSON {"success": True, "recommended": [...], "about": {...},
+        "reasoning": "...", "all_known": [...]}. ``about`` says what each
+        recommended database covers and how to write its query. ``all_known`` is
+        the sorted set of every database name accepted by ``search_literature``.
     """
     from perspicacite.search.database_advisor import suggest_databases_for_query
     from perspicacite.search.scilex_adapter import KNOWN_DATABASES
 
-    suggestion = suggest_databases_for_query(query, hints=hints)
+    state = _require_state()
+    config = None if isinstance(state, str) else state.config
+    suggestion = suggest_databases_for_query(query, hints=hints, config=config)
     return _json_ok(
         {
             "recommended": suggestion.databases,
+            "about": suggestion.about,
             "reasoning": suggestion.reasoning,
             "all_known": sorted(KNOWN_DATABASES),
         }
@@ -7782,6 +7924,7 @@ async def get_server_info() -> str:
 _TOOL_NAMES: list[str] = [
     "search_literature",
     "get_paper_content",
+    "verify_quotes",
     "get_paper_references",
     "list_knowledge_bases",
     "search_knowledge_base",

@@ -1304,8 +1304,9 @@ def import_browser_cookies_cmd(
 @click.option("--max-results", "-n", type=int, default=20, show_default=True,
               help="Max SciLEx hits to consider before filtering.")
 @click.option("--database", "-d", "databases", multiple=True,
-              help="SciLEx APIs to query. Repeatable. "
-                   "Options: semantic_scholar, openalex, pubmed, arxiv, ieee, springer, dblp.")
+              help="Databases to query. Repeatable. Options: valency, openalex, pubmed, "
+                   "europepmc, semantic_scholar, arxiv, ieee, springer, dblp. Default: "
+                   "valency when its key is set, otherwise europepmc, then openalex and pubmed.")
 @click.option("--min-year", type=int, default=None, help="Drop hits before this year.")
 @click.option("--max-year", type=int, default=None, help="Drop hits after this year.")
 @click.option("--min-citations", type=int, default=None,

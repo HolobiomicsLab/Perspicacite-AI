@@ -11,6 +11,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- MCP tool `verify_quotes`: checks up to 100 quoted sentences against the papers they come from,
+  without an LLM. It answers `exact`, `altered` with the authors' words and the difference,
+  `not_found` or `not_checked`. It checks the wording, not that the quote supports a statement.
+- `get_paper_content` reads part of a paper: `outline_only=True` gives the section titles and their
+  lengths, `sections=["Results"]` gives only these sections.
+- `search.default_databases` sets the databases of a search that names none, and
+  `GET /api/databases` tells the web page which ones to preselect and which ones lack a key.
 - `get_paper_content` can read a DOI's full-text chunks from a named knowledge base before
   falling back to the network; ordered `kb_names` return the first full-text copy.
 - MCP tool `search_fused_passages`: the passage selection of the `advanced` mode for a question
@@ -41,6 +48,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Valency is the first default database when its key is set, on the web page, in every mode, in the
+  knowledge base builder and in the MCP tools. Without a key, Europe PMC takes its place. OpenAlex
+  and PubMed stay; Semantic Scholar and Google Scholar are searched only when named. Each query is
+  then sent to Valency Systems, Inc. (United States); `"-valency"` in `search.enabled_providers`
+  turns it off.
+- A database that answers HTTP 429 is not asked again for five minutes. The answer names it in a
+  `source_paused` warning. Before, each search waited 30 to 40 s for it again.
+- `get_paper_content` no longer returns the text twice: the answer has `full_text` and an `outline`.
+  It also gives the title, authors, year and journal when they are known.
+  `include_sections` is now off by default; `include_sections=True` returns the former `sections`
+  dictionary as well.
+- arXiv papers found by Valency carry the DOI that arXiv registers, so that they can be merged with
+  the same paper from another database, opened, and added to a knowledge base.
+- In the text of a PMC article, section titles and table cells are separated from what follows:
+  "12" and "34" in two cells no longer read "1234". Articles already in `data/papers` or in a
+  knowledge base keep their former text until they are fetched again.
+- A formula of an arXiv HTML page is read once, as LaTeX, instead of twice.
+- `suggest_databases` recommends only databases that this server can search. It no longer names
+  `crossref`, which no search provider answers.
 - A PMC record that holds only the abstract is no longer taken for the full text. PMC archives
   only the abstract of many bioRxiv and medRxiv preprints. The next sources are now tried, then the
   paper is labelled as abstract only. Plain-text records kept in `data/papers` by an earlier

@@ -60,25 +60,29 @@
                 <div class="db-section">
                     <h3>🌐 Search Databases</h3>
                     <div id="db-selector" class="db-selector">
-                        <label class="db-option" data-db="semantic_scholar">
-                            <input type="checkbox" value="semantic_scholar">
-                            <span>Semantic Scholar</span>
+                        <label class="db-option" data-db="valency" title="PubMed, arXiv and preprint servers, searched by meaning">
+                            <input type="checkbox" value="valency">
+                            <span>Valency</span>
                         </label>
                         <label class="db-option" data-db="openalex">
                             <input type="checkbox" value="openalex">
                             <span>OpenAlex</span>
                         </label>
-                        <label class="db-option selected" data-db="pubmed">
-                            <input type="checkbox" value="pubmed" checked>
+                        <label class="db-option" data-db="pubmed">
+                            <input type="checkbox" value="pubmed">
                             <span>PubMed</span>
-                        </label>
-                        <label class="db-option" data-db="arxiv">
-                            <input type="checkbox" value="arxiv">
-                            <span>arXiv</span>
                         </label>
                         <label class="db-option" data-db="europepmc">
                             <input type="checkbox" value="europepmc">
                             <span>Europe PMC</span>
+                        </label>
+                        <label class="db-option" data-db="semantic_scholar">
+                            <input type="checkbox" value="semantic_scholar">
+                            <span>Semantic Scholar</span>
+                        </label>
+                        <label class="db-option" data-db="arxiv">
+                            <input type="checkbox" value="arxiv">
+                            <span>arXiv</span>
                         </label>
                         <label class="db-option" data-db="core">
                             <input type="checkbox" value="core">
@@ -96,8 +100,8 @@
                             <input type="checkbox" value="dblp_sparql">
                             <span>DBLP-SPARQL</span>
                         </label>
-                        <label class="db-option selected" data-db="google_scholar" title="Broad coverage via Playwright scraping">
-                            <input type="checkbox" value="google_scholar" checked>
+                        <label class="db-option" data-db="google_scholar" title="Broad coverage via Playwright scraping">
+                            <input type="checkbox" value="google_scholar">
                             <span>Google Scholar</span>
                         </label>
                         <label class="db-option" data-db="ieee">
@@ -229,7 +233,7 @@
                     Hello! I'm Perspicacité — an AI literature assistant. I will:
                     <br><br>
                     • Search your selected Knowledge Base first (curated by you)<br>
-                    • Fall back to web literature search (OpenAlex) when your KB is insufficient<br>
+                    • Fall back to web literature search when your KB is insufficient<br>
                     • Ground answers in retrieved papers and maintain conversation context<br>
                     • Let you curate: add selected retrieved papers back into your KB<br><br>
                     Try: "What are key metabolites in jasmine?" or "Summarize feature-based molecular networking (FBMN)"

@@ -239,6 +239,12 @@ async def fetch_arxiv_html(
         for tag in soup(["script", "style", "nav", "header", "footer"]):
             tag.decompose()
 
+        # A formula is there twice, drawn and as LaTeX. Keep the LaTeX: read as
+        # plain text, the drawn one loses fractions and exponents.
+        for formula in soup("math"):
+            if formula.get("alttext"):
+                formula.replace_with(formula["alttext"])
+
         # Find main content area
         main = soup.find("article") or soup.find("main") or soup.find("body") or soup
 

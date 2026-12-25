@@ -20,6 +20,7 @@ from perspicacite.rag.utils import format_references_academic
 from perspicacite.retrieval.hybrid import hybrid_retrieval
 
 # SciLEx integration
+from perspicacite.search.default_sources import default_databases
 from perspicacite.search.scilex_adapter import SciLExAdapter
 
 from .intent import IntentClassifier
@@ -590,7 +591,7 @@ class AgenticOrchestrator:
             max_papers_to_download: Override default max papers to download (for user preference)
             databases: Optional list of user-selected databases (e.g. ``["semantic_scholar", "europepmc"]``)
                 used to scope SciLEx and standalone-provider fan-out. When None, defaults to
-                ``["semantic_scholar", "openalex", "pubmed"]`` (legacy behaviour).
+                the server's defaults (``search.default_sources``).
 
         Yields:
             Dict with type: "thinking", "tool_call", "tool_result", "answer", "papers_found"
@@ -3113,7 +3114,7 @@ Generate your answer:"""
                 logger.warning("agentic_scilex_optimizer_failed", error=str(_opt_exc))
 
         # Honour the user's database selection threaded through ``chat()``;
-        # falls back to the legacy default when no session-level override is
+        # falls back to the server's defaults when no session-level override is
         # set. Unknown providers (e.g. ``google_scholar``) are filtered out by
         # ``SciLExAdapter.search`` so we can pass the raw list through.
         _selected_dbs = (
@@ -3121,7 +3122,10 @@ Generate your answer:"""
             if session is not None
             else None
         )
-        _apis = _selected_dbs or ["semantic_scholar", "openalex", "pubmed"]
+        _cfg = getattr(self, "config", None) or getattr(
+            getattr(self, "app_state", None), "config", None
+        )
+        _apis = _selected_dbs or default_databases(_cfg)
         try:
             # Over-fetch a wider candidate pool than we ultimately keep. The
             # adapter truncates by arbitrary collection order, so when several
@@ -3137,9 +3141,6 @@ Generate your answer:"""
             # names down to SciLEx. Falls back to the raw SciLEx adapter when
             # no config/aggregator is available (e.g. unit tests).
             papers = None
-            _cfg = getattr(self, "config", None) or getattr(
-                getattr(self, "app_state", None), "config", None
-            )
             if _cfg is not None:
                 try:
                     from perspicacite.search.domain_aggregator import build_aggregator

@@ -19,7 +19,7 @@ function startNewChat() {
             Hello! I'm Perspicacité — an AI literature assistant. I will:
             <br><br>
             • Search your selected Knowledge Base first (curated by you)<br>
-            • Fall back to web literature search (OpenAlex) when your KB is insufficient<br>
+            • Fall back to web literature search when your KB is insufficient<br>
             • Ground answers in retrieved papers and maintain conversation context<br>
             • Let you curate: add selected retrieved papers back into your KB<br><br>
             Try: "What are key metabolites in jasmine?" or "Summarize feature-based molecular networking (FBMN)"
@@ -197,7 +197,7 @@ async function loadConversationHistory() {
                     Hello! I'm Perspicacité — an AI literature assistant. I will:
                     <br><br>
                     • Search your selected Knowledge Base first (curated by you)<br>
-                    • Fall back to web literature search (OpenAlex) when your KB is insufficient<br>
+                    • Fall back to web literature search when your KB is insufficient<br>
                     • Ground answers in retrieved papers and maintain conversation context<br>
                     • Let you curate: add selected retrieved papers back into your KB<br><br>
                     Try: "What are key metabolites in jasmine?" or "Summarize feature-based molecular networking (FBMN)"

@@ -495,7 +495,18 @@ async def test_kb_sections_use_chunk_titles_and_omit_references() -> None:
     collection = chroma_collection_name_for_kb("alpha")
     paper_id = DOI
     store = _VectorStore(
-        rows={collection: [{"paper_id": paper_id, "doi": DOI}]},
+        rows={
+            collection: [
+                {"paper_id": "other", "doi": "10.1/other", "title": "Another"},
+                {
+                    "paper_id": paper_id,
+                    "doi": DOI,
+                    "title": "Stored title",
+                    "authors": "Ann Lee",
+                    "year": 2021,
+                },
+            ]
+        },
         chunks={
             (collection, paper_id): [
                 _chunk(
@@ -525,13 +536,14 @@ async def test_kb_sections_use_chunk_titles_and_omit_references() -> None:
     retrieve = AsyncMock(side_effect=AssertionError("pipeline must not run"))
 
     with patch("perspicacite.pipeline.download.retrieve_paper_content", retrieve):
-        result = await _invoke(_state(store), doi=DOI, kb_name="alpha")
-        result_without_sections = await _invoke(
+        result = await _invoke(
             _state(store),
             doi=DOI,
             kb_name="alpha",
-            include_sections=False,
+            include_sections=True,
         )
+        result_without_sections = await _invoke(_state(store), doi=DOI, kb_name="alpha")
+        methods = await _invoke(_state(store), doi=DOI, kb_name="alpha", sections=["methods"])
 
     assert result["sections"] == {
         "Methods": "First method\n\nSecond method",
@@ -540,6 +552,10 @@ async def test_kb_sections_use_chunk_titles_and_omit_references() -> None:
     assert "references" not in result
     assert "references_count" not in result
     assert "sections" not in result_without_sections
+    assert (result["title"], result["authors"], result["year"]) == ("Stored title", "Ann Lee", 2021)
+    assert [part["title"] for part in result_without_sections["outline"]] == ["Methods", "Results"]
+    assert methods["sections"] == {"Methods": "First method\n\nSecond method"}
+    assert "full_text" not in methods
 
 
 @pytest.mark.asyncio

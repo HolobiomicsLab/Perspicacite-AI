@@ -40,15 +40,16 @@ Then add the best passage of the original question if its paper was left out
 the top hit of the original question can otherwise be lost.
 
 **Full text.** `get_paper_content(doi)` when a passage is not enough.
-Check `content_type`: an `abstract` result is not a full text. For a paper
+Check `content_type`: an `abstract` result is not a full text. For a long
+paper, ask for `outline_only=True` first, then for the `sections` you need. For a paper
 that came from a knowledge-base search, add `kb_name` with the passage's
 `kb_name`: the server then returns the copy the knowledge base holds, which
 the network route does not always reach. An older server refuses the
 argument; call it without.
 
 **Literature leg.** `search_literature(query, optimize_query=False,
-databases=[...])` with a keyword query you wrote (`suggest_databases`
-needs no LLM). Screen with `screen_papers(method="bm25")`, then read the
+databases=[...])` with a query you wrote: a short sentence for `valency`,
+keywords for the others (`suggest_databases` needs no LLM). Screen with `screen_papers(method="bm25")`, then read the
 abstracts of the borderline papers yourself.
 
 ## basic

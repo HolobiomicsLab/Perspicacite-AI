@@ -189,7 +189,8 @@ Two common causes:
   that resets at midnight UTC. A large DOI ingest earlier in the day can exhaust
   it, after which every search request returns `429` with a multi-hour
   `Retry-After`. See <https://openalex.org/pricing>.
-- **Semantic Scholar's public tier throttles hard** without an API key. Set
+- **Semantic Scholar's public tier throttles hard** without an API key, so it is only
+  searched when you name it. Set
   `keys.semantic_scholar` in `config.yml` (or `SEMANTIC_SCHOLAR_API_KEY`) to lift it.
 
 ## Google Scholar as a fallback database
@@ -231,10 +232,11 @@ A live 2026-08-22 measurement on `-d google_scholar`: 10 hits, 5 already carried
 a DOI from step 1, and step 2 resolved 3 of the remaining 5 in 1.9 s — 8 of 10
 hits ingestable, against 5 before.
 
-Note that the default database set is `semantic_scholar, openalex, pubmed` —
-all SciLEx backends. Providers such as `google_scholar`, `europepmc` and
-`core` are only queried when named explicitly with `-d`, even though
-`search.enabled_providers` lists them.
+Without `-d`, the search goes to `valency` when its key is set, otherwise to
+`europepmc`, then to `openalex`, and to `pubmed` when a contact address is set.
+`search.default_databases` in `config.yml` replaces this list. Other providers,
+such as `google_scholar`, `semantic_scholar` and `core`, are only queried when
+named with `-d`, even though `search.enabled_providers` lists them.
 
 ## Recovering DOIs from titles (`--resolve-missing-dois`)
 
