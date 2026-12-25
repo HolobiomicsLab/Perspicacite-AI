@@ -358,7 +358,7 @@ DOI: {paper.doi or 'Unknown'}"""
         top_k: int | None = None,
         min_score: float | None = None,
         filters: "SearchFilters | None" = None,
-        max_per_paper: int = 1,
+        max_per_paper: int | None = 1,
     ) -> list[dict[str, Any]]:
         """
         Search the knowledge base.
@@ -371,7 +371,8 @@ DOI: {paper.doi or 'Unknown'}"""
                 Translated to Chroma where-clauses inside the vector
                 store. See Wave 4.2.
             max_per_paper: Passages of one paper to return at most. The RAG
-                modes look for papers and keep 1.
+                modes look for papers and keep 1. None gives 3, then more
+                when there is room (see ``best_passages``).
 
         Returns:
             List of search results with text and metadata

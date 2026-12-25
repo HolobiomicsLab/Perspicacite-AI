@@ -59,7 +59,7 @@ Known databases: `valency`, `openalex`, `pubmed`, `europepmc`, `pubchem`,
 | A raw list of candidate papers | `search_literature` |
 | Passages similar to a sentence/paragraph you hold | `search_by_passage` |
 | Which papers of a KB matter for a question | `search_knowledge_base`: each paper once, with its best passage |
-| Keyword passages from a KB | `get_relevant_passages(adaptive=True)`: up to `max_per_paper` passages of each paper, 3 by default |
+| Keyword passages from a KB | `get_relevant_passages(adaptive=True)`: 3 passages of each paper, then more if `k` is not reached; `max_per_paper` sets a strict limit |
 | What one paper of a KB says on a point | `get_relevant_passages(query, kb_name, paper_doi=...)`; for a table or a whole section, `get_paper_content` |
 | What the `advanced` mode retrieves, without its synthesis | `search_fused_passages` (newer servers; `get_usage_guide` lists it) |
 | Structured numeric parameters from passages | `extract_parameters_from_passages` |

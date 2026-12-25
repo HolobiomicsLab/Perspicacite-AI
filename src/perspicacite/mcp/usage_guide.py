@@ -141,8 +141,9 @@ _TOOL_ENTRIES: list[dict] = [
         "name": "get_relevant_passages",
         "purpose": "Keyword-style passage retrieval with optional adaptive re-query.",
         "when_to_use": (
-            "Pull passages for a search query, up to max_per_paper of each paper; set "
-            "paper_doi to search one paper, and adaptive on sparse KBs."
+            "Pull passages for a search query, 3 of each paper then more if k is not "
+            "reached; set max_per_paper for a strict limit, paper_doi to search one "
+            "paper, and adaptive on sparse KBs."
         ),
         "key_knobs": ["kb_names", "k", "max_per_paper", "paper_doi", "adaptive"],
     },

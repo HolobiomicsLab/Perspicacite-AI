@@ -11,9 +11,9 @@ the prompts in `src/perspicacite/rag/prompts.py`.
 
 **Retrieve.** `search_knowledge_base(query, kb_name, top_k)` to find papers:
 each one comes once, with its best passage.
-`get_relevant_passages(query, kb_name, k)` to read passages: up to
-`max_per_paper` of each paper (3 by default), or one paper only with
-`paper_doi`. `search_by_passage(text, kb_name, k)` for a sentence you hold (its
+`get_relevant_passages(query, kb_name, k)` to read passages: 3 of each paper,
+then more if `k` is not reached. `max_per_paper` sets a strict limit, and
+`paper_doi` keeps one paper only. `search_by_passage(text, kb_name, k)` for a sentence you hold (its
 results carry authors, year and licence). Several KBs: `kb_names=[...]`, one
 embedding model per call (SKILL.md §5). The server works on 150 chunks per
 query internally. Over MCP ask for 15 to 25 per query: with fewer, a passage
