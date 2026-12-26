@@ -61,6 +61,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   read its record, its abstract and its best passages, within 8,000 and 12,000 characters. On 150
   precise questions, `basic` answers 39 % instead of 10 %, and `advanced` 63 % instead of 37 %.
   `search_fused_passages` with `paper_context_chars` returns the same text.
+- `basic`, `advanced` and `search_fused_passages` with `paper_context_chars` read a paper in shorter
+  pieces, within the same limits. The passages found, up to 20 per paper instead of 5, are cut at the
+  ends of sentences into pieces of about 150 words, and the pieces closest to the question are read.
+  A table is cut between two rows, and a part of it is read with its caption, its headings, its units
+  and the name of its group. On the 1,451 questions of the QASPER test set, with Mistral Flash and the
+  default local index, the answer score goes from 55.0 to 59.9 (62.7 with the whole paper, 61.0 with
+  a plain search over an index of short pieces). On 36 questions about metabolomics methods, `basic`
+  gives 29 complete answers instead of 18, and `advanced` 33 instead of 29. One right answer of
+  `advanced` became wrong: a caption was read without the sentence that gives the result. Existing
+  indexes are kept.
 - The `contradiction` mode reads up to two whole passages of each paper. It read the first 600
   characters of one passage, about a tenth of it. On the 188 judged claims of the SciFact
   development set, 80 % of the verdicts are right instead of 65 %, with Mistral Flash.

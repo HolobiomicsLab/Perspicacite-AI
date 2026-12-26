@@ -16,10 +16,15 @@ from perspicacite.rag.modes import basic
 from perspicacite.rag.modes.advanced import AdvancedRAGMode
 from perspicacite.rag.modes.basic import BasicRAGMode
 from perspicacite.rag.reading import (
+    _CUT,
     ABSTRACT_CHARS,
+    PIECE_WORDS,
     RECORD_CHARS,
     START_CHARS,
+    _best_pieces,
     _locate,
+    _pieces,
+    _stems,
     text_to_read,
 )
 from perspicacite.retrieval.multi_kb import MultiKBRetriever
@@ -161,6 +166,49 @@ async def test_the_start_is_shown_once_when_it_is_also_the_best_passage(shown):
     assert (await shown(_Store(x=body), "x")).count("OPENING-LINE") == 1
 
 
+# ── short pieces ──────────────────────────────────────────────────────────
+
+
+async def test_the_answer_is_read_at_the_end_of_a_long_passage_that_ranks_last(shown):
+    last = _hit(9, _words("tail", 900) + " " + ANSWER, 0.01)
+
+    prompt = await shown(_Store(x=[RECORD, ABSTRACT, *BODY, last]), "x", query="Which yield?")
+
+    assert ANSWER in prompt
+
+
+async def test_a_question_without_a_word_of_the_paper_is_answered_from_the_best_passage(shown):
+    store = _Store(x=[RECORD, ABSTRACT, *BODY, _hit(9, ANSWER, 0.9)])
+
+    assert ANSWER in await shown(store, "x", query="Combien ?")
+
+
+def test_a_piece_ends_with_a_sentence_and_a_long_table_is_cut_all_the_same():
+    text = "Seven words stand in this one sentence. " * 100 + "cell " * 1000
+    pieces = [text[begin:end] for begin, end in _pieces(text, 0, len(text), [])]
+
+    assert "".join(pieces) == text
+    assert all(piece.endswith("sentence.") for piece in pieces[:4])
+    assert max(len(piece.split()) for piece in pieces) <= PIECE_WORDS * 3 // 2
+
+
+def test_words_are_compared_by_their_first_letters_in_english_and_in_french():
+    assert _stems("How are the metabolites annotated?") == ["metabo", "annota"]
+    assert _stems("L'annotation des métabolites") == ["annota", "metabo"]
+
+
+@pytest.mark.parametrize("words", ["測定結果。 ", "the and "])
+@pytest.mark.parametrize("query", ["example", "測定", "the and"])
+def test_a_text_without_a_known_word_keeps_the_order_of_its_passages(words, query):
+    text = words * 1500
+    first, second = (4000, 6000), (0, 2000)
+
+    pieces = _best_pieces(text, query, [first, second])
+
+    assert pieces[0][0] == first[0]
+    assert sorted(pieces)[0][0] == second[0]
+
+
 # ── several knowledge bases ───────────────────────────────────────────────
 
 
@@ -198,9 +246,7 @@ async def test_a_paper_is_described_by_the_kb_it_is_read_in():
         SimpleNamespace(name=name, collection_name=chroma_collection_name_for_kb(name))
         for name in ("x", "y")
     ]
-    retriever = MultiKBRetriever(
-        vector_store=store, embedding_service=_Embedder(), kb_metas=metas
-    )
+    retriever = MultiKBRetriever(vector_store=store, embedding_service=_Embedder(), kb_metas=metas)
 
     [paper] = await retriever.search_two_pass("q", top_k=5)
 
@@ -229,7 +275,10 @@ async def test_the_copyright_check_sees_every_passage_that_was_shown(monkeypatch
 
     await BasicRAGMode(Config()).execute(
         RAGRequest(query="q", kb_name="x", kb_names=["x", "y"], use_web_search=False),
-        llm, store, _Embedder(), None,
+        llm,
+        store,
+        _Embedder(),
+        None,
     )
 
     assert "only in y" in llm.prompts[-1]
@@ -257,7 +306,10 @@ async def test_a_named_paper_is_looked_up_in_the_kbs_that_are_searched():
 
     response = await AdvancedRAGMode(Config()).execute(
         RAGRequest(query=QUESTION, kb_names=["x", "y"], use_web_search=False),
-        llm, store, _Embedder(), None,
+        llm,
+        store,
+        _Embedder(),
+        None,
     )
 
     assert "other" in max(llm.prompts, key=len)
@@ -306,6 +358,26 @@ def test_the_best_passage_comes_first_when_room_is_short():
     assert len(read) <= START_CHARS + 6000
 
 
+@pytest.mark.parametrize(
+    "text, room, read",
+    [
+        ("The yield is 42.7 %. The purity is 98.5 %.", 38, "The yield is 42.7 %."),
+        ("a | 42.7 || b | 98.5 ||", 20, "a | 42.7 ||"),
+        ("a yield of 42.7", 14, "a yield of"),
+        ("42.7 % is the yield.", 3, ""),
+        ("測定結果測定結果", 5, "測定結果測"),
+    ],
+)
+def test_the_end_of_the_room_cuts_no_number(text, room, read):
+    paper = _paper("s" * 3000, " " + text + " ", best=())
+    begin = paper["full_text"].index(text)
+    paper["best_passages"] = [(begin, begin + len(text))]
+
+    shown = text_to_read(paper, START_CHARS + len(_CUT) + room)
+
+    assert shown.removeprefix("s" * START_CHARS).removeprefix(_CUT) == read
+
+
 def test_passages_that_follow_each_other_are_not_cut_apart():
     paper = _paper("s" * 5000, "ONE", "TWO", "z" * 9000, best=("TWO", "ONE"))
 
@@ -314,9 +386,7 @@ def test_passages_that_follow_each_other_are_not_cut_apart():
 
 def _found(text: str, full_text: str, begin: int) -> str | None:
     """Return what is read of the passage no. 1, stored from ``begin`` on."""
-    chunk = DocumentChunk(
-        id="c", text=text, metadata=ChunkMetadata(paper_id="a", chunk_index=1)
-    )
+    chunk = DocumentChunk(id="c", text=text, metadata=ChunkMetadata(paper_id="a", chunk_index=1))
     span = _locate(chunk, full_text, {(1, None): (begin, len(full_text))})
     return span and full_text[slice(*span)]
 

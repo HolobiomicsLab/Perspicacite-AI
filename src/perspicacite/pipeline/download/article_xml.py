@@ -187,6 +187,7 @@ def _grid_text(grid: Element) -> str:
     lines: list[str] = []
     loose = [child for child in grid if local_name(child) in _ROW_TAGS]
     groups = [child for child in grid if local_name(child) in _ROW_GROUP_TAGS]
+    groups.sort(key=lambda group: local_name(group) == "tfoot")  # may be written before the body
     for rows in [loose, *(_children(group, _ROW_TAGS) for group in groups)]:
         lines += _aligned_rows(rows, columns)
     return "\n".join(lines)
