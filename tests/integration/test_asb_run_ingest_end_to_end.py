@@ -294,6 +294,7 @@ async def test_an_older_kb_is_filled_with_its_own_embedding_model(tmp_path, monk
     own = types.SimpleNamespace(model_name="model-A", dimension=2)
     monkeypatch.setattr(kb_compat, "_load_provider", lambda name: {"model-A": own}[name])
     state = types.SimpleNamespace(
+        config=None,
         session_store=sessions,
         embedding_provider=types.SimpleNamespace(model_name="model-B", dimension=2),
         vector_store=None,
