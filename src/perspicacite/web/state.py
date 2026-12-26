@@ -98,7 +98,7 @@ class AppState:
         # (e.g. different ports / embedding models) work correctly.
         from perspicacite.config.loader import load_config
         from perspicacite.llm import AsyncLLMClient
-        from perspicacite.llm.embeddings import create_embedding_provider
+        from perspicacite.llm.embeddings import provider_from_config
         from perspicacite.rag.agentic import AgenticOrchestrator, LLMAdapter
         from perspicacite.rag.tools import ToolRegistry
         from perspicacite.retrieval import ChromaVectorStore
@@ -123,15 +123,9 @@ class AppState:
 
         # Initialize embeddings (uses factory so local sentence-transformers
         # models like "all-MiniLM-L6-v2" work without an OpenAI key).
-        # use_local_fallback=False: the local fallback only ever wraps API models,
-        # but it has a DIFFERENT dimension (MiniLM 384 vs OpenAI 3072), so on any API
-        # error it silently emits 384-dim vectors that a 3072-dim collection rejects —
-        # poisoning ingests. Fail loud on API errors instead. (Local models are
-        # unaffected: the factory returns them without a fallback wrapper.)
-        self.embedding_provider = create_embedding_provider(
-            model=config.knowledge_base.embedding_model,
-            use_local_fallback=False,
-        )
+        # No local fallback: on any API error it silently emits 384-dim vectors that
+        # a 3072-dim collection rejects. Fail loud on API errors instead.
+        self.embedding_provider = provider_from_config(config)
         logger.info("Embedding provider initialized")
 
         # Pre-warm the cross-encoder reranker if it isn't cached yet.

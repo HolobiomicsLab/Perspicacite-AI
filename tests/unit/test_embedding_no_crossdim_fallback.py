@@ -68,7 +68,8 @@ async def test_mcp_state_disables_cross_model_fallback(tmp_path):
     ):
         await state.initialize(Config())
 
-    create_provider.assert_called_once_with(
-        model=state.config.knowledge_base.embedding_model,
-        use_local_fallback=False,
-    )
+    create_provider.assert_called_once()
+    asked = create_provider.call_args.kwargs
+    assert asked["model"] == state.config.knowledge_base.embedding_model
+    assert asked["use_local_fallback"] is False
+    assert asked["cache_enabled"] is True

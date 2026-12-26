@@ -200,9 +200,10 @@ class KnowledgeBaseConfig(BaseModel):
     embedding_cache_enabled: bool = Field(
         default=True,
         description=(
-            "Cache embedding vectors on disk so repeated ingests don't "
-            "re-embed identical chunks. Default on; per-call bypass via "
-            "provider.embed(..., cache=False)."
+            "Keep the vectors of the embedding model on disk, so that a paper "
+            "read or ingested again is not embedded again. Default on. A paper "
+            "takes about 0.1 MB with the default local model, and 0.6 MB with "
+            "a model of 3,072 dimensions."
         ),
     )
     embedding_cache_path: Path = Field(

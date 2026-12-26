@@ -109,6 +109,16 @@ def _load_provider(model_name: str) -> Any:
     return create_embedding_provider(model_name, use_local_fallback=False)
 
 
+@lru_cache(maxsize=2)
+def _with_cache_of(default: Any, provider: Any) -> Any:
+    """Keep the vectors of a loaded model where the server keeps its own, if it does."""
+    from perspicacite.llm.embeddings import CachedEmbeddingProvider
+
+    if not isinstance(default, CachedEmbeddingProvider):
+        return provider
+    return CachedEmbeddingProvider(inner=provider, cache=default.cache)
+
+
 def provider_for_kb(kb_meta: Any, default: Any, config: Any = None) -> Any:
     """Return the provider of the model a KB was indexed with.
 
@@ -123,7 +133,7 @@ def provider_for_kb(kb_meta: Any, default: Any, config: Any = None) -> Any:
         return default
     provider = _load_provider(wanted)
     apply_embedding_bounds(provider, config)
-    return provider
+    return _with_cache_of(default, provider)
 
 
 def apply_embedding_bounds(provider: Any, config: Any) -> None:

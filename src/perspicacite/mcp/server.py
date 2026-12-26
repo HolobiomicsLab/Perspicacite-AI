@@ -103,7 +103,7 @@ class MCPState:
             return
 
         from perspicacite.llm import AsyncLLMClient
-        from perspicacite.llm.embeddings import create_embedding_provider
+        from perspicacite.llm.embeddings import provider_from_config
         from perspicacite.memory.session_store import SessionStore
         from perspicacite.pipeline.parsers.pdf import PDFParser
         from perspicacite.retrieval import ChromaVectorStore
@@ -115,10 +115,7 @@ class MCPState:
 
         # Existing collections must be queried in their original vector space.
         # A provider failure must not substitute a different embedding model.
-        self.embedding_provider = create_embedding_provider(
-            model=config.knowledge_base.embedding_model,
-            use_local_fallback=False,
-        )
+        self.embedding_provider = provider_from_config(config)
 
         # Vector store
         self.vector_store = ChromaVectorStore(

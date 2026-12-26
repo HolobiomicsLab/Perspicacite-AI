@@ -2,6 +2,7 @@
 
 import asyncio
 import math
+import sqlite3
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -777,6 +778,22 @@ class CachedEmbeddingProvider:
     def dimension(self) -> int:
         return self.inner.dimension
 
+    async def _read(self, keys: list[str]) -> dict[str, list[float]]:
+        """Return the vectors held for these keys, none when the cache cannot be read."""
+        try:
+            return await self.cache.get_many(keys) if keys else {}
+        except Exception as error:
+            logger.warning("embedding_cache_read_failed", error=str(error))
+            return {}
+
+    async def _write(self, items: list[tuple[str, str, list[float]]]) -> None:
+        """Keep new vectors. A full disk or a locked file costs the cache, not the answer."""
+        try:
+            if items:
+                await self.cache.put_many(items)
+        except Exception as error:
+            logger.warning("embedding_cache_write_failed", error=str(error))
+
     async def embed(
         self,
         texts: list[str],
@@ -805,8 +822,7 @@ class CachedEmbeddingProvider:
             return await self.inner.embed(texts)
 
         # Batch read.
-        non_null_keys = [k for k in keys if k is not None]
-        hits = await self.cache.get_many(non_null_keys) if non_null_keys else {}
+        hits = await self._read([k for k in keys if k is not None])
 
         # Build the result list, collecting misses to send to inner.
         out: list[list[float] | None] = [None] * len(texts)
@@ -830,8 +846,7 @@ class CachedEmbeddingProvider:
                 k = keys[idx]
                 if k is not None:
                     put_items.append((k, self.inner.model_name, vec))
-            if put_items:
-                await self.cache.put_many(put_items)
+            await self._write(put_items)
 
         # Final result — every slot is filled.
         return [v if v is not None else zero for v in out]
@@ -861,8 +876,7 @@ class CachedEmbeddingProvider:
                 keys.append(build_embedding_cache_key(model=query_model_ns, text=t))
 
         # Batch read.
-        non_null_keys = [k for k in keys if k is not None]
-        hits = await self.cache.get_many(non_null_keys) if non_null_keys else {}
+        hits = await self._read([k for k in keys if k is not None])
 
         out: list[list[float] | None] = [None] * len(texts)
         miss_indices: list[int] = []
@@ -884,8 +898,7 @@ class CachedEmbeddingProvider:
                 k = keys[idx]
                 if k is not None:
                     put_items.append((k, query_model_ns, vec))
-            if put_items:
-                await self.cache.put_many(put_items)
+            await self._write(put_items)
 
         return [v if v is not None else zero for v in out]
 
@@ -915,6 +928,29 @@ def configure_embedding_bounds(
             _apply(current.inner)
 
     _apply(provider)
+
+
+def provider_from_config(config: Any) -> EmbeddingProvider:
+    """Create the provider of the configured model, with the configured cache.
+
+    There is no local fallback: its vectors have another length than those of a remote model, and
+    a collection refuses them. A cache that cannot be opened is left out, with a warning.
+    """
+    kb = config.knowledge_base
+    model: dict[str, Any] = {"model": kb.embedding_model, "use_local_fallback": False}
+    if not kb.embedding_cache_enabled:
+        return create_embedding_provider(**model)
+    try:
+        return create_embedding_provider(
+            **model,
+            cache_enabled=True,
+            cache_path=kb.embedding_cache_path,
+            cache_ttl_days=kb.embedding_cache_ttl_days,
+        )
+    except (OSError, sqlite3.Error) as error:
+        path = str(kb.embedding_cache_path)
+        logger.warning("embedding_cache_unavailable", path=path, error=str(error))
+        return create_embedding_provider(**model)
 
 
 def create_embedding_provider(

@@ -10,8 +10,8 @@ question type is the single biggest lever on answer quality.
 
 | Mode | CLI value | Description | Best for | Typical LLM calls |
 |------|-----------|-------------|----------|-------------------|
-| Basic | `basic` | Single hybrid retrieval + synthesis | Well-curated KB, quick factual questions | 1 |
-| Advanced | `advanced` | Query expansion + WRRF fusion + reranking | Broader KB search, precision over recall | 2-3 |
+| Basic | `basic` | One search by vectors + synthesis | Well-curated KB, quick factual questions | 1 |
+| Advanced | `advanced` | Query expansion, hybrid scores and rank fusion | Broader KB search, precision over recall | 2-3 |
 | Deep research | none, see [below](#deep-research-in-your-own-agent) | Your own agent, with the search tools and a recipe | Complex questions that need several papers combined | none on the server |
 | Agentic | `agentic` | Intent-based agent with tool use, up to 5 iterations | Questions needing live discovery beyond the KB | 5-15 |
 | Literature Survey | `literature_survey` | Broad search, theme clustering, AI recommendations | Mapping a research field, exploring a new topic | 10-50+ |
@@ -21,9 +21,9 @@ question type is the single biggest lever on answer quality.
 
 ## Basic
 
-Basic mode runs a single hybrid BM25 + vector retrieval pass against the selected KB,
-retrieves the top-K chunks (default: `knowledge_base.default_top_k = 10`), and
-synthesizes an answer in one LLM call.
+Basic mode searches the selected KB once, by vectors, keeps the best five papers, and
+synthesizes an answer in one LLM call. It reads up to 8,000 characters of each paper
+(see [What the model reads of a paper](#what-the-model-reads-of-a-paper)).
 
 Use this when:
 - Your KB is well-curated and focused on the topic
@@ -41,15 +41,34 @@ Do not use when:
 
 Advanced mode applies query expansion before retrieval: the original query is
 rephrased into multiple sub-queries that target different aspects of the topic.
-Results from each sub-query are merged using Weighted Reciprocal Rank Fusion (WRRF)
-and re-ranked before synthesis. This improves precision for broad KBs where a single
-query vector may not surface the most relevant papers.
+Each sub-query is scored by vectors and by words (BM25), and the results are merged using
+Weighted Reciprocal Rank Fusion (WRRF). This improves precision for broad KBs where a single
+query vector may not surface the most relevant papers. It reads up to 12,000 characters of
+each paper.
 
 Use this when:
 - Your KB contains more than ~50 papers on a broad topic
 - The question has multiple facets (e.g., "what are the effects of X on Y in the
   context of Z?")
 - Basic mode returns obviously relevant papers alongside many off-topic ones
+
+---
+
+## What the model reads of a paper
+
+A paper runs to 40,000 characters and more. A paper within the limit is read whole. Of a longer
+one, the model reads the record, the abstract, and the pieces of about 150 words that are closest
+to the question. Two orders are merged: the words that a piece shares with the question, and the
+likeness of their vectors. A part of a table comes with its caption and its headings. The parts
+keep the order of the paper, and `[...]` marks a cut.
+
+An agent reads the same text with `search_fused_passages(paper_context_chars=12000)`.
+
+The vectors of the pieces are computed the first time a paper is read, with the embedding model of
+the KB. For five papers this takes about one second with the default local model, and two or three
+with a remote one. They are then kept in the embedding cache
+(`knowledge_base.embedding_cache_enabled`). When the model cannot answer, the rank of the
+1,000-word passages gives the second order.
 
 ---
 

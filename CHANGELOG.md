@@ -9,6 +9,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The pieces of a paper that a report or `search_fused_passages` reads are ranked by their words
+  and by their own vectors. The second order was the rank of the 1,000-word passage they come from.
+  On papers never used before, the text read now holds more of the evidence. With the default
+  local model, 136 questions of peer reviewers (PeerQA) go from 47 to 66 % at 8,000 characters
+  per paper, and from 65 to 77 % at 12,000. With `text-embedding-3-large`, 173 questions on
+  metabolomics papers go from 80 to 92 %, and from 93 to 97 %.
+- The first reading of a long paper computes the vectors of its pieces, up to about a hundred.
+  For five papers it takes 1 second with the local model and about 3 with a remote one. They are
+  kept in the embedding cache. No knowledge base has to be built again.
+
+### Fixed
+
+- The embedding cache (`knowledge_base.embedding_cache_enabled`, on by default) had no effect: the
+  server never opened it. It now keeps the vectors that it computes in `data/embedding_cache.db`,
+  about 0.1 MB per paper with the default local model. A cache that cannot be opened or written is
+  left out, with a warning in the log.
+
 ## [2.2.0] - 2026-12-26
 
 The question modes and the passage tools read what answers the question, wherever it stands in a
