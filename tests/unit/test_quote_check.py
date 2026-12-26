@@ -52,6 +52,50 @@ def test_a_changed_word_number_or_sign_is_shown(quote, written, source):
     assert source in result.source_text
 
 
+IONS = (
+    "Adducts such as [M + H]+ and [M+Na]\u207a were merged in positive mode [7]. "
+    "Cells received [U-13C]glucose for two hours before the extraction. "
+    "The gain was 4.9 points (95% CI [3.3, 6.5]) in both groups of animals. "
+    "The correlation was weak (r = \u22120.46) but significant. "
+    "The column was kept at 0.4 mL min \u22121 during the whole run."
+)
+
+
+@pytest.mark.parametrize(
+    "quote",
+    [
+        "Adducts such as [M+H]+ and [M+Na]+ were merged in positive mode",
+        "Adducts [of lipids] such as [M + H]+ and [M + Na]+ were merged in positive mode",
+        "Cells received [U-13C]glucose [in fresh medium] for two hours before the extraction",
+        "The gain was 4.9 points (95% CI [3.3, 6.5]) in both groups",
+        "The correlation was weak (r = -0.46) but significant",
+        "The column was kept at 0.4 mL min-1 during the whole run",
+    ],
+)
+def test_brackets_and_signs_of_the_authors_are_part_of_their_words(quote):
+    assert check_quote(quote, IONS).status == "exact"
+
+
+@pytest.mark.parametrize(
+    ("quote", "difference"),
+    [
+        ("such as [M+H]+ and [M+K]+ were merged in positive mode", {"quote": "k", "source": "na"}),
+        ("such as [M+H]+ and [M-Na]+ were merged in positive mode", {"quote": "", "source": "+"}),
+        ("Cells received [U-15N]glucose for two hours", {"quote": "15 n", "source": "13 c"}),
+        ("(95% CI [3.3, 7.5]) in both groups of animals", {"quote": "7.5", "source": "6.5"}),
+        ("The correlation was weak (r = 0.46) but significant", {"quote": "", "source": "-"}),
+    ],
+)
+def test_another_ion_isotope_interval_or_sign_is_an_alteration(quote, difference):
+    result = check_quote(quote, IONS)
+    assert result.status == "altered"
+    assert result.differences == [difference]
+
+
+def test_words_added_by_the_writer_do_not_make_a_quote_long_enough():
+    assert check_quote("animals [that were kept in the same room]", TEXT).status == "too_short"
+
+
 def test_a_dropped_negation_is_an_alteration():
     result = check_quote("whereas the control group did", TEXT)
     assert result.status == "exact"  # a shorter quote is still the authors' words
@@ -65,7 +109,9 @@ def test_parts_must_follow_the_order_of_the_text():
 
 
 def test_an_invented_sentence_is_not_found():
-    result = check_quote("Aspirin doubled the survival of patients with sepsis in this cohort", TEXT)
+    result = check_quote(
+        "Aspirin doubled the survival of patients with sepsis in this cohort", TEXT
+    )
     assert result.status == "not_found" and not result.differences
 
 
@@ -78,7 +124,9 @@ def test_a_long_paper_is_checked_quickly():
 
     long_text = ("Lorem ipsum dolor sit amet the of and in a. " * 6000) + TEXT
     start = time.perf_counter()
-    result = check_quote("The treated group gained 5.3 g (p < 0.05), whereas the control group", long_text)
+    result = check_quote(
+        "The treated group gained 5.3 g (p < 0.05), whereas the control group", long_text
+    )
     assert result.status == "altered"
     assert time.perf_counter() - start < 10
 
@@ -103,8 +151,15 @@ def _paper(doi, **kwargs):
 @pytest.mark.asyncio
 async def test_the_tool_reads_each_paper_once_and_reports_each_quote():
     contents = {
-        "10.1/a": _paper("10.1/a", content_type="structured", full_text=TEXT, abstract="A short summary of the work."),
-        "10.1/b": _paper("10.1/b", content_type="abstract", abstract="Cold methanol extracts more metabolites."),
+        "10.1/a": _paper(
+            "10.1/a",
+            content_type="structured",
+            full_text=TEXT,
+            abstract="A short summary of the work.",
+        ),
+        "10.1/b": _paper(
+            "10.1/b", content_type="abstract", abstract="Cold methanol extracts more metabolites."
+        ),
     }
     answer, read = await _verify(
         [
@@ -118,7 +173,11 @@ async def test_the_tool_reads_each_paper_once_and_reports_each_quote():
     )
     assert read.await_count == 2
     assert [row["status"] for row in answer["quotes"]] == [
-        "exact", "exact", "altered", "exact", "not_checked",
+        "exact",
+        "exact",
+        "altered",
+        "exact",
+        "not_checked",
     ]
     assert answer["quotes"][3]["read"] == "abstract"
     assert "abstract" in answer["quotes"][4]["reason"]
@@ -138,7 +197,10 @@ async def test_a_paper_that_cannot_be_read_does_not_stop_the_others():
         patch("perspicacite.pipeline.download.retrieve_paper_content", read),
     ):
         raw = await mcp_server.verify_quotes(
-            [{"doi": "10.1/a", "quote": "We tested 24 mice."}, {"doi": "10.1/c", "quote": "We tested 24 mice."}]
+            [
+                {"doi": "10.1/a", "quote": "We tested 24 mice."},
+                {"doi": "10.1/c", "quote": "We tested 24 mice."},
+            ]
         )
     rows = json.loads(raw)["quotes"]
     assert [row["status"] for row in rows] == ["not_checked", "exact"]
