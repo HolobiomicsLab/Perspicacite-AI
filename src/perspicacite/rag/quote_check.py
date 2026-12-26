@@ -31,27 +31,26 @@ _TOKEN = re.compile(r"\d+(?:[.,]\d+)*|[^\W\d_]+|[<>=≤≥≈±%+]")
 _BROKEN_WORD = re.compile(r"(?<=[a-z])-\s*\n\s*(?=[a-z])")
 # "[12, 14]" is a reference, unless it is the interval announced just before.
 _NUMBERS_IN_BRACKETS = re.compile(
-    r"(\b(?:CIs?|CrIs?|IQRs?|HDI|intervals?)\b[\s:,=]{0,3})?"
-    r"\[\s*\d+(?:\s*[,;\u2013-]\s*\d+)*\s*\]"
+    r"(\b(?:CI|CrI|IQR|HDI|interval)s?\b[\s:,=]{0,3}\[\s*\d+\s*[,;\u2010\u2013-]\s*\d+\s*\])"
+    r"|\[\s*\d+(?:\s*[,;\u2010\u2013-]\s*\d+)*\s*\]"
 )
 # "[T]he": the writer changed a capital letter.
-_CHANGED_CAPITAL = re.compile(r"\[([^\W\d_])\](?=[a-z])")
+_CHANGED_CAPITAL = re.compile(r"(?<!\w)\[([^\W\d_])\](?=[a-z])")
 _BRACKETS = re.compile(r"\[[^\]]{1,60}\]")
 # A number, a charge or a molecule (M) in a bracket is not a remark of the writer.
-_MEASURE = re.compile(r"[\d+\u2212]|\bM\b")
+_MEASURE = re.compile(r"[\d+\u2212]|\bM\b(?!\.)")
 # With more brackets in one quote, all are kept or all are left out.
 _MAX_BRACKETS = 5
 
 # The minus sign of a number is certain ("-"), possible ("?") or absent ("").
-_DASH = re.compile(r"([-\u2013\u2212])(\s?)\.?$")
+_DASH = re.compile(r"([-\u2010\u2013\u2212])(\s?)\.?$")
 _COMPARED = re.compile(r"[=<>≤≥≈~(\[]\s?$")
-_POWER_OR_LIST = re.compile(r"(?:[,;:/^]\s?|\b10\s?|\d[eE]\s?)$")
+_POWER_OR_LIST = re.compile(r"(?:[,;:/^]\s?|(?<!\d)10\s?|\d[eE]\s?)$")
 _LITTLE_WORD = re.compile(
     r"\b(?:to|than|of|is|are|was|were|at|by|and|or|from|between|below|above|with)\s$"
 )
 _APART = re.compile(r"(?:^|\s)$")
 _UNIT_AFTER = re.compile(r"\s?[°%‰]")
-_UNIT_EXPONENTS = ("1", "2", "3")
 
 
 @dataclass
@@ -99,14 +98,19 @@ class _Reading:
 def _clean(text: str) -> str:
     text = unicodedata.normalize("NFKC", html.unescape(text)).replace("\u00ad", "")
     text = _CHANGED_CAPITAL.sub(r"\1", _BROKEN_WORD.sub("", text))
-    return _NUMBERS_IN_BRACKETS.sub(lambda found: found[0] if found[1] else " ", text)
+    return _NUMBERS_IN_BRACKETS.sub(lambda found: found[1] or " ", text)
 
 
 def _words(text: str, quoted: bool = False) -> _Words:
     """Return the comparable words of a cleaned text."""
     found = list(_TOKEN.finditer(text))
     signs = [_sign(text, *m.span(), quoted) if m.group()[0].isdigit() else "" for m in found]
-    return _Words(text, [m.group().casefold() for m in found], [m.span() for m in found], signs)
+    spans = [m.span() for m in found]
+    for n, sign in enumerate(signs):
+        if sign == "-":  # a passage that begins with a negative number shows its sign
+            begin, end = spans[n]
+            spans[n] = _DASH.search(text, max(0, begin - 3), begin).start(), end
+    return _Words(text, [m.group().casefold() for m in found], spans, signs)
 
 
 def _sign(text: str, begin: int, end: int, quoted: bool) -> str:
@@ -129,9 +133,9 @@ def _sign(text: str, begin: int, end: int, quoted: bool) -> str:
         return "-"
     if not _APART.search(before):  # "7.4-7.6", "min-1"
         return "?"
-    if quoted or not number.isdigit() or _UNIT_AFTER.match(text, end):
+    if quoted or minus or not number.isdigit() or _UNIT_AFTER.match(text, end):
         return "-"
-    return "-" if minus and number not in _UNIT_EXPONENTS else "?"
+    return "?"
 
 
 def _readings(part: str) -> list[_Reading]:

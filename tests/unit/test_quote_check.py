@@ -65,7 +65,13 @@ IONS = (
     "The slope of the control was \u22125 in both groups. "
     "The limit of detection was 2 \u00d7 10\u207b\u2075 M in plasma. "
     "The second correlation was lower (rho = \u2212\u20090.31) in older animals. "
-    "Patients with COVID -19 were left out of the analysis."
+    "Patients with COVID -19 were left out of the analysis. "
+    "The \u22121 nucleosome was found upstream of the gene. "
+    "The association was strong (P < 5x10\u22128) in both cohorts. "
+    "Cells were washed for 10\u201115 min in cold buffer. "
+    "The confidence intervals [14] were computed by resampling. "
+    "Levels of benzo[ a ]pyrene were low in all the samples. "
+    "It grows slowly in this medium at 37 degrees."
 )
 
 
@@ -87,6 +93,11 @@ IONS = (
         "Patients with COVID-19 were left out of the analysis",
         "[P]atients with COVID-19 were left out [our emphasis]",
         "Patients with COVID-19 were left out … [emphasis added]",
+        "The -1 nucleosome was found upstream of the gene",
+        "Cells were washed for 10-15 min in cold buffer",
+        "The confidence intervals were computed by resampling",
+        "Levels of benzo[a]pyrene were low in all the samples",
+        "It [M. tuberculosis] grows slowly in this medium",
     ],
 )
 def test_brackets_and_signs_of_the_authors_are_part_of_their_words(quote):
@@ -112,6 +123,8 @@ def test_brackets_and_signs_of_the_authors_are_part_of_their_words(quote):
         ("The limit of detection was 2 \u00d7 10^5 M in plasma", ("5", "-5")),
         ("The second correlation was lower (rho = 0.31) in older", ("0.31", "-0.31")),
         ("Patients with COVID -20 were left out of the analysis", ("-20", "19")),
+        ("The 1 nucleosome was found upstream of the gene", ("1", "-1")),
+        ("The association was strong (P < 5x10^8) in both cohorts", ("8", "-8")),
     ],
 )
 def test_another_ion_isotope_interval_or_sign_is_an_alteration(quote, difference):
@@ -125,6 +138,11 @@ def test_a_remark_is_refused_where_the_paper_has_its_own_bracket():
     text = "The rise of [Ca] after the stimulation of the cells was slow in all the wells."
     assert check_quote("[Na] after the stimulation of the cells was slow", text).status == "altered"
     assert check_quote("[Ca] after the stimulation of the cells was slow", text).status == "exact"
+
+
+def test_the_passage_shown_keeps_the_sign_of_its_first_number():
+    result = check_quote("80 \u00b0C until the last extraction", IONS)
+    assert result.source_text == "\u221280 \u00b0C until the last extraction"
 
 
 def test_the_place_with_the_right_sign_is_preferred():
