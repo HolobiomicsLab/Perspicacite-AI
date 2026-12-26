@@ -9,6 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Some models think before they answer, such as Mistral 5 and GPT-5, and their thoughts count in
+  the limit of the answer. The short calls of the server, for a query, a score or a list, could
+  come back empty: 800 tokens of thoughts and no word. A call cut before its first word is now
+  sent again with 4,096 more tokens, and the next calls to that model have this room at once. Where
+  the provider refuses more, the model is asked to think less. A model that does not think is
+  called as before.
+- `extract_parameters_from_passages`, `extract_failure_modes_from_passages` and
+  `extract_claims_from_passages` gave an empty list and `success` when the answer of the model
+  could not be read. They now say it. The first two read three passages per call instead of
+  eight, four calls at a time. They keep what is read within 80 s, and report the rest in
+  `warnings`; the limit used to end the call without a result. All three keep what precedes a cut
+  in the answer.
+
 ## [2.2.0] - 2026-12-26
 
 The question modes and the passage tools read what answers the question, wherever it stands in a
