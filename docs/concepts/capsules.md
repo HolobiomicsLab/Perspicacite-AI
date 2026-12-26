@@ -27,7 +27,7 @@ data/capsules/<paper_id>/          # 10.1038__s41586-023-06924-6 for a DOI
 
 - The figures come from the PDF. A paper read from its XML, or known by its abstract, has none.
 - A figure is found from its legend, such as "Figure 2." or "Scheme 1", and cut out of the page with
-  its axes and all its panels. On 546 PDFs of papers, 85 % of the figures that the texts cite were
+  its axes and all its panels. On 546 PDFs of papers, 86 % of the figures that the texts cite were
   found. Those of manuscripts that give the drawings apart from the legends are missed.
 - The text is that of the import. Without it, it is read in the PDF, then in the knowledge base.
 

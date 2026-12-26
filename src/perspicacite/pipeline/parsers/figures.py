@@ -23,14 +23,17 @@ logger = get_logger("perspicacite.pipeline.parsers.figures")
 
 _LABEL = re.compile(
     r"(?P<kind>(?:(?:supplementary|supplemental|suppl?\.|extended\s+data)\s+)?"
-    r"(?:fig(?:ure)?s?\.?|schemes?))\s*(?P<number>S?\d{1,3})(?P<panel>[a-z]?)(?![\w-])",
+    r"(?:fig(?:ure)?s?\.?|schemes?))\s*(?P<number>[A-Z]?\d{1,3})(?P<panel>[a-z]?)(?!\w)",
     re.IGNORECASE,
 )
 # "Figs. 2 and 3", "Figures 1a, 2-4".
 _NEXT_NUMBER = re.compile(
-    r"[a-z]?\s*(?:,|and|&|to|[-\u2013])\s*(S?\d{1,3})(?=[a-z]?(?!\w))", re.IGNORECASE
+    r"[a-z]?\s*(?:,|and|&|(?P<range>to|[-\u2013]))\s*(?P<number>[A-Z]?\d{1,3})(?=[a-z]?(?!\w))",
+    re.IGNORECASE,
 )
+_LONGEST_RANGE = 20
 _AFTER_LABEL = re.compile(r"$|[.:|\u2013\u2014-]\s*(?!\d)|\)\s+(?=[A-Z])|[A-Z(\[]")
+_HAS_WORDS = re.compile(r"\d[^\W\d]?\W+\w{2,}")  # more than "Figure 1" or "Figure 1a"
 _LINE_NUMBER = re.compile(r"^\d{1,4}\s+(?=\D)")
 _WORD = re.compile(r"[^\W\d_]{3,}")
 
@@ -152,12 +155,16 @@ def figure_labels_in(text: str) -> list[str]:
     """Return the labels of the figures that a text mentions, without repetition."""
     labels = []
     for found in _LABEL.finditer(text):
-        labels.append(_name(found["kind"], found["number"]))
-        after = found.end("number")
+        numbers, after = [found["number"]], found.end("number")
         several = found["kind"].rstrip(".").lower().endswith("s")
         while several and (further := _NEXT_NUMBER.match(text, after)):
-            labels.append(_name(found["kind"], further[1]))
-            after = further.end(1)
+            first, last = numbers[-1], further["number"]
+            if further["range"] and first.isdigit() and last.isdigit():
+                between = range(int(first) + 1, min(int(last), int(first) + _LONGEST_RANGE))
+                numbers += map(str, between)
+            numbers.append(last)
+            after = further.end("number")
+        labels += [_name(found["kind"], number) for number in numbers]
     return list(dict.fromkeys(labels))
 
 
@@ -179,17 +186,19 @@ def extract_figures(pdf_path: Path) -> list[RawFigure]:
             try:
                 for number in range(len(pdf)):
                     for label, legend, box in _figures_on(pdf[number]):
-                        # Manuscripts often give the legends on a page and the drawings on others.
                         legends[label] = max(legends.get(label, ""), legend, key=len)
                         if box and label not in figures:
                             index = 1 + sum(f.record.page == number + 1 for f in figures.values())
                             figures[label] = _cut_out(pdf[number], box, pdf_path, number + 1, index)
+                            figures[label].record.caption = legend
             finally:
                 pdf.close()
     except (pypdfium2.PdfiumError, OSError) as exc:
         logger.warning("figures_not_read", file=pdf_path.name, error=str(exc))
     for label, figure in figures.items():
-        figure.record.caption = legends[label]
+        if not _HAS_WORDS.search(figure.record.caption):
+            # Manuscripts often give the legends on a page and the drawings on others.
+            figure.record.caption = legends[label]
         figure.record.figure_number = label.rsplit(" ", 1)[1]
     return list(figures.values())
 

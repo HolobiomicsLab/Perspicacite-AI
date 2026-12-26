@@ -25,7 +25,7 @@ _THUMBNAIL_MAX_BYTES = 200_000
 _WORD = re.compile(r"[^\W\d_]{4,}")
 
 
-def _figure_ref(paper_id: str, record: dict[str, Any]) -> FigureRef:
+def _figure_ref(paper_id: str, record: dict[str, Any], title: str | None = None) -> FigureRef:
     figure_id, caption = figure_id_for(record), record.get("caption") or ""
     number = record.get("figure_number")
     return FigureRef(
@@ -34,6 +34,7 @@ def _figure_ref(paper_id: str, record: dict[str, Any]) -> FigureRef:
         label=figure_label(caption) or (f"Figure {number}" if number else None),
         caption=caption or None,
         page=record.get("page"),
+        paper_title=title,
         image_url=f"/api/capsule/{quote(paper_id, safe='')}/figure/{figure_id}",
     )
 
@@ -52,15 +53,11 @@ def figures_to_show(
         records = load_capsule_figures(
             capsule_dir_for_paper_id(paper_id, capsule_root=capsule_root)
         )
-        known = {ref.label: ref for ref in (_figure_ref(paper_id, record) for record in records)}
-        if known:
-            mentioned = figure_labels_in(text_to_read(paper, max_chars))
+        if records:
             title = paper.get("title")
-            figures += [
-                known[label].model_copy(update={"paper_title": title})
-                for label in mentioned
-                if label in known
-            ]
+            refs = [_figure_ref(paper_id, record, title) for record in records]
+            mentioned = figure_labels_in(text_to_read(paper, max_chars))
+            figures += [ref for label in mentioned for ref in refs if ref.label == label]
     asked = set(_WORD.findall(question.lower()))
     figures.sort(key=lambda ref: -len(asked & set(_WORD.findall((ref.caption or "").lower()))))
     return figures[:limit]
@@ -84,9 +81,13 @@ def figure_events(
 
 
 def _load_thumbnail_b64(image: Path) -> str | None:
-    if not image.is_file() or image.stat().st_size > _THUMBNAIL_MAX_BYTES:
+    try:
+        content = image.read_bytes()
+    except OSError:
         return None
-    return base64.b64encode(image.read_bytes()).decode("ascii")
+    return (
+        base64.b64encode(content).decode("ascii") if len(content) < _THUMBNAIL_MAX_BYTES else None
+    )
 
 
 def collect_figure_refs(chunks: Iterable[DocumentChunk], *, capsule_root: Path) -> list[FigureRef]:

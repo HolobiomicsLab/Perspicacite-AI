@@ -72,6 +72,10 @@ def test_a_drawing_is_cut_out_with_its_labels_and_its_legend(tmp_path: Path) -> 
     assert 625 < top < 640, "the text above is not"
     image = Image.open(io.BytesIO(figure.image_bytes))
     assert image.size == (record.width_px, record.height_px) and image.width > 600
+    name_of_the_axis = image.convert("L").crop(
+        (0, image.height - 25, image.width, image.height - 8)
+    )
+    assert min(name_of_the_axis.getdata()) < 128, "the texts of the figure are drawn"
 
 
 def test_a_legend_can_be_on_another_page_than_its_drawing(tmp_path: Path) -> None:
@@ -82,6 +86,16 @@ def test_a_legend_can_be_on_another_page_than_its_drawing(tmp_path: Path) -> Non
 
     assert figure.record.page == 2
     assert figure.record.caption.endswith("twelve hours in the dark")
+
+
+def test_a_drawing_keeps_its_own_legend_when_a_supplement_numbers_again(tmp_path: Path) -> None:
+    supplement = _page(
+        (72, 700, "Figure 1. Another figure of the supplement, with a longer legend")
+    )
+
+    [figure] = extract_figures(_pdf(tmp_path / "paper.pdf", _article_page(), supplement))
+
+    assert figure.record.caption.startswith(LEGEND)
 
 
 def test_a_page_without_a_drawing_or_a_damaged_file_has_no_figure(tmp_path: Path) -> None:
@@ -104,6 +118,7 @@ def test_a_page_without_a_drawing_or_a_damaged_file_has_no_figure(tmp_path: Path
         ("209 Supplementary Figure 4: Growth", "Figure S4"),
         ("Extended Data Fig. 7 | Growth", "Extended Data Figure 7"),
         ("Scheme 1", "Scheme 1"),
+        ("Figure A1. Growth", "Figure A1"),
         ("Figure 2 shows that", None),
         ("Figure 2.1 shows that", None),
         ("Fig. 6). This highlights", None),
@@ -121,6 +136,7 @@ def test_the_mentions_of_a_text_are_named_as_the_legends() -> None:
     named = ["Figure 2", "Figure 3", "Figure 4", "Figure 5", "Figure 7", "Figure S2", "Scheme 1"]
     assert figure_labels_in(text) == named
     assert figure_labels_in("Fig. 9 and 12 samples") == ["Figure 9"]
+    assert figure_labels_in("Figs. 2-4") == ["Figure 2", "Figure 3", "Figure 4"]
 
 
 def test_parse_figure_number_basic() -> None:
