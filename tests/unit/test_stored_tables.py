@@ -2,7 +2,7 @@
 
 import pytest
 
-from perspicacite.rag.reading import PIECE_WORDS, START_CHARS, _best_pieces, text_to_read
+from perspicacite.rag.reading import PIECE_WORDS, START_CHARS, _best_pieces, _cut, text_to_read
 from perspicacite.rag.stored_tables import context_of, find_tables, with_whole_rows
 
 PROSE = "Seven words stand in this one sentence. " * 40
@@ -32,7 +32,7 @@ def test_the_head_of_a_table_is_its_caption_and_all_its_headings():
 
 def test_a_value_is_read_with_its_row_its_group_and_its_headings():
     paper = {"full_text": TEXT}
-    paper["best_passages"] = _best_pieces(TEXT, "uptake of s237", [(0, len(TEXT))])
+    paper["best_passages"] = _best_pieces(_cut(TEXT, [(0, len(TEXT))]), "uptake of s237")
 
     read = text_to_read(paper, START_CHARS + 2500)
 
@@ -42,7 +42,7 @@ def test_a_value_is_read_with_its_row_its_group_and_its_headings():
 
 def test_no_row_is_cut():
     (table,) = find_tables(TEXT)
-    pieces = _best_pieces(TEXT, "uptake", [(0, len(TEXT))])
+    pieces = _best_pieces(_cut(TEXT, [(0, len(TEXT))]), "uptake")
     borders = {table.head[0], table.head[1], *(end for _, end in table.rows)}
     inside = [n for piece in pieces for n in piece if table.head[0] < n < table.end]
 
@@ -144,7 +144,7 @@ def test_a_list_under_a_label_is_a_table_of_one_column():
 
 
 def test_a_text_without_tables_is_cut_as_before():
-    pieces = sorted(_best_pieces(PROSE, "sentence", [(0, len(PROSE))]))
+    pieces = sorted(_best_pieces(_cut(PROSE, [(0, len(PROSE))]), "sentence"))
 
     assert find_tables(PROSE) == []
     assert all(PROSE[:end].endswith(".") for _, end in pieces[:-1])
@@ -226,7 +226,7 @@ def test_no_row_is_read_when_the_room_ends_in_its_headings():
     caption = "Table 2. " + "Uptake of the compound by each cell line in three wells " * 8
     rows = " ".join(f"s{n:02d} | {n}.11 | {n}.22 ||" for n in range(60))
     text = f"{PROSE}{PROSE}{caption}| 1 h (nM) | 24 h (nM) || {rows}"
-    best = _best_pieces(text, "s50 s51", [(2 * len(PROSE), len(text))])
+    best = _best_pieces(_cut(text, [(2 * len(PROSE), len(text))]), "s50 s51")
 
     for room in range(20, 700, 40):
         read = text_to_read({"full_text": text, "best_passages": best}, START_CHARS + room)

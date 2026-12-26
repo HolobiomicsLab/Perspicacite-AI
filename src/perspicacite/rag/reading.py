@@ -4,7 +4,7 @@ A paper of a knowledge base runs to 40,000 characters and more, and a prompt
 holds a share of it. The start says what the paper is about. What answers the
 question is often further, in the passages that made the search keep the paper.
 A passage runs to a thousand words, and a prompt holds two of them. So the paper is
-read in short pieces, those of the best passages that share words with the question.
+read in short pieces, those closest to the question by their words and by their vectors.
 A piece cut out of a table is read with the caption and the column headings of the table.
 
 Everything is cut out of the paper's ``full_text``, so nothing is read twice and
@@ -13,10 +13,12 @@ the checks that compare an answer with ``full_text`` see all the model has read.
 
 from __future__ import annotations
 
+import asyncio
 import re
 import unicodedata
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
+import numpy as np
 from rank_bm25 import BM25Okapi
 
 from perspicacite.logging import get_logger
@@ -66,6 +68,15 @@ _COMMON_WORDS = re.compile(
 )
 
 
+class _Cut(NamedTuple):
+    """The short pieces of the passages found in a paper."""
+
+    pieces: list[Span]
+    contexts: list[list[Span]]  # the caption and the headings that a part of a table needs
+    texts: list[str]  # each piece, after its context
+    passages: list[int]  # the rank of the passage each piece comes from
+
+
 async def add_best_passages(
     papers: list[dict[str, Any]],
     query: str,
@@ -76,7 +87,8 @@ async def add_best_passages(
 ) -> None:
     """Put in each paper's ``best_passages`` where those that answer ``query`` stand.
 
-    A failure is logged and leaves the start of the paper to read.
+    The vectors of the pieces are computed on the first reading of a paper, then kept in the
+    embedding cache. A failure is logged and leaves the start of the paper to read.
     """
     long = [paper for paper in papers if len(paper.get("full_text") or "") > START_CHARS]
     if not long:
@@ -86,6 +98,7 @@ async def add_best_passages(
     except Exception as error:
         logger.warning("best_passages_query_failed", error=str(error))
         return
+    cuts = []
     for paper in long:
         hits: list[Any] = []
         for collection in dict.fromkeys(collections):
@@ -93,7 +106,13 @@ async def add_best_passages(
         hits.sort(key=lambda hit: hit.score, reverse=True)
         stored = _stored_passages(paper)
         spans = [_locate(hit.chunk, paper["full_text"], stored) for hit in hits]
-        paper["best_passages"] = _best_pieces(paper["full_text"], query, list(filter(None, spans)))
+        cuts.append(_cut(paper["full_text"], list(filter(None, spans))))
+    # One call per paper, all together: a remote service takes its texts by 32.
+    ranks = await asyncio.gather(
+        *(_ranks_by_vector(cut.texts, embedding, embedding_provider) for cut in cuts)
+    )
+    for paper, cut, near in zip(long, cuts, ranks, strict=True):
+        paper["best_passages"] = _best_pieces(cut, query, near)
 
 
 async def _search_paper(
@@ -143,38 +162,67 @@ def _locate(chunk: Any, full_text: str, stored: dict[tuple[Any, Any], Span]) -> 
     return max(0, begin - (len(found) - len(kept))), end
 
 
-def _best_pieces(full_text: str, query: str, passages: list[Span]) -> list[Span]:
-    """Cut the passages found in a paper in short pieces, those that answer ``query`` first.
-
-    Two orders are merged: the words a piece shares with the question, and the rank of the
-    passage it comes from. The second one still works when the question uses other words
-    than the paper, or another language. A piece of a table comes after the caption and the
-    headings that it needs.
-    """
+def _cut(full_text: str, passages: list[Span]) -> _Cut:
+    """Cut the passages found in a paper, best first, in short pieces."""
     tables = find_tables(full_text)
     passages = [with_whole_rows(passage, tables) for passage in passages]
     pieces = [piece for run in _merged(passages) for piece in _pieces(full_text, *run, tables)]
-    if not pieces:
-        return []
     contexts = [context_of(begin, full_text, tables) for begin, _ in pieces]
     texts = [
         " ".join(full_text[slice(*span)] for span in [*context, piece])
         for context, piece in zip(contexts, pieces, strict=True)
     ]
-    index = BM25Okapi([_stems(text) or [""] for text in texts])
+    origins = [
+        next(n for n, (begin, end) in enumerate(passages) if begin <= sum(piece) / 2 <= end)
+        for piece in pieces
+    ]
+    return _Cut(pieces, contexts, texts, origins)
+
+
+async def _ranks_by_vector(
+    texts: list[str], question: list[float], embedding_provider: Any
+) -> list[int] | None:
+    """Rank texts by the likeness of their vectors with the question, None without vectors.
+
+    A remote service that fails gives way to a local model. Its vectors have another length
+    than the one of the question, and cannot be compared with it.
+    """
+    if not texts:
+        return None
+    try:
+        vectors = np.asarray(await embedding_provider.embed(texts), dtype=float)
+        likeness = vectors @ np.asarray(question, dtype=float) / np.linalg.norm(vectors, axis=1)
+    except Exception as error:
+        logger.warning("piece_vectors_failed", error=str(error))
+        return None
+    ranks = np.empty(len(texts), dtype=int)
+    ranks[np.argsort(-likeness, kind="stable")] = np.arange(len(texts))
+    return ranks.tolist()
+
+
+def _best_pieces(cut: _Cut, query: str, near: list[int] | None = None) -> list[Span]:
+    """Return the pieces of a paper, those that answer ``query`` first.
+
+    Two orders are merged: the words a piece shares with the question, and ``near``, its rank
+    by vectors. The second one still works when the question uses other words than the paper,
+    or another language. Without vectors, the rank of the passage it comes from stands in.
+    A piece of a table comes after the caption and the headings that it needs.
+    """
+    if not cut.pieces:
+        return []
+    index = BM25Okapi([_stems(text) or [""] for text in cut.texts])
     scores = [max(score, 0) for score in index.get_scores(_stems(query))]
     levels = sorted(set(scores), reverse=True)
+    near = near or [PIECES_PER_PASSAGE * passage for passage in cut.passages]
 
     def closeness(position: int) -> float:
-        middle = sum(pieces[position]) / 2
-        passage = next(n for n, (begin, end) in enumerate(passages) if begin <= middle <= end)
-        close = 1 / (RANK_OFFSET + PIECES_PER_PASSAGE * passage)
+        close = 1 / (RANK_OFFSET + near[position])
         if scores[position]:
             close += 1 / (RANK_OFFSET + levels.index(scores[position]))
         return close
 
-    order = sorted(range(len(pieces)), key=closeness, reverse=True)
-    return [span for n in order for span in [*contexts[n], pieces[n]]]
+    order = sorted(range(len(cut.pieces)), key=closeness, reverse=True)
+    return [span for n in order for span in [*cut.contexts[n], cut.pieces[n]]]
 
 
 def _merged(spans: list[Span]) -> list[Span]:

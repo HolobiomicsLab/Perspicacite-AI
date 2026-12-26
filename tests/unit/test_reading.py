@@ -22,9 +22,11 @@ from perspicacite.rag.reading import (
     RECORD_CHARS,
     START_CHARS,
     _best_pieces,
+    _cut,
     _locate,
     _pieces,
     _stems,
+    add_best_passages,
     text_to_read,
 )
 from perspicacite.retrieval.multi_kb import MultiKBRetriever
@@ -183,6 +185,60 @@ async def test_a_question_without_a_word_of_the_paper_is_answered_from_the_best_
     assert ANSWER in await shown(store, "x", query="Combien ?")
 
 
+class _Meaning(_Embedder):
+    """Vectors that know that a sentence on the harvest answers a question on the yield."""
+
+    def __init__(self, size: int = 2) -> None:
+        self.size, self.calls = size, []
+
+    async def embed_query(self, texts):
+        return [[1.0, 0.0] for _ in texts]
+
+    async def embed(self, texts):
+        self.calls.append(texts)
+        return [([1.0, 0.1] if ANSWER in text else [0.1, 1.0])[: self.size] for text in texts]
+
+
+def _long_paper(name: str = "10.1/a") -> list[RetrievedChunk]:
+    """A paper whose answer stands in the passage that ranks last, far from its start."""
+    body = [_hit(n + 1, _words(f"body{n}", 900), 0.9 - n / 100, paper=name) for n in range(6)]
+    return [*body, _hit(9, _words("tail", 450) + ". " + ANSWER, 0.01, paper=name)]
+
+
+async def _read(embedder: _Embedder, *names: str, query: str = "harvest") -> list[str]:
+    hits = [hit for name in names for hit in _long_paper(name)]
+    papers = [
+        {"paper_id": name, "full_text": " ".join(h.chunk.text for h in _long_paper(name))}
+        for name in names
+    ]
+    await add_best_passages(
+        papers,
+        query,
+        collections=[chroma_collection_name_for_kb("x")],
+        vector_store=_Store(x=hits),
+        embedding_provider=embedder,
+    )
+    return [text_to_read(paper, 8000) for paper in papers]
+
+
+async def test_a_piece_close_by_its_meaning_is_read_from_the_passage_that_ranks_last():
+    """No word in common: the rank of the passage alone left the answer out."""
+    embedder = _Meaning()
+
+    assert all(ANSWER in text for text in await _read(embedder, "10.1/a", "10.1/b"))
+    assert len(embedder.calls) == 2  # one call per paper
+
+
+@pytest.mark.parametrize("embedder", [_Embedder(), _Meaning(size=1)])
+async def test_without_comparable_vectors_the_passages_give_the_order(embedder):
+    """The service is down, or a local model with shorter vectors took its place."""
+    (text,) = await _read(embedder, "10.1/a")
+
+    assert "body0-0" in text
+    assert ANSWER not in text
+    assert ANSWER in (await _read(embedder, "10.1/a", query="yield"))[0]
+
+
 def test_a_piece_ends_with_a_sentence_and_a_long_table_is_cut_all_the_same():
     text = "Seven words stand in this one sentence. " * 100 + "cell " * 1000
     pieces = [text[begin:end] for begin, end in _pieces(text, 0, len(text), [])]
@@ -203,7 +259,7 @@ def test_a_text_without_a_known_word_keeps_the_order_of_its_passages(words, quer
     text = words * 1500
     first, second = (4000, 6000), (0, 2000)
 
-    pieces = _best_pieces(text, query, [first, second])
+    pieces = _best_pieces(_cut(text, [first, second]), query)
 
     assert pieces[0][0] == first[0]
     assert sorted(pieces)[0][0] == second[0]
