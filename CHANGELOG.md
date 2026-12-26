@@ -57,6 +57,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - On the web page, the card of a knowledge base shows its new numbers after an import.
 - The RIS and CSL exports list every author. They wrote the whole list as one name. In BibTeX, `&`,
   `_`, `#` and `$` are escaped, and two papers of the same author and year get different keys.
+- An author whose name came as `Lopez, R.` is one author. Such names were joined with commas, and
+  exports made two authors of each. New papers hold `R. Lopez`; older ones are read correctly.
 - `export-kb --with-supplementary` copies the files. It looked for them in a folder that never exists.
 
 ## [2.2.0] - 2026-12-26

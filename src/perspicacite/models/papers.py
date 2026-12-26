@@ -76,6 +76,12 @@ class Author(BaseModel):
     def __str__(self) -> str:
         return self.name
 
+    @property
+    def given_first(self) -> str:
+        """The name as ``Given Family``: a knowledge base joins names with commas."""
+        family, *suffix, given = ["", *self.name.split(",")][-3:]
+        return " ".join(" ".join((given, family, *suffix)).split())
+
 
 class Paper(BaseModel):
     """Canonical paper representation used across the entire system."""

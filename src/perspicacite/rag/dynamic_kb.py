@@ -181,16 +181,15 @@ class DynamicKnowledgeBase:
 
         chunks: list[DocumentChunk] = []
 
+        authors_str = ", ".join(author.given_first for author in paper.authors) or None
+
         # Create metadata chunk (header only — the abstract is embedded as its
         # own chunk below, so passage similarity matches clean prose, not the
         # metadata envelope).
         metadata_text = f"""Title: {paper.title}
-Authors: {', '.join(str(a) for a in paper.authors)}
+Authors: {authors_str or ''}
 Year: {paper.year or 'Unknown'}
 DOI: {paper.doi or 'Unknown'}"""
-
-        # Format authors as comma-separated string for metadata
-        authors_str = ", ".join(str(a) for a in paper.authors) if paper.authors else None
 
         paper_content_type = getattr(paper, "content_type", None)
         paper_license = getattr(paper, "license", None)

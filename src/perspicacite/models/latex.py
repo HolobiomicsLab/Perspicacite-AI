@@ -33,7 +33,10 @@ _ESCAPED = re.compile(r"\\([&%$#_])")
 _FORMULA = re.compile(r"(?<!\\)\$(?=\S)([^$]*?)(?<=[^\s\\])\$(?!\d)")
 # An unbreakable space. Between two figures, the sign more often gives a range.
 _TIE = re.compile(r"(?<=[^\s\d])~(?=\S)|(?<=\d)~(?=[^\s\d])")
-_TAG = re.compile(r"</?(?:i|b|em|strong|sub|sup|scp)>", re.IGNORECASE)
+_TAG = re.compile(
+    r"</?(?:i|b|u|em|strong|small|span|sub|sup|scp|(?:mml|jats):[\w-]+)(?:\s[^<>]*=[^<>]*)?/?>",
+    re.IGNORECASE,
+)
 
 # Commands that the table of bibtexparser lacks.
 _MORE_COMMANDS = {

@@ -74,9 +74,9 @@ def _bibtex_citation_key(paper: dict[str, Any]) -> str:
     if paper.get("citation_key"):
         return str(paper["citation_key"])
     authors = _authors(paper.get("authors"))
-    year = paper.get("year") or ""
-    if authors and year:
-        key = f"{authors[0]['family']}{year}"
+    family = authors[0].get("family") if authors else ""
+    if family and paper.get("year"):
+        key = f"{family}{paper['year']}"
     elif paper.get("doi"):
         key = _sanitize_doi(str(paper["doi"]))
     else:
@@ -126,9 +126,24 @@ def _authors(authors: Any) -> list[dict[str, str]]:
     joined by ``and``, and dicts with ``family`` or ``given`` are read too.
     """
     if isinstance(authors, str):
-        authors = authors.split(" and " if " and " in authors else ",")
+        authors = authors.split(" and ") if " and " in authors else _split_names(authors)
     parts = [_name_parts(a.strip()) if isinstance(a, str) else a for a in authors or []]
     return [part for part in parts if part.get("family") or part.get("given")]
+
+
+def _split_names(names: str) -> list[str]:
+    """Split names joined by commas, some of which older versions wrote ``Family, Given``."""
+    parts = [part.strip() for part in names.split(",") if re.search(r"\w", part)]
+    families_first = len(parts) % 2 == 0 and not any(" " in family for family in parts[::2])
+    split: list[str] = []
+    while parts:
+        name = parts.pop(0)
+        given = parts[0] if parts else ""
+        is_given = re.fullmatch(r"(?:\w\.[ -]?)+", given) or (
+            given and " " not in name and (families_first or " " not in given)
+        )
+        split.append(f"{name}, {parts.pop(0)}" if is_given else name)
+    return split
 
 
 def _family_first(author: dict[str, str]) -> str:

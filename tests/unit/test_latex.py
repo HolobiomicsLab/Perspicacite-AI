@@ -23,6 +23,8 @@ from perspicacite.models.latex import bibtex_names, latex_to_text
         (r"Fig.~3 of ~100, 5~mm, 100~200", "Fig. 3 of ~100, 5 mm, 100~200"),
         ("pages 1--9 --- end", "pages 1–9 — end"),
         ("<sup>13</sup>C of <i>Crocus</i> &amp; more", "13C of Crocus & more"),
+        ('<span class="x">a</span> <mml:math xmlns:mml="m"><mml:mi>b</mml:mi></mml:math>', "a b"),
+        ("if a<b and c>d then i <j> k", "if a<b and c>d then i <j> k"),
         ("a title\n   on two lines", "a title on two lines"),
         ("p < 0.05, q > 3, $5 and $10, a_b, 100%", "p < 0.05, q > 3, $5 and $10, a_b, 100%"),
     ],

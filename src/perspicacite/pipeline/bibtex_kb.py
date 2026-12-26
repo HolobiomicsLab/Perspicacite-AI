@@ -40,7 +40,8 @@ def sanitize_kb_display_name(name: str) -> str:
 def normalize_bibtex_doi(doi: str | None) -> str | None:
     """Return a bare DOI from the ``doi`` field of an entry, which may hold an address or LaTeX."""
     bare = re.sub(r"[{}\\\s]", "", doi or "")
-    return re.sub(r"^(?:https?://(?:dx\.)?doi\.org/|doi:)+", "", bare, flags=re.IGNORECASE) or None
+    bare = re.sub(r"^(?:https?://(?:dx\.)?doi\.org/|doi:)+", "", bare, flags=re.IGNORECASE)
+    return bare.rstrip(".,;") or None
 
 
 _ARXIV_NUMBER = r"(\d{4}\.\d{4,5}|[a-z-]+(?:\.[A-Z]{2})?/\d{7})"
@@ -53,7 +54,7 @@ def doi_of_entry(entry: dict[str, Any]) -> str | None:
     fields = ("url", "howpublished", "note", "journal")
     places = " ".join(str(entry.get(field) or "") for field in fields)
     if address := re.search(r"doi\.org/(10\.\d{4,9}/[^\s{}]+)", places):
-        return normalize_bibtex_doi(address[1].rstrip(".,;)"))
+        return normalize_bibtex_doi(address[1].rstrip(")"))
     eprint = str(entry.get("eprint") or "").strip()
     number = re.match(rf"(?:arxiv:)?{_ARXIV_NUMBER}", eprint, re.IGNORECASE) or re.search(
         rf"arxiv(?:\.org/(?:abs|pdf)/|:\s*){_ARXIV_NUMBER}", places, re.IGNORECASE
@@ -98,7 +99,9 @@ def read_entries(text: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]
             written = re.search(rf"\b{re.escape(name)}\b", text, re.IGNORECASE)
             names[name] = written[0] if written else name
     read = {entry["ID"] for entry in entries}
-    listed = re.findall(r"^[ \t]*@(\w+)\s*[{(]\s*([^\s,{}()=]+)\s*,", text, re.MULTILINE)
+    listed = re.findall(
+        r"^[ \t]*@(\w+)\s*[{(]\s*([^\s,{}()=]+)\s*(?:,|\s\w+\s*=)", text, re.MULTILINE
+    )
     unread = [
         {"key": key, "title": None, "reason": "not readable: a comma, quote or brace is missing"}
         for kind, key in listed

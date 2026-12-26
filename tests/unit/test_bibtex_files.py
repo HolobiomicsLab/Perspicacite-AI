@@ -21,6 +21,7 @@ FILE = r"""
 @article{undefined, title = {An undefined name}, journal = JACS, year = {2001}, doi = {10.1/nothing}}
 @online{page, title = {A page}, url = {https://example.org}, abstract = {It has an abstract.}}
 @article{comma, title = {A comma is missing} year = {2020}}
+@article{keyonly title = {No comma after the key}, year = {2020}}
 @article{nodoi, title = {No {DOI} here}, author = {Doe, Jane}}
 @misc{untitled, author = {Doe, Jane}}
 """
@@ -37,6 +38,7 @@ def test_every_type_is_read_and_an_undefined_name_stays_text() -> None:
     ]
     assert [(entry["key"], entry["reason"].split(":")[0]) for entry in left_out] == [
         ("comma", "not readable"),
+        ("keyonly", "not readable"),
         ("untitled", "missing title"),
     ]
 
@@ -53,7 +55,7 @@ def test_the_id_of_a_paper_without_doi_does_not_depend_on_the_conversion() -> No
     ("fields", "doi"),
     [
         ({"doi": r"10.1002/a\_b"}, "10.1002/a_b"),
-        ({"doi": "doi:10.1/X"}, "10.1/X"),
+        ({"doi": "doi:10.1/X."}, "10.1/X"),
         ({"url": "https://doi.org/10.1021/acs.x"}, "10.1021/acs.x"),
         ({"eprint": "2305.14259", "archiveprefix": "arXiv"}, "10.48550/arXiv.2305.14259"),
         ({"journal": "arXiv preprint arXiv:2305.14259"}, "10.48550/arXiv.2305.14259"),
@@ -115,6 +117,7 @@ async def test_import_keeps_abstracts_and_names_what_is_left_out(
     assert report["papers"] == 3
     assert [entry["title"] or entry["key"] for entry in report["left_out"]] == [
         "comma",
+        "keyonly",
         "untitled",
         "An undefined name",
         "No DOI here",
