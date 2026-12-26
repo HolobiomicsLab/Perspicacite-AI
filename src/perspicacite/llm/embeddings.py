@@ -439,13 +439,14 @@ class SentenceTransformerEmbeddingProvider:
         """
         model = self._get_model()
         limit = getattr(model, "max_seq_length", None)
-        if not limit or len(text) <= limit or not getattr(model.tokenizer, "is_fast", False):
+        if not limit or not getattr(model.tokenizer, "is_fast", False):
             return [text], [1]
-        tokenizer = model.tokenizer
-        places = tokenizer(
+        size = limit - model.tokenizer.num_special_tokens_to_add()
+        if len(text) <= size:  # a token has at least one character
+            return [text], [1]
+        places = model.tokenizer(
             text, add_special_tokens=False, return_offsets_mapping=True, verbose=False
         )["offset_mapping"]
-        size = limit - tokenizer.num_special_tokens_to_add()
         parts = [places[start : start + size] for start in range(0, len(places), size)]
         return [text[part[0][0] : part[-1][1]] for part in parts], [len(part) for part in parts]
 
