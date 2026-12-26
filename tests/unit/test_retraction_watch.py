@@ -322,16 +322,28 @@ def test_search_results_carry_the_notice_wherever_the_doi_is(known):
     assert rw.flag_results(SimpleNamespace(), [{"doi": "10.1234/a"}]) == [{"doi": "10.1234/a"}]
 
 
-async def test_a_search_over_several_kbs_carries_the_notice(known, monkeypatch):
+@pytest.mark.parametrize(
+    "doi, enabled, held, match",
+    [
+        ("10.1234/a", True, True, "doi"),
+        ("10.1234/other", True, True, "title"),  # same title, another DOI: to be checked
+        ("10.1234/a", False, True, None),
+        ("10.1234/a", True, False, None),  # the list was never downloaded
+    ],
+)
+async def test_a_search_over_several_kbs_carries_the_notice(
+    doi, enabled, held, match, known, monkeypatch
+):
     from perspicacite.mcp import server
     from perspicacite.retrieval import multi_kb
 
     listed = known(row("Retraction", "2/6/2010"))
+    path = listed.path if held else listed.path.with_name("absent.sqlite")
     hits = [
-        {"paper_id": doi, "text": "t", "metadata": {"doi": doi, "title": title}, "kb_name": "x"}
-        for doi, title in (("10.1234/a", LONG), ("10.1234/clean", "A sound paper"))
+        {"paper_id": key, "text": "t", "metadata": {"doi": key, "title": title}, "kb_name": kb}
+        for key, title, kb in ((doi, LONG, "x"), ("10.1234/clean", "A sound paper", "y"))
     ]
-    settings = SimpleNamespace(enabled=True, path=listed.path, max_age_days=99)
+    settings = SimpleNamespace(enabled=enabled, path=path, max_age_days=99)
     metas = SimpleNamespace(get_kb_metadata=AsyncMock(return_value=SimpleNamespace(name="x")))
     state = SimpleNamespace(
         initialized=True,
@@ -340,6 +352,7 @@ async def test_a_search_over_several_kbs_carries_the_notice(known, monkeypatch):
         vector_store=None,
         embedding_provider=None,
     )
+    monkeypatch.setattr(rw.RetractionList, "refresh_in_background", lambda self: None)
     monkeypatch.setattr(server, "mcp_state", state)
     monkeypatch.setattr(server, "provider_for_kb", lambda *_: None)
     monkeypatch.setattr(multi_kb, "check_embedding_compat", lambda _: None)
@@ -347,4 +360,9 @@ async def test_a_search_over_several_kbs_carries_the_notice(known, monkeypatch):
 
     found = json.loads(await server.search_knowledge_base(query="q", kb_names=["x", "y"]))
 
-    assert ["retraction" in result for result in found["results"]] == [True, False]
+    first, second = found["results"]
+    assert [first["doi"], first["kb_name"], second["kb_name"]] == [doi, "x", "y"]
+    assert "retraction" not in second
+    notice = first.get("retraction", {})
+    assert notice.get("match") == match
+    assert notice.get("notice_doi") == ("10.1234/notice" if match else None)

@@ -222,6 +222,11 @@ and per query choose only the *KB*, the *mode*, and these *retrieval knobs*.
   `usage` (tokens/cost), `attempts` (passage-retrieval tries), and
   `query_rephrasings` / `refined_query`. Use these to see whether a retry fired
   or the query was rewritten.
+- A result with a `retraction` field was retracted or is under an expression of
+  concern. Say so where you cite it, with its notice
+  (`https://doi.org/<notice_doi>`). `match: title` means that only the title
+  agrees, to be checked. No field does not mean a sound paper: the list may
+  lack it, or the server may not check.
 - `add_dois_to_kb` response carries `added`, `skipped`, and `errored` counts.
   Treat `added == 0` as a signal to investigate access before proceeding.
 - A failed call to the server's LLM answers `success: false` with
