@@ -33,6 +33,8 @@ _LABEL = re.compile(
 )
 _MENTION = re.compile(r"\b(?:and|as|by|from|in|of|on|see|the|to|with) $", re.IGNORECASE)
 _SENTENCE_END = re.compile(r"[.!?] ")
+# "p ( i | j )" holds a bar that separates no cells.
+_BRACKETS = re.compile(r"\([^()]*\)|\[[^\[\]]*\]")
 # A number, with a sign or a bound before it (the last three are a minus, a dash and a hyphen).
 _VALUE = re.compile(r"\s*[<>≤≥~±+\u2212\u2013-]?\s*\d")
 
@@ -76,7 +78,7 @@ def find_tables(text: str) -> list[Table]:
     return [
         table
         for table in tables
-        if any(len(_cells(text[slice(*row)])) > 1 for row in table.rows)
+        if any(_CELL_END.search(_BRACKETS.sub(" ", text[slice(*row)])) for row in table.rows)
         or (table.rows and _caption(text[slice(*table.head)]) is not None)
     ]
 
@@ -118,7 +120,8 @@ def context_of(begin: int, text: str, tables: list[Table]) -> list[Span]:
 def _in_brackets(text: str, begin: int, end: int) -> bool:
     """Tell whether a bracket opens before a part of the text and closes after it.
 
-    A cell whose bracket is never closed does not hide the end of its row.
+    A bracket left open in a cell does not hide the end of its row: no bar comes between
+    the bracket of a formula and its "||", except inside other brackets.
     """
     before, after = text[max(0, begin - FORMULA_CHARS) : begin], text[end : end + FORMULA_CHARS]
     return _alone("([{", ")]}", before[::-1]) and _alone(")]}", "([{", after)
@@ -134,6 +137,8 @@ def _alone(brackets: str, others: str, text: str) -> bool:
             if not waiting:
                 return True
             waiting -= 1
+        elif char == "|" and not waiting:
+            return False
     return False
 
 
