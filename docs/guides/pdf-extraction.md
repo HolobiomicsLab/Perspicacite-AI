@@ -14,7 +14,7 @@ Enabling docling can only *add* content, never break ingest.
 
 ## What the text layer does
 
-- **Columns** are read one after the other.
+- **Columns** are read one after the other, in the order that the publisher wrote them.
 - **Words cut at the end of a line** are joined. The document itself tells `hydro-gen`, which
   becomes `hydrogen`, from `tumor-normal`, which keeps its hyphen.
 - **Line numbers** of manuscripts and preprints are left out.

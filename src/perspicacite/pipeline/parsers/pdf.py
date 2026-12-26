@@ -43,12 +43,15 @@ _SYMBOLS = {0xF000 + ord(sign): sign for sign in "0123456789 +=<>()%.,"} | {
 _UNKNOWN_SIGN = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ue000-\uf8ff]")
 
 _LINE_NUMBER = re.compile(r"\s*(\d{1,4})(?=\s|$)")
-# Share of the lines of a page that continue the numbering, in a manuscript with numbered lines.
+# In a manuscript with numbered lines: share of the lines of a page that continue the numbering, and
+# share of those that hold nothing else or go on with a small letter, unlike the rows of a table.
 _NUMBERED_PAGE = 1 / 3
+_GOES_ON = 1 / 3
 
-# Shares below which the characters of a PDF are not those that it shows (fonts without a table of
-# characters). On 546 PDFs of papers: letters, 0.62 or more; vowels among a-z, 0.31 or more.
-_MIN_LETTERS = 0.4
+# A font without a table of characters gives codes: many signs without a name, or letters that make
+# no words. Vowels are 0.31 or more of a-z in 546 PDFs of papers, but 0.20 in the one with codes.
+_MOSTLY_UNKNOWN = 0.3
+_SOME_UNKNOWN = 0.01
 _MIN_VOWELS = 0.25
 
 
@@ -114,6 +117,13 @@ def without_line_numbers(pages: list[str]) -> list[str]:
     shares = [len(found) / len(lines) for found, lines in zip(numbered, split, strict=True)]
     if not shares or median(shares) < _NUMBERED_PAGE:
         return pages
+    texts = [
+        _LINE_NUMBER.sub("", lines[i], count=1).strip()
+        for found, lines in zip(numbered, split, strict=True)
+        for i in found
+    ]
+    if sum(not text or text[0].islower() for text in texts) < _GOES_ON * len(texts):
+        return pages
     return [
         "\n".join(
             text
@@ -127,12 +137,12 @@ def without_line_numbers(pages: list[str]) -> list[str]:
 def is_readable(text: str) -> bool:
     """Tell a text from the codes of a font that does not say which characters it draws."""
     signs = [sign for sign in text.lower() if not sign.isspace()]
-    letters = sum(sign.isalpha() for sign in signs)
     latin = [sign for sign in signs if "a" <= sign <= "z"]
-    if not signs or letters / len(signs) < _MIN_LETTERS:
-        return False
-    mostly_latin = len(latin) > letters / 2
-    return not mostly_latin or sum(sign in "aeiouy" for sign in latin) / len(latin) >= _MIN_VOWELS
+    unknown = signs.count("\ufffd")
+    if unknown <= _SOME_UNKNOWN * len(signs):
+        return True
+    vowels = sum(sign in "aeiouy" for sign in latin)
+    return unknown < _MOSTLY_UNKNOWN * len(signs) and vowels >= _MIN_VOWELS * len(latin)
 
 
 def _read_pages(source: str | Path | bytes) -> list[str]:

@@ -87,8 +87,10 @@ async def test_the_numbers_of_the_lines_are_left_out() -> None:
 def test_the_numbers_of_a_table_are_kept() -> None:
     text = ["Samples per group and per year", "1 12", "2 15", "3 18"]
     pages = ["\n".join(text)] + ["Words of the article\nover two lines"] * 2
+    compounds = ["\n".join(f"{n} Quercetin derivative 463.0882" for n in range(1, 40))]
 
     assert without_line_numbers(pages) == pages
+    assert without_line_numbers(compounds) == compounds
     assert without_line_numbers([]) == []
 
 
@@ -97,9 +99,12 @@ def test_the_numbers_of_a_table_are_kept() -> None:
     [
         ("Feature-based molecular networking in the GNPS analysis environment", True),
         ("Молекулярные сети и масс-спектрометрия", True),
-        ("7LWOH 6PDUW3HDN DXWRPDWHV WDUJHWHG DQG TXDQWLWDWLYH", False),
-        ("(cid:12)(cid:7) 12 \ufffd\ufffd\ufffd 4 \ufffd\ufffd !! ;; 33", False),
-        ("", False),
+        ("7LWOH\ufffd6PDUW3HDN\ufffdDXWRPDWHV\ufffdWDUJHWHG\ufffdDQG", False),
+        ("\ufffd\ufffd \ufffd\ufffd\ufffd a \ufffd\ufffd e 4", False),
+        ("The slope is \ufffd0.5 and the other slope is \ufffd0.7, as expected", True),
+        ("2024 12 31 3.14159 2718", True),
+        ("C15H10N4 C18H34N2 C21H20 C9H8N2", True),
+        ("", True),
     ],
 )
 def test_the_codes_of_a_font_are_not_a_text(text: str, readable: bool) -> None:
