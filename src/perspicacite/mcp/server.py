@@ -7478,8 +7478,8 @@ def _claim_graph_tool(tool: Callable[..., Awaitable[str]]) -> Callable[..., Awai
             )
         try:
             return await tool(*args, **kwargs)
-        except ModuleNotFoundError as error:
-            return _json_error(f"{error.name} is not installed: pip install {error.name}")
+        except ImportError as error:
+            return _json_error(f"{error}. The claim graph needs the [graph] extra")
 
     return answer
 
