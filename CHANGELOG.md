@@ -29,6 +29,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the web page says why it is greyed.
 - The web page offered CORE, IEEE and Springer, which the search did not know. DBLP works from the
   page with the `scilex` extra.
+- `article_type` had no effect in `search_literature`, `build_kb_from_search` and
+  `search-to-kb`. OpenAlex, PubMed and Europe PMC are now asked for this type only (`review`,
+  `article`, `conference` or `preprint`), and what the other databases return is sorted. Another
+  word is refused.
+- A search for more than 25 papers asks each database for that many. It asked for 25.
 - The failure of Europe PMC, CORE, INSPIRE, ADS, DBLP or Google Scholar is in
   `errors_by_database` or `warnings`. It passed for a search without result.
 

@@ -42,7 +42,7 @@ calls and keep KBs focused:
 | `--max-year YEAR` | Drop papers published after this year |
 | `--min-citations N` | Drop papers with fewer than N citations |
 | `--require-abstract` | Drop papers without an abstract |
-| `--article-type TYPE` | Filter by article type (e.g., `journal-article`) |
+| `--article-type TYPE` | Search for one type of paper: `review`, `article`, `conference` or `preprint` |
 
 Papers without a DOI are filtered out too — the download pipeline is keyed on DOIs,
 so a hit without one cannot be fetched. That drop is not silent: it shows up as

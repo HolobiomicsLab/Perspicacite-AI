@@ -9,6 +9,7 @@ from typing import Any
 from perspicacite.config.credentials import is_placeholder_email
 from perspicacite.logging import get_logger
 from perspicacite.models.papers import Author, Paper, PaperSource
+from perspicacite.search.article_types import PUBMED_FORMS
 
 try:
     from Bio import Entrez
@@ -47,6 +48,7 @@ def _parse_efetch(handle: Any) -> list[dict[str, Any]]:
             "abstract": None,
             "journal": None,
             "authors": [],
+            "publication_types": [],
         }
 
         # --- PMID ---
@@ -77,6 +79,9 @@ def _parse_efetch(handle: Any) -> list[dict[str, Any]]:
 
         with contextlib.suppress(Exception):
             row["journal"] = str(art["Journal"]["Title"])
+
+        with contextlib.suppress(Exception):
+            row["publication_types"] = [str(kind) for kind in art["PublicationTypeList"]]
 
         try:
             pub_date = art["Journal"]["JournalIssue"]["PubDate"]
@@ -182,6 +187,7 @@ class PubMedSearchAdapter:
         max_results: int = 20,
         year_min: int | None = None,
         year_max: int | None = None,
+        article_type: str | None = None,
         **_: Any,
     ) -> list[Paper]:
         """Search PubMed and return a list of Paper objects.
@@ -191,11 +197,12 @@ class PubMedSearchAdapter:
             max_results: Maximum number of results to return.
             year_min: Restrict to papers published on or after this year.
             year_max: Restrict to papers published on or before this year.
+            article_type: Restrict to "review", "article" or "preprint".
 
         Returns:
             List of Paper objects ordered by relevance (PubMed default).
         """
-        term = query
+        term = PUBMED_FORMS.get(article_type or "", "{}").format(query)
         if year_min or year_max:
             term += f" AND ({year_min or 1800}:{year_max or 2100}[dp])"
 
@@ -236,7 +243,10 @@ class PubMedSearchAdapter:
                     abstract=r.get("abstract"),
                     journal=r.get("journal"),
                     source=PaperSource.PUBMED,
-                    metadata={"pmid": pmid},
+                    metadata={
+                        "pmid": pmid,
+                        "publication_types": r.get("publication_types") or [],
+                    },
                 )
             )
 

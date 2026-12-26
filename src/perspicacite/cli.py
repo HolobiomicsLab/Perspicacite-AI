@@ -1314,7 +1314,8 @@ def import_browser_cookies_cmd(
 @click.option("--require-abstract/--no-require-abstract", default=False,
               help="Drop hits without an abstract.")
 @click.option("--article-type", default=None,
-              help='Filter by type, e.g. "review".')
+              type=click.Choice(["review", "article", "conference", "preprint"]),
+              help="Search for one type of paper.")
 @click.option("--dry-run", is_flag=True, default=False,
               help="Show which DOIs would be added without fetching PDFs.")
 @click.option("--json", "as_json", is_flag=True, default=False,

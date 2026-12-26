@@ -82,7 +82,7 @@ async def test_openalex_runs_directly_and_is_removed_from_scilex(monkeypatch):
     )
     direct_calls: list[dict] = []
 
-    async def fake_openalex(query, max_results, year_min, year_max, *, config=None):
+    async def fake_openalex(query, max_results, year_min, year_max, *, config=None, **_):
         direct_calls.append(
             {
                 "query": query,
@@ -125,7 +125,7 @@ async def test_openalex_uses_the_adapters_default_year_window(monkeypatch):
     _install_fake_scilex(adapter, monkeypatch, [])
     direct_calls: list[tuple[int, int]] = []
 
-    async def fake_openalex(query, max_results, year_min, year_max, *, config=None):
+    async def fake_openalex(query, max_results, year_min, year_max, *, config=None, **_):
         direct_calls.append((year_min, year_max))
         return _outcome([])
 
@@ -142,7 +142,7 @@ async def test_openalex_is_requested_once_when_title_retry_runs(monkeypatch):
     scilex_calls = _install_fake_scilex(adapter, monkeypatch, [])
     direct_calls: list[str] = []
 
-    async def fake_openalex(query, max_results, year_min, year_max, *, config=None):
+    async def fake_openalex(query, max_results, year_min, year_max, *, config=None, **_):
         direct_calls.append(query)
         return _outcome([])
 
@@ -167,7 +167,7 @@ async def test_openalex_error_warns_while_other_results_survive(monkeypatch):
         [_paper("10.1/other", discovery_sources=["semantic_scholar"])],
     )
 
-    async def fake_openalex(query, max_results, year_min, year_max, *, config=None):
+    async def fake_openalex(query, max_results, year_min, year_max, *, config=None, **_):
         return _outcome(error="OpenAlex request timed out")
 
     monkeypatch.setattr(sx, "search_openalex", fake_openalex, raising=False)
@@ -195,7 +195,7 @@ async def test_openalex_exhausted_quota_uses_existing_warning(monkeypatch):
     adapter = SciLExAdapter()
     _install_fake_scilex(adapter, monkeypatch, [])
 
-    async def fake_openalex(query, max_results, year_min, year_max, *, config=None):
+    async def fake_openalex(query, max_results, year_min, year_max, *, config=None, **_):
         return _outcome(
             error="OpenAlex request failed with HTTP 429",
             status_code=429,
@@ -235,7 +235,7 @@ async def test_direct_and_scilex_duplicates_merge_source_counts(monkeypatch):
         [_paper("10.1/shared", discovery_sources=["semantic_scholar"])],
     )
 
-    async def fake_openalex(query, max_results, year_min, year_max, *, config=None):
+    async def fake_openalex(query, max_results, year_min, year_max, *, config=None, **_):
         return _outcome(
             [_paper("10.1/shared", source=PaperSource.OPENALEX, discovery_sources=["openalex"])]
         )
@@ -267,7 +267,7 @@ async def test_mixed_result_limit_keeps_both_backends(monkeypatch):
         ],
     )
 
-    async def fake_openalex(query, max_results, year_min, year_max, *, config=None):
+    async def fake_openalex(query, max_results, year_min, year_max, *, config=None, **_):
         return _outcome(
             [
                 _paper(
@@ -306,7 +306,7 @@ async def test_direct_results_keep_article_type_filtering_before_limit(monkeypat
     )
     conference.metadata["type"] = "conferencePaper"
 
-    async def fake_openalex(query, max_results, year_min, year_max, *, config=None):
+    async def fake_openalex(query, max_results, year_min, year_max, *, config=None, **_):
         return _outcome([article, conference])
 
     monkeypatch.setattr(sx, "search_openalex", fake_openalex, raising=False)
@@ -339,7 +339,7 @@ async def test_article_type_filter_still_reaches_scilex(monkeypatch):
         seen_article_types.append(article_type)
         return []
 
-    async def fake_openalex(query, max_results, year_min, year_max, *, config=None):
+    async def fake_openalex(query, max_results, year_min, year_max, *, config=None, **_):
         return _outcome([])
 
     monkeypatch.setattr(adapter, "_scilex_search_sync", fake_sync)

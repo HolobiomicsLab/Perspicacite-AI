@@ -40,6 +40,10 @@ rank high comes first, and each database has its place in a short list. Measured
 2026 with twelve topics, mostly in metabolomics, and a language model as judge: 12.3 of the
 first 20 papers were about the topic with Valency, OpenAlex and PubMed, 10.5 without any key.
 
+With `article_type`, the search keeps reviews, articles, conference papers or preprints only.
+OpenAlex, PubMed and Europe PMC take this type in the request. The papers of the other databases
+are sorted by the type they state, their DOI or their title, and `warnings` counts those left out.
+
 `semantic_scholar`, `arxiv` and `core` are searched only when named. Measured on 24 December 2026 with
 seven questions from different fields: Valency gave 20 papers with their abstracts in 2 to 4 s
 each time, OpenAlex 20 in 1 to 3 s; Semantic Scholar without a key and arXiv gave none, after

@@ -363,6 +363,7 @@ async def run_search(
             year_min=year_min,
             year_max=year_max,
             apis=databases or default_databases(config),
+            article_type=article_type,
         )
     else:
         from perspicacite.search.scilex_adapter import SciLExAdapter

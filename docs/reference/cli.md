@@ -543,7 +543,7 @@ Examples:
 | `--max-year` | integer | — | Drop hits after this year. |
 | `--min-citations` | integer | — | Drop hits below this citation count. |
 | `--require-abstract` / `--no-require-abstract` | flag | `false` | Drop hits without an abstract. |
-| `--article-type` | text | — | Filter by type, e.g. "review". |
+| `--article-type` | review or article or conference or preprint | — | Search for one type of paper. |
 | `--dry-run` | flag | `false` | Show which DOIs would be added without fetching PDFs. |
 | `--json` | flag | `false` | Emit the full IngestReport as JSON. |
 | `--description` | text | — | KB description (used only when creating). |

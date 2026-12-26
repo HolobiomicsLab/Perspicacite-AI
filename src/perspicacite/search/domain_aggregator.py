@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 
 from perspicacite.config.credentials import contact_email, get_credential, redact
 from perspicacite.logging import get_logger
+from perspicacite.search.article_types import check_article_type, is_of_type
 from perspicacite.search.default_sources import default_databases
 from perspicacite.search.domain_classifier import DomainClassifier
 from perspicacite.search.source_pause import pause_remaining, paused_warning
@@ -269,6 +270,30 @@ class DomainAwareAggregator:
         ]
         return kept, apis
 
+    def _keep_type(
+        self, article_type: str, providers: list[Any], lists: list[list[Paper]]
+    ) -> list[list[Paper]]:
+        """Keep the papers of one type, and tell how many each database lost."""
+        kept = [[p for p in papers if is_of_type(p, article_type)] for papers in lists]
+        lost = {
+            getattr(provider, "name", "unknown"): len(papers) - len(left)
+            for provider, papers, left in zip(providers, lists, kept, strict=True)
+            if len(left) < len(papers)
+        }
+        if lost:
+            self.last_warnings.append(
+                {
+                    "kind": "article_type_filter",
+                    "article_type": article_type,
+                    "left_out": lost,
+                    "advice": (
+                        "These databases also returned papers of another type, or whose type "
+                        "nothing states. They were left out."
+                    ),
+                }
+            )
+        return kept
+
     async def _call_provider(
         self,
         provider: Any,
@@ -321,6 +346,7 @@ class DomainAwareAggregator:
         year_max: int | None = None,
         apis: list[str] | None = None,
         databases: list[str] | None = None,
+        article_type: str | None = None,
         **kwargs: Any,
     ) -> list[Paper]:
         """Search all domain-appropriate providers and merge results.
@@ -332,7 +358,11 @@ class DomainAwareAggregator:
         the named entries (matched against ``provider.name``), and
         forwards the filter down to SciLEx so it can restrict its own
         sub-providers too.
+
+        ``article_type`` keeps one type of paper: review, article, conference
+        or preprint. ValueError for another word.
         """
+        article_type = check_article_type(article_type)
         # ``databases`` and ``apis`` are aliases; databases wins when both
         # are set, otherwise fall back to whichever is provided.
         selected_names: list[str] | None
@@ -383,7 +413,7 @@ class DomainAwareAggregator:
 
         tasks = []
         for p in providers:
-            extra: dict[str, Any] = {}
+            extra: dict[str, Any] = {"article_type": article_type} if article_type else {}
             if getattr(p, "name", "") == "scilex":
                 # SciLEx is itself a multi-API, multi-year fan-out; a single
                 # rate-limited backend (Semantic Scholar's public tier) can run
@@ -403,7 +433,7 @@ class DomainAwareAggregator:
                 self._call_provider(
                     p,
                     query=query,
-                    max_results=self._max_per,
+                    max_results=max(self._max_per, max_results),
                     # SciLEx now bounds no-year fan-out and caps arXiv inside
                     # its deadline, so explicit bounds can retain their intended
                     # provider-side semantics. The post-merge filter below remains
@@ -430,6 +460,8 @@ class DomainAwareAggregator:
                 if provider_name not in paper.discovery_sources:
                     paper.discovery_sources.append(provider_name)
 
+        if article_type:
+            results_per_provider = self._keep_type(article_type, providers, results_per_provider)
         merged = _merge_by_rank(results_per_provider)
         if year_min is not None or year_max is not None:
             merged = [p for p in merged if _within_year_bounds(p, year_min, year_max)]

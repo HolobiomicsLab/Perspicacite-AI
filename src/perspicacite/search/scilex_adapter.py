@@ -26,6 +26,7 @@ import pandas as pd
 from perspicacite.config.credentials import credential_source, get_credential, redact
 from perspicacite.logging import get_logger
 from perspicacite.models.papers import Paper, PaperSource
+from perspicacite.search.article_types import is_of_type
 from perspicacite.search.openalex_search import search_openalex
 from perspicacite.search.source_pause import pause_source
 
@@ -738,7 +739,7 @@ class SciLExAdapter:
         openalex_task = None
         if use_openalex:
             openalex_task = self._search_openalex_direct(
-                query, max_results, low_year, high_year
+                query, max_results, low_year, high_year, article_type
             )
 
         scilex_task = None
@@ -761,7 +762,7 @@ class SciLExAdapter:
         )
         papers = self._merge_search_results(direct, collected)
         if article_type:
-            papers = self._filter_by_article_type(papers, article_type)
+            papers = [paper for paper in papers if is_of_type(paper, article_type)]
         return papers[:max_results]
 
     @staticmethod
@@ -779,7 +780,12 @@ class SciLExAdapter:
         return [], []
 
     async def _search_openalex_direct(
-        self, query: str, max_results: int, year_min: int, year_max: int
+        self,
+        query: str,
+        max_results: int,
+        year_min: int,
+        year_max: int,
+        article_type: str | None = None,
     ) -> list[Paper]:
         """Run one free-text OpenAlex request and retain structured failures."""
         cooldown = _get_backend_cooldown("OpenAlex")
@@ -793,6 +799,7 @@ class SciLExAdapter:
             year_min,
             year_max,
             config=self._config,
+            article_type=article_type,
         )
         if result.error:
             self._record_openalex_error(result)
@@ -1165,7 +1172,7 @@ class SciLExAdapter:
 
                 # Post-filter by article_type
                 if article_type:
-                    papers = self._filter_by_article_type(papers, article_type)
+                    papers = [paper for paper in papers if is_of_type(paper, article_type)]
 
                 logger.info("scilex_collection_complete", query=query, found=len(papers))
                 return papers[:max_results]
@@ -1567,47 +1574,6 @@ class SciLExAdapter:
                 ),
             )
             failed_backends.append(api_name)
-
-    def _filter_by_article_type(self, papers: list[Paper], article_type: str) -> list[Paper]:
-        """Post-filter papers by article type.
-
-        Uses metadata.type (from SciLex itemType) when available, falls back to
-        title/journal keyword heuristics.
-        """
-        type_lower = article_type.lower().strip()
-
-        # Map user-friendly type names to Zotero itemType values
-        type_map = {
-            "review": ["journalarticle"],  # Reviews are journalArticle + keyword match
-            "article": ["journalarticle"],
-            "conference": ["conferencepaper", "proceedings-article"],
-            "preprint": ["preprint", "manuscript"],
-        }
-        match_types = type_map.get(type_lower, [type_lower])
-
-        # Keyword heuristics for reviews
-        review_kw = {"review", "reviews", "survey", "surveys", "systematic review"}
-
-        filtered = []
-        for p in papers:
-            meta_type = (p.metadata.get("type") or "").lower()
-
-            # For "review": match journalArticle + review keyword
-            if type_lower == "review":
-                if any(t in meta_type for t in match_types):
-                    title_lower = (p.title or "").lower()
-                    journal_lower = (p.journal or "").lower()
-                    if any(kw in title_lower for kw in review_kw) or any(
-                        kw in journal_lower for kw in review_kw
-                    ):
-                        filtered.append(p)
-                continue
-
-            # For other types: match by itemType
-            if any(t in meta_type for t in match_types):
-                filtered.append(p)
-
-        return filtered
 
     @staticmethod
     def _normalize_title_for_dedupe(title: str | None) -> str:

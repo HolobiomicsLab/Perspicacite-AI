@@ -10,6 +10,7 @@ import httpx
 
 from perspicacite.logging import get_logger
 from perspicacite.models.papers import Author, Paper, PaperSource
+from perspicacite.search.article_types import EUROPEPMC_FORMS
 
 logger = get_logger("perspicacite.search.europepmc")
 
@@ -51,8 +52,10 @@ class EuropePMCSearchProvider:
         max_results: int = 20,
         year_min: int | None = None,
         year_max: int | None = None,
+        article_type: str | None = None,
         **_: Any,
     ) -> list[Paper]:
+        only = EUROPEPMC_FORMS.get(article_type or "", "{}")
         years = ""
         if year_min or year_max:
             y_min = year_min or 1800
@@ -64,6 +67,7 @@ class EuropePMCSearchProvider:
             for form in (_in_title_or_abstract(query), query):
                 if form is None or len(items) >= max_results:
                     continue
+                form = only.format(form)
                 params = {
                     "query": f"({form}){years}" if years else form,
                     "resultType": "core",
@@ -109,7 +113,11 @@ class EuropePMCSearchProvider:
                     abstract=item.get("abstractText"),
                     journal=item.get("journalTitle"),
                     source=PaperSource.EUROPE_PMC,
-                    metadata={"epmc_id": item.get("id"), "is_oa": item.get("isOpenAccess") == "Y"},
+                    metadata={
+                        "epmc_id": item.get("id"),
+                        "is_oa": item.get("isOpenAccess") == "Y",
+                        "publication_types": (item.get("pubTypeList") or {}).get("pubType") or [],
+                    },
                 )
             )
 
