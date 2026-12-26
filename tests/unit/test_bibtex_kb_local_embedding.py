@@ -119,8 +119,8 @@ async def test_create_kb_from_bibtex_uses_routing_factory_for_local_model(tmp_pa
         "perspicacite.memory.session_store.SessionStore", _FakeSessionStore
     ), mock.patch(
         "perspicacite.retrieval.chroma_store.ChromaVectorStore", _FakeVectorStore
-    ), mock.patch.object(
-        bibtex_kb, "DynamicKnowledgeBase", _FakeDKB
+    ), mock.patch(
+        "perspicacite.rag.dynamic_kb.DynamicKnowledgeBase", _FakeDKB
     ), mock.patch.object(
         bibtex_kb, "PDFParser", lambda *a, **k: object()
     ), mock.patch.object(

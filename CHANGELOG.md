@@ -9,6 +9,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Papers, files and web pages added to a knowledge base get the vectors of the embedding model it
+  was indexed with. They got those of the server's current model. When the sizes differed the
+  addition failed; when they were equal, as for `all-MiniLM-L6-v2` and `all-MiniLM-L12-v2`, the two
+  kinds were mixed without a word and searches ranked by chance. The three ways that refused
+  the addition (from a search, from GitHub and from an ASB run) now accept it.
+- When this model does not answer, nothing is added and the error names it. The commands
+  that read a BibTeX file no longer go on with a local model whose vectors do not match.
+- `chunk_size`, `chunk_overlap` and `chunking_method` serve whatever way a paper comes in. Only the
+  BibTeX command and two MCP tools used them. The others, by DOI, from a search, from Zotero and from
+  the web page, cut every paper in chunks of 1,000 words.
+- `contextual_retrieval_tier` had no effect, although the documentation describes it: nothing gave
+  this setting to the code that reads it. It now serves the papers added from then on. If you have
+  set `summary` or `chunk`, additions now call a language model.
+- The words that two chunks of a paper share are removed for any `chunk_overlap`. With the default
+  settings, one paper in four was read with up to 199 of its last words twice.
+- The web chat refuses an unknown `mode` and lists the modes. It ran `basic` under the unknown name.
+
 ## [2.2.0] - 2026-12-26
 
 The question modes and the passage tools read what answers the question, wherever it stands in a

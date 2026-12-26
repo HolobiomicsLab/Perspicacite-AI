@@ -7,9 +7,11 @@ on every path with "'MCPState' object has no attribute 'embedding_service'".
 from __future__ import annotations
 
 import asyncio
+from types import SimpleNamespace
 from unittest import mock
 
 import perspicacite.pipeline.asb.run_ingest as ri
+from perspicacite.config.schema import Config
 
 
 class _FakeState:
@@ -19,13 +21,14 @@ class _FakeState:
     def __init__(self) -> None:
         self.vector_store = object()
         self.embedding_provider = "PROVIDER_SENTINEL"
+        self.config = Config()
 
 
 def test_make_or_get_kb_uses_embedding_provider() -> None:
     captured: dict = {}
 
     class _FakeDKB:
-        def __init__(self, *, vector_store, embedding_service, config):
+        def __init__(self, vector_store, embedding_service, config):
             captured["embedding_service"] = embedding_service
             # Mimic DKB.__init__: default to a session-suffixed collection,
             # which _make_or_get_kb MUST override to the canonical name.
@@ -34,17 +37,12 @@ def test_make_or_get_kb_uses_embedding_provider() -> None:
             self.description = None
 
     async def _fake_create(app_state, name, description):
-        return ({"name": name}, True)
+        return SimpleNamespace(name=name, collection_name=f"kb_{name}"), True
 
     with mock.patch(
         "perspicacite.pipeline.search_to_kb._create_kb_if_missing",
         new=_fake_create,
-    ), mock.patch(
-        "perspicacite.rag.dynamic_kb.DynamicKnowledgeBase", _FakeDKB
-    ), mock.patch(
-        "perspicacite.models.kb.chroma_collection_name_for_kb",
-        lambda name: f"kb_{name}",
-    ):
+    ), mock.patch("perspicacite.rag.dynamic_kb.DynamicKnowledgeBase", _FakeDKB):
         kb = asyncio.run(
             ri._make_or_get_kb("asb-skills", description="d", app_state=_FakeState())
         )
@@ -64,14 +62,11 @@ def test_make_or_get_kb_would_fail_on_missing_attr() -> None:
         vector_store = object()  # no embedding_provider
 
     async def _fake_create(app_state, name, description):
-        return ({"name": name}, True)
+        return SimpleNamespace(name=name, collection_name=f"kb_{name}"), True
 
     with mock.patch(
         "perspicacite.pipeline.search_to_kb._create_kb_if_missing",
         new=_fake_create,
-    ), mock.patch(
-        "perspicacite.models.kb.chroma_collection_name_for_kb",
-        lambda name: f"col_{name}",
     ):
         try:
             asyncio.run(ri._make_or_get_kb("x", app_state=_Bare()))

@@ -36,6 +36,7 @@ from typing import Any, Literal
 
 from perspicacite.config.credentials import get_credential
 from perspicacite.config.schema import Config
+from perspicacite.llm.embeddings import embed_to_store
 from perspicacite.models.kb import (
     ChunkConfig,
     KnowledgeBase,
@@ -55,7 +56,7 @@ from perspicacite.pipeline.github.fetcher import (
     parse_repo_url,
 )
 from perspicacite.pipeline.search_to_kb import ingest_dois_into_kb
-from perspicacite.rag.dynamic_kb import DynamicKnowledgeBase
+from perspicacite.rag.dynamic_kb import open_for_adding
 
 __all__ = [
     "IngestSummary",
@@ -432,22 +433,13 @@ async def _add_papers_to_kb(
     plus :func:`ingest_dois_into_kb`. Lives here (not a module helper)
     so tests can intercept the orchestrator's behaviour without
     monkey-patching the underlying KB primitives.
-
-    Raises :class:`~perspicacite.rag.kb_compat.EmbeddingModelConflictError`
-    if the KB already exists with a different ``embedding_model`` than
-    the current ``embedding_service`` reports. Check runs BEFORE any
-    ``create_collection`` / ``save_kb_metadata`` calls so a conflict
-    leaves no partial state behind.
     """
-    from perspicacite.rag.kb_compat import check_embedding_compat_for_ingest
+    from perspicacite.rag.kb_compat import provider_for_kb
 
     collection_name = chroma_collection_name_for_kb(kb_name)
 
     kb_meta = await session_store.get_kb_metadata(kb_name)
-    check_embedding_compat_for_ingest(
-        kb_meta=kb_meta,
-        embedding_service=embedding_service,
-    )
+    embedding_service = provider_for_kb(kb_meta, embedding_service, config)
     if kb_meta is None:
         await vector_store.create_collection(collection_name)
         chunk_cfg = ChunkConfig(
@@ -579,7 +571,7 @@ async def _ingest_code_papers_symbolwise(
     added = 0
     if code_chunks:
         texts = [c.text for c in code_chunks]
-        embeds = await embedding_service.embed(texts)
+        embeds = await embed_to_store(embedding_service, texts)
         # strict: providers drop blank inputs, so a short list would silently
         # shift every vector onto the wrong chunk. The store's own guard cannot
         # see this path — these chunks arrive already embedded.
@@ -589,9 +581,7 @@ async def _ingest_code_papers_symbolwise(
         added += len(code_chunks)
 
     if rest:
-        dkb = DynamicKnowledgeBase(vector_store, embedding_service)
-        dkb.collection_name = collection_name
-        dkb._initialized = True
+        dkb = open_for_adding(vector_store, embedding_service, collection_name, config)
         added += await dkb.add_papers(rest, include_full_text=True)
     return added
 

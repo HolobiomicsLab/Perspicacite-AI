@@ -425,27 +425,9 @@ async def _make_or_get_kb(name: str, *, description: str = "", app_state: Any = 
         app_state, name, description,
     )
     # Construct the in-memory DynamicKnowledgeBase backed by that metadata.
-    from perspicacite.models.kb import chroma_collection_name_for_kb
-    from perspicacite.rag.dynamic_kb import DynamicKnowledgeBase, KnowledgeBaseConfig
+    from perspicacite.rag.kb_compat import open_kb_to_add
 
-    config = KnowledgeBaseConfig(
-        collection_prefix=chroma_collection_name_for_kb(name) + "_",
-    )
-    kb = DynamicKnowledgeBase(
-        vector_store=app_state.vector_store,
-        # Both AppState and MCPState expose `embedding_provider`; there is no
-        # `embedding_service` attribute. Reading it broke ingest_asb_run on
-        # every path ("'MCPState' object has no attribute 'embedding_service'").
-        embedding_service=app_state.embedding_provider,
-        config=config,
-    )
-    # Pin the collection to the KB's CANONICAL name, exactly as the read path
-    # does (search_knowledge_base sets `dkb.collection_name =
-    # chroma_collection_name_for_kb(name)`). Without this, DKB.__init__ leaves
-    # collection_name = "<prefix><session_id>", so ingest wrote to a
-    # session-suffixed collection while search/stats read the canonical one —
-    # ingested skills were invisible (chunk_count=0 despite a "success" ingest).
-    kb.collection_name = chroma_collection_name_for_kb(name)
+    kb = open_kb_to_add(app_state, kb_meta)
     kb.name = name
     kb.description = description
     return kb

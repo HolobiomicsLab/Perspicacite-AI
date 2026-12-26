@@ -28,6 +28,7 @@ from perspicacite.models.kb import (
     KnowledgeBase,
     chroma_collection_name_for_kb,
 )
+from perspicacite.rag.kb_compat import open_kb_to_add
 from perspicacite.web.state import app_state
 
 logger = logging.getLogger(__name__)
@@ -143,7 +144,6 @@ async def _bibtex_ingest_worker(
         from perspicacite.models.papers import Author, PaperSource
         from perspicacite.pipeline.bibtex_kb import entries_to_papers
         from perspicacite.pipeline.download import retrieve_paper_content
-        from perspicacite.rag.dynamic_kb import DynamicKnowledgeBase
 
         kb = await app_state.session_store.get_kb_metadata(name)
         if not kb:
@@ -243,12 +243,7 @@ async def _bibtex_ingest_worker(
 
         added = 0
         if papers_to_add:
-            dkb = DynamicKnowledgeBase(
-                vector_store=app_state.vector_store,
-                embedding_service=app_state.embedding_provider,
-            )
-            dkb.collection_name = kb.collection_name
-            dkb._initialized = True
+            dkb = open_kb_to_add(app_state, kb)
             added = await dkb.add_papers(papers_to_add, include_full_text=True)
             kb.paper_count += len(papers_to_add)
             kb.chunk_count += added
@@ -306,7 +301,6 @@ async def _dois_ingest_worker(
     try:
         from perspicacite.models.papers import Author, Paper, PaperSource
         from perspicacite.pipeline.download import retrieve_paper_content
-        from perspicacite.rag.dynamic_kb import DynamicKnowledgeBase
 
         kb = await app_state.session_store.get_kb_metadata(name)
         if not kb:
@@ -401,12 +395,7 @@ async def _dois_ingest_worker(
         added_with_full_text = sum(1 for p in papers_to_add if getattr(p, "full_text", None))
         added_metadata_only = len(papers_to_add) - added_with_full_text
         if papers_to_add:
-            dkb = DynamicKnowledgeBase(
-                vector_store=app_state.vector_store,
-                embedding_service=app_state.embedding_provider,
-            )
-            dkb.collection_name = kb.collection_name
-            dkb._initialized = True
+            dkb = open_kb_to_add(app_state, kb)
             added = await dkb.add_papers(papers_to_add, include_full_text=True)
             kb.paper_count += len(papers_to_add)
             kb.chunk_count += added
@@ -788,7 +777,6 @@ async def add_papers_to_kb(name: str, request: KBAddPapersRequest):
 
     from perspicacite.models.papers import Author, Paper, PaperSource
     from perspicacite.pipeline.download import retrieve_paper_content
-    from perspicacite.rag.dynamic_kb import DynamicKnowledgeBase
 
     # Convert PaperData dicts to Paper models with deduplication check
     papers_to_add = []
@@ -885,13 +873,7 @@ async def add_papers_to_kb(name: str, request: KBAddPapersRequest):
         }
 
     # Use DynamicKnowledgeBase to add papers to the collection
-    dkb = DynamicKnowledgeBase(
-        vector_store=app_state.vector_store,
-        embedding_service=app_state.embedding_provider,
-    )
-    # Override with the real KB collection
-    dkb.collection_name = kb.collection_name
-    dkb._initialized = True
+    dkb = open_kb_to_add(app_state, kb)
 
     # Add papers with full text if available
     added = await dkb.add_papers(papers_to_add, include_full_text=True)
@@ -1213,7 +1195,6 @@ async def add_bibtex_to_kb(name: str, request: Request):
     from perspicacite.models.papers import PaperSource
     from perspicacite.pipeline.bibtex_kb import entries_to_papers_with_diagnostics
     from perspicacite.pipeline.download import retrieve_paper_content
-    from perspicacite.rag.dynamic_kb import DynamicKnowledgeBase
 
     # Use bibtexparser to parse the BibTeX content
     try:
@@ -1364,12 +1345,7 @@ async def add_bibtex_to_kb(name: str, request: Request):
         }
 
     # Add papers to KB
-    dkb = DynamicKnowledgeBase(
-        vector_store=app_state.vector_store,
-        embedding_service=app_state.embedding_provider,
-    )
-    dkb.collection_name = kb.collection_name
-    dkb._initialized = True
+    dkb = open_kb_to_add(app_state, kb)
 
     added = await dkb.add_papers(papers_to_add, include_full_text=True)
 
@@ -1444,7 +1420,6 @@ async def add_dois_to_kb(name: str, request: KBAddDOIsRequest):
 
     from perspicacite.models.papers import Author, Paper, PaperSource
     from perspicacite.pipeline.download import retrieve_paper_content
-    from perspicacite.rag.dynamic_kb import DynamicKnowledgeBase
 
     pdf_kw = _pdf_kwargs()
 
@@ -1528,12 +1503,7 @@ async def add_dois_to_kb(name: str, request: KBAddDOIsRequest):
             **_doi_import_report(papers_to_add, skipped, failed),
         }
 
-    dkb = DynamicKnowledgeBase(
-        vector_store=app_state.vector_store,
-        embedding_service=app_state.embedding_provider,
-    )
-    dkb.collection_name = kb.collection_name
-    dkb._initialized = True
+    dkb = open_kb_to_add(app_state, kb)
 
     added = await dkb.add_papers(papers_to_add, include_full_text=True)
 
@@ -1785,7 +1755,6 @@ async def add_pmc_supplementary(name: str, doi: str = Query(...)) -> dict:
         fetch_supplementary_file,
         is_peer_review,
     )
-    from perspicacite.rag.dynamic_kb import DynamicKnowledgeBase
 
     cfg = getattr(app_state.config, "pdf_download", None) if app_state.config else None
     max_files = getattr(cfg, "supplementary_max_files", 12) if cfg else 12
@@ -1825,9 +1794,7 @@ async def add_pmc_supplementary(name: str, doi: str = Query(...)) -> dict:
         ))
     if not papers:
         return {"si_files": 0, "si_chunks": 0}
-    dkb = DynamicKnowledgeBase(app_state.vector_store, app_state.embedding_provider)
-    dkb.collection_name = kb.collection_name
-    dkb._initialized = True
+    dkb = open_kb_to_add(app_state, kb)
     added = await dkb.add_papers(papers, include_full_text=True)
     kb.chunk_count += added
     await app_state.session_store.save_kb_metadata(kb)

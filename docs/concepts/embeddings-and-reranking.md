@@ -141,8 +141,10 @@ strong embedder → trust the embedder.**
 ## 6. KB compatibility constraint (why you can't swap embeddings per query)
 
 The embedding model is **baked into the KB at ingest time**: ChromaDB stores vectors
-of a fixed dimension produced by one model. A query **must** be embedded by the *same*
-model, or cosine search is meaningless (dimension mismatch → silent 0 recall).
+of a fixed dimension produced by one model. Queries, and the papers added later, **must** be
+embedded by the *same* model, or cosine search is meaningless. The server does this: it loads
+the model of the KB when it is not the one of `knowledge_base.embedding_model`, which only
+serves new KBs. A hosted model needs its key.
 
 Consequences for agentic / MCP routing:
 
@@ -180,10 +182,8 @@ workflow:
    `kb_names` (mixed-embedding groups are rejected by `check_embedding_compat`).
 4. Set reranker/hybrid from the `retrieval_hint`.
 
-> **Single-server caveat:** one running server embeds queries with *one* model
-> (`config.knowledge_base.embedding_model`). To serve multiple embedding families,
-> run one server per profile (e.g. MiniLM:8000, codestral:8003, OpenAI:8002) and
-> route to the right *server*.
+> **One server is enough:** it reads and fills each KB with the KB's own model. It keeps two
+> such models loaded, besides its own.
 >
 > **Per-request override (no reconfig needed):** `generate_report` /
 > `RAGRequest` accept `use_hybrid` and `use_reranker` (both `bool | None`,

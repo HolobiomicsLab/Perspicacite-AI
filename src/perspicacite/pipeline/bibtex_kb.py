@@ -10,13 +10,15 @@ import bibtexparser
 import httpx
 
 from perspicacite.config.credentials import download_kwargs
+from perspicacite.llm.client import AsyncLLMClient
 from perspicacite.logging import get_logger
 from perspicacite.models.kb import ChunkConfig, KnowledgeBase, chroma_collection_name_for_kb
 from perspicacite.models.papers import Paper
 from perspicacite.pipeline.download import retrieve_paper_content
 from perspicacite.pipeline.download.article_xml import incomplete_texts
 from perspicacite.pipeline.parsers.pdf import PDFParser
-from perspicacite.rag.dynamic_kb import DynamicKnowledgeBase, KnowledgeBaseConfig
+from perspicacite.rag.dynamic_kb import open_for_adding
+from perspicacite.rag.kb_compat import provider_for_kb
 
 logger = get_logger("perspicacite.pipeline.bibtex_kb")
 
@@ -307,8 +309,9 @@ async def create_kb_from_bibtex(
             f"No importable entries in {bib_path} (need title + supported @entry types)."
         )
 
+    # Without a local fallback: its shorter vectors would fill the new KB if the service failed.
     embedding_provider = create_embedding_provider(
-        model=config.knowledge_base.embedding_model,
+        model=config.knowledge_base.embedding_model, use_local_fallback=False
     )
     chroma_dir.mkdir(parents=True, exist_ok=True)
     session_db.parent.mkdir(parents=True, exist_ok=True)
@@ -345,19 +348,9 @@ async def create_kb_from_bibtex(
             abstract_only=(config.knowledge_base.ingest_mode == "abstract_only"),
         )
 
-    dkb_config = KnowledgeBaseConfig(
-        vector_size=embedding_provider.dimension,
-        chunk_size=config.knowledge_base.chunk_size,
-        chunk_overlap=config.knowledge_base.chunk_overlap,
-        chunking_method=config.knowledge_base.chunking_method,
+    dkb = open_for_adding(
+        vector_store, embedding_provider, collection_name, config, AsyncLLMClient(config.llm)
     )
-    dkb = DynamicKnowledgeBase(
-        vector_store,
-        embedding_provider,
-        config=dkb_config,
-    )
-    dkb.collection_name = collection_name
-    dkb._initialized = True
 
     try:
         chunks_added = await dkb.add_papers(papers, include_full_text=True)
@@ -452,27 +445,18 @@ async def add_bibtex_to_existing_kb(
         )
 
     # Connect to existing KB collection
-    embedding_provider = create_embedding_provider(
-        model=config.knowledge_base.embedding_model,
+    served = create_embedding_provider(
+        model=config.knowledge_base.embedding_model, use_local_fallback=False
     )
+    embedding_provider = provider_for_kb(kb, served, config)
     vector_store = ChromaVectorStore(
         persist_dir=str(chroma_dir),
         embedding_provider=embedding_provider,
     )
 
-    dkb_config = KnowledgeBaseConfig(
-        vector_size=embedding_provider.dimension,
-        chunk_size=config.knowledge_base.chunk_size,
-        chunk_overlap=config.knowledge_base.chunk_overlap,
-        chunking_method=config.knowledge_base.chunking_method,
+    dkb = open_for_adding(
+        vector_store, embedding_provider, collection_name, config, AsyncLLMClient(config.llm)
     )
-    dkb = DynamicKnowledgeBase(
-        vector_store,
-        embedding_provider,
-        config=dkb_config,
-    )
-    dkb.collection_name = collection_name
-    dkb._initialized = True
 
     chunks_added = await dkb.add_papers(papers, include_full_text=True)
 
