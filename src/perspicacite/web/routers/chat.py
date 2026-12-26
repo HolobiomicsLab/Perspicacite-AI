@@ -607,14 +607,24 @@ async def chat_endpoint(request: ChatRequest, raw_request: Request):
         }
 
 
+def _named_kbs(request: ChatRequest) -> list[str]:
+    """Return the KBs that the question names."""
+    return request.kb_names or ([request.kb_name] if request.kb_name else [])
+
+
 async def _metas_to_query(names: list[str]) -> tuple[list[Any], str | None]:
-    """Return the records of the KBs to query together, or the reason why they cannot be."""
+    """Return the records of the KBs to query, or the reason why they cannot be.
+
+    ``default`` alone is what a client sends for no KB: it can be missing.
+    """
     from perspicacite.retrieval.multi_kb import check_embedding_compat
 
+    if not app_state.session_store:
+        return [], None
     metas = [await app_state.session_store.get_kb_metadata(name) for name in names]
     missing = [name for name, meta in zip(names, metas, strict=True) if meta is None]
     if missing:
-        return [], f"Knowledge base not found: {missing[0]}"
+        return [], None if names == ["default"] else f"Knowledge base not found: {missing[0]}"
     return metas, check_embedding_compat(metas)
 
 
@@ -837,20 +847,18 @@ async def _copyright_filter_for_router(
         return full_answer
 
 
-async def _prepare_agentic_kbs(request: ChatRequest, kb_names: list[str]) -> str | None:
+async def _prepare_agentic_kbs(request: ChatRequest) -> str | None:
     """Give the agentic mode the KBs of the question and their embedding model.
 
-    Returns the reason when several KBs cannot be queried together.
+    Returns the reason when they cannot be queried.
     """
     from perspicacite.rag.agentic.context import set_request_overrides
     from perspicacite.rag.kb_compat import provider_for_kb
 
-    metas: list[Any] = []
+    metas, refusal = await _metas_to_query(_named_kbs(request))
+    if refusal:
+        return refusal
     model_of_the_kbs = None  # that of the server
-    if kb_names and app_state.session_store:
-        metas, refusal = await _metas_to_query(kb_names)
-        if refusal and len(kb_names) > 1:
-            return refusal
     if metas:
         model_of_the_kbs = provider_for_kb(metas[0], app_state.embedding_provider, app_state.config)
     set_request_overrides(
@@ -933,8 +941,7 @@ async def _stream_agentic(request: ChatRequest, conversation_id: str | None = No
     if known_retractions:
         known_retractions.refresh_in_background()
 
-    kb_names = request.kb_names or [name for name in [request.kb_name] if name]
-    refusal = await _prepare_agentic_kbs(request, kb_names)
+    refusal = await _prepare_agentic_kbs(request)
     if refusal:
         yield f"data: {json.dumps({'type': 'error', 'message': refusal})}\n\n"
         return
@@ -942,7 +949,7 @@ async def _stream_agentic(request: ChatRequest, conversation_id: str | None = No
     async for event in app_state.orchestrator.chat(
         query=request.query,
         session_id=request.session_id,
-        kb_name=kb_names[0] if kb_names else None,
+        kb_name=next(iter(_named_kbs(request)), None),
         stream=True,
         max_papers_to_download=request.max_papers_to_download,
         databases=request.databases,
@@ -1191,14 +1198,16 @@ async def _stream_rag_mode(request: ChatRequest, conversation_id: str | None = N
             else:
                 effective_kb_names = compatible
 
-    elif request.kb_names and len(request.kb_names) > 1 and app_state.session_store:
-        _, refusal = await _metas_to_query(request.kb_names)
+    else:
+        named = _named_kbs(request)
+        _, refusal = await _metas_to_query(named)
         if refusal:
             yield f"data: {json.dumps({'type': 'error', 'message': refusal})}\n\n"
             return
-        effective_kb_names = request.kb_names
-    elif request.kb_names and len(request.kb_names) == 1:
-        effective_kb_name = request.kb_names[0]
+        if len(named) > 1:
+            effective_kb_names = named
+        elif named:
+            effective_kb_name = named[0]
 
     # Resolve provider/model from server-side config so the chat router
     # respects llm.default_provider / llm.default_model from config.yml

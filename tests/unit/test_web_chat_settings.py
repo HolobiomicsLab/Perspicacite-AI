@@ -146,7 +146,11 @@ async def test_the_agentic_mode_takes_the_model_of_the_kb(
 
 @pytest.mark.parametrize(
     ("names", "reason"),
-    [(["a", "lost"], "Knowledge base not found: lost"), (["a", "old"], "different embedding")],
+    [
+        (["lost"], "Knowledge base not found: lost"),
+        (["a", "lost"], "Knowledge base not found: lost"),
+        (["a", "old"], "different embedding"),
+    ],
 )
 async def test_the_agentic_mode_says_why_kbs_cannot_be_searched(
     state: Any, monkeypatch: pytest.MonkeyPatch, names: list[str], reason: str
@@ -155,6 +159,20 @@ async def test_the_agentic_mode_says_why_kbs_cannot_be_searched(
     assert not given
     assert [event["type"] for event in events] == ["error"]
     assert reason in events[0]["message"]
+
+
+async def test_a_kb_that_does_not_exist_is_an_error_in_the_other_modes(
+    state: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen = _engine(
+        state, monkeypatch, StreamEvent.content("x"), StreamEvent.done("", 0, "basic", 1)
+    )
+    with pytest.raises(HTTPException, match="Knowledge base not found: lost"):
+        await _ask(mode="basic", kb_name="lost")
+    assert not seen
+    for name in (None, "default", "a"):  # no KB, what some clients send for it, and one that exists
+        await _ask(mode="basic", kb_name=name)
+    assert [question.kb_name for question in seen] == ["default", "default", "a"]
 
 
 async def test_recent_papers_come_first_in_the_agentic_search() -> None:

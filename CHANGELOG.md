@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the search. In the agentic mode, a choice of several knowledge bases searched none of them, and a
   base indexed with another embedding model than the server's gave nothing. The agentic mode now
   also follows `recency_weight` when it searches a knowledge base, in `generate_report` too.
+- A question that names a knowledge base that does not exist is an error, in every mode. The answer
+  came from a search of the literature, and nothing said so.
 - The `context` of a question, given by the client or drawn from the answer before it, reaches the
   literature search of the `basic` mode when the answer is streamed. It was lost on the way.
 - `POST /api/chat` with `stream: false` treats the `basic` mode as the others. A failure is an HTTP
