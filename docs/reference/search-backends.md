@@ -16,7 +16,7 @@ checked. Every throttled, abandoned or refused database is reported there:
 | `rate_limit_blocked` | One or more databases answered HTTP 429 and contributed nothing. | Wait, add a key, or query other databases. |
 | `rate_limit_low` | A database's remaining quota is low; the next calls may be throttled. | Space out calls. |
 | `partial_results_timeout` | A database did not finish within the collection deadline. Its collector is stopped, so it does not keep using the quota after the call returns. | Narrow the year range or query one database. |
-| `requested_databases_unavailable` | An explicitly requested database is unknown, not configured, or circuit-broken. Nothing else is substituted. | Check the name and the configuration below. |
+| `requested_databases_unavailable` | Named databases were not searched. `reasons` says why for each: a key, a contact address, a setting, the `scilex` extra, or repeated failures. Nothing else is substituted. | Give what is missing, or name others. |
 | `unknown_apis_dropped` | Names passed to SciLEx that it does not handle. | Informational. |
 | `source_paused` | The named databases refused a recent call (HTTP 429, or a spent Valency quota). They were not asked this time. `retry_after_s` tells when they will be. | Nothing: the other databases answered. Name others if you need more. |
 | `valency_quota_exhausted`, `valency_auth_failed`, `valency_error`, `valency_notice` | Valency refused the call (quota, token) or returned a notice. `database` is `valency`. | Wait for the quota reset, check the token, or query other databases. |
@@ -29,11 +29,22 @@ A search that names no database asks:
 2. `openalex`;
 3. `pubmed`, when a contact address is set (`keys.contact_email`).
 
-`search_literature` also adds the databases of the question's field, such as `inspire` for
-particle physics. `search.default_databases` replaces the whole list. `GET /api/databases` and
-the `suggest_databases` tool give what applies on your server.
+`search_literature` also adds the databases of the question's field: `europepmc` for life
+sciences, `pubchem` for chemistry, `inspire` for particle physics, `dblp_sparql` for computer
+science when it is enabled. `search.default_databases` replaces the whole list. `GET /api/databases` and
+the `suggest_databases` tool give what applies on your server, and what each of the other
+databases needs.
 
-`semantic_scholar` and `arxiv` are searched only when named. Measured on 24 December 2026 with
+The lists are merged by adding ranks (reciprocal rank fusion): a paper that several databases
+rank high comes first, and each database has its place in a short list. Measured on 26 December
+2026 with twelve topics, mostly in metabolomics, and a language model as judge: 12.3 of the
+first 20 papers were about the topic with Valency, OpenAlex and PubMed, 10.5 without any key.
+
+With `article_type`, the search keeps reviews, articles, conference papers or preprints only.
+OpenAlex, PubMed and Europe PMC take this type in the request. The papers of the other databases
+are sorted by the type they state, their DOI or their title, and `warnings` counts those left out.
+
+`semantic_scholar`, `arxiv` and `core` are searched only when named. Measured on 24 December 2026 with
 seven questions from different fields: Valency gave 20 papers with their abstracts in 2 to 4 s
 each time, OpenAlex 20 in 1 to 3 s; Semantic Scholar without a key and arXiv gave none, after
 about 30 s. The arXiv route matches the whole query as one exact phrase, so it suits a term of
@@ -45,16 +56,18 @@ A database that answers HTTP 429 is not asked again for five minutes (longer if 
 
 | `databases=` | Route | Key | Free allowance and behaviour |
 |---|---|---|---|
-| `pubmed` | Standalone Entrez adapter | `keys.ncbi` (optional). The adapter needs a real `keys.contact_email`; without one it is skipped and SciLEx's PubMed answers instead. | 3 requests/s without a key, 10 with one. Results are sorted by relevance. When this adapter runs, SciLEx's own PubMed backend is not queried, so one call never hits NCBI twice. |
-| `europepmc` | Europe PMC REST | none | Selected whenever it is named, whatever the query's domain. |
+| `pubmed` | Standalone Entrez adapter | `keys.ncbi` (optional). The adapter needs a real `keys.contact_email`; without one it is skipped, and SciLEx's PubMed answers instead when the extra is installed. | 3 requests/s without a key, 10 with one. Results are sorted by relevance. When this adapter runs, SciLEx's own PubMed backend is not queried, so one call never hits NCBI twice. |
+| `europepmc` | Europe PMC REST | none | Searches titles and abstracts, then the full text when they give too few papers. A query with its own fields, as in `AUTH:"Huber F"`, is sent as it is. |
 | `arxiv` | SciLEx | none | arXiv asks for a 3 s gap between requests, so only the most recent years that fit the collection deadline are queried, one query per year (about 9 years at the default 36 s deadline). |
 | `semantic_scholar` | SciLEx | `keys.semantic_scholar` (optional) | Without a key, the public tier throttles almost immediately. With a key, requests start 1 s apart and the pacing adapts: each 429 doubles the gap (up to 16 s, or the server's `Retry-After`) and the request is retried while the collection deadline allows; successes shorten the gap again. A contended key makes searches slower, not empty. When the last retry is refused too, the database is paused for five minutes. The whole year span is sent as one ranged query (`year=2001-2026`). Do not share a key between two running servers: they share its rate limit. |
-| `openalex` | SciLEx | `keys.openalex` (optional), sent as `api_key=`; `keys.contact_email` is sent as `mailto=`. | Credit-based since 2026: the free tier is 1,000 credits ($0.10) a day and a search costs 10, so about 100 searches a day, reset at 00:00 UTC. KB builds, DOI discovery and citation snowballing call OpenAlex too and draw on the same budget. The whole year span is sent as one ranged query. |
+| `openalex` | Direct | `keys.openalex` (optional), sent as `api_key=`; `keys.contact_email` is sent as `mailto=`. | Credit-based since 2026: the free tier is 1,000 credits ($0.10) a day and a search costs 10, so about 100 searches a day, reset at 00:00 UTC. KB builds, DOI discovery and citation snowballing call OpenAlex too and draw on the same budget. The whole year span is sent as one ranged query. |
 | `google_scholar` | SerpApi, else headless Chromium | `keys.serpapi` (SerpApi has a small free tier and paid plans); `keys.openrouter` for the CAPTCHA fallback | Needs `google_scholar.enabled: true` and `google_scholar` in `search.enabled_providers`. Without SerpApi, Google answers headless browsing with a CAPTCHA; with `google_scholar.openrouter_fallback_enabled: true` and an OpenRouter key (`OPENROUTER_API_KEY` alone is enough), an OpenRouter web search answers instead. Perspicacité never solves or bypasses a CAPTCHA. |
 | `valency` | Valency MCP server (`semantic_search_papers`, streamable HTTP) | `keys.valency` / `VALENCY_API_KEY` (bearer token from valency.io) | Asked first by default whenever a token is set (list `"-valency"` in `search.enabled_providers` to turn it off). Free tier: 100 calls a day, 1,000 a week for a verified account. Semantic search over PubMed, arXiv, bioRxiv, medRxiv, ChemRxiv and other preprint servers; results carry DOI, abstract, authors and date; an arXiv paper gets the DOI that arXiv registers. **Each query is sent to Valency Systems, Inc. (United States), which logs the queries of free accounts.** Its [terms](https://www.valency.io/legal/terms/) limit a free account to personal, non-commercial research and forbid giving third parties access through your token: do not set one on a server that you open to others. Quota or auth refusals come back as a `valency_quota_exhausted` / `valency_auth_failed` warning. |
 | `ads` | NASA ADS | `keys.ads` (free token) | Skipped without a token. |
 | `core` | CORE | `keys.core` (optional) | Works without a key at a lower rate limit. |
-| `pubchem`, `inspire`, `dblp` | Standalone providers | none | Usual courtesy limits. PubChem's PubMed hop uses `keys.contact_email` and `keys.ncbi`. |
+| `ieee`, `springer` | SciLEx | `keys.ieee`, `keys.springer` | Left out without a key. |
+| `dblp` | SciLEx, or DBLP's SPARQL service with `dblp_sparql` in `search.enabled_providers` | none | Computer science. |
+| `pubchem`, `inspire` | Standalone providers | none | Usual courtesy limits. PubChem's PubMed hop uses `keys.contact_email` and `keys.ncbi`. |
 | `crossref` | Accepted name, but no search provider is configured | — | Returns `requested_databases_unavailable`. Crossref is still used for DOI metadata during ingestion. |
 
 Each key above is a `keys.<name>` field of `config.yml` with one or more

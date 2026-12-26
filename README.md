@@ -82,8 +82,7 @@ output, and you stop at the first mismatch. Three rules:
 ## First run
 
 ```bash
-# 1. a knowledge base from a live search (multi-database search needs the SciLEx extra)
-uv sync --extra scilex
+# 1. a knowledge base from a live search
 uv run perspicacite -c config.yml search-to-kb --query "ion identity molecular networking" --kb iin --max-results 20
 
 # 2. or from your own references

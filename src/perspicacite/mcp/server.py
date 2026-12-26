@@ -54,6 +54,7 @@ from perspicacite.pipeline.asb.collection_ingest import (
 from perspicacite.pipeline.asb.edam_filter import edam_pre_filter
 from perspicacite.rag.kb_compat import provider_for_kb
 from perspicacite.rag.paper_metadata_codec import decode_paper_metadata_json
+from perspicacite.search.article_types import check_article_type
 
 logger = get_logger("perspicacite.mcp.server")
 
@@ -546,13 +547,17 @@ async def search_literature(
         max_results: Maximum number of results to return (1-50)
         year_min: Earliest publication year (inclusive)
         year_max: Latest publication year (inclusive)
-        article_type: Filter by type ("review", "article", "conference")
+        article_type: One type of paper: "review", "article" (in a journal, not a
+            review), "conference" or "preprint". OpenAlex, PubMed and Europe PMC are
+            asked for this type. What the others return is sorted by the type they
+            state, the DOI or the title.
         databases: Exact databases to search: ``valency``, ``openalex``,
             ``pubmed``, ``europepmc``, ``semantic_scholar``, ``arxiv``,
             ``crossref``, ``google_scholar``, ``pubchem``, ``inspire``,
-            ``dblp`` and ``ads`` (legacy alias ``dblp_sparql`` is also
-            accepted). Explicit selections never fall back to another
-            database; unavailable names are returned in ``warnings``. Without
+            ``core``, ``ieee``, ``springer``, ``dblp`` and ``ads`` (legacy alias
+            ``dblp_sparql`` is also accepted). Explicit selections never fall
+            back to another database; ``warnings`` names those that could not be
+            searched, with the reason (a key, a setting, the scilex extra). Without
             this argument the search goes to ``valency`` when its key is set,
             OpenAlex, PubMed and the databases of the query's field, but not to
             ``semantic_scholar``. A database that refused a call is not asked
@@ -619,6 +624,11 @@ async def search_literature(
     state = _require_state()
     if isinstance(state, str):
         return state
+
+    try:
+        article_type = check_article_type(article_type)
+    except ValueError as exc:
+        return _json_error(str(exc))
 
     from perspicacite.rag.telemetry import ResponseMetadataCollector
     from perspicacite.search.default_sources import default_databases
@@ -4916,7 +4926,7 @@ async def build_kb_from_search(
     resolve_doi_budget: int = 25,
     ctx: Context | None = None,
 ) -> str:
-    """Build or enrich a KB from a SciLEx multi-database search.
+    """Build or enrich a KB from a search in several databases.
 
     Runs ``query`` against the server's default databases (or those named in
     ``databases``), applies year / citation / abstract filters, then
@@ -4930,17 +4940,18 @@ async def build_kb_from_search(
     **Latency:** minutes to tens of minutes (fan-out + per-paper enrichment). Run async via /api/jobs/* or use long client timeouts.
 
     Args:
-        query: Free-text research question (used verbatim by SciLEx).
+        query: Free-text research question, sent as it is.
         kb_name: Target KB; created if missing and ``create_if_missing``.
-        max_results: Max hits to pull from SciLEx (1–100).
+        max_results: Max hits to keep from the search (1–100).
         databases: Databases to query, by the names ``search_literature``
             accepts. Default: valency when its key is set, otherwise europepmc,
             then openalex, and pubmed when a contact address is set.
         min_year / max_year: Drop hits outside this range.
         min_citations: Drop hits below this citation count (uses
-            citation_count when SciLEx provides it; treats missing as 0).
+            citation_count when a database provides it; treats missing as 0).
         require_abstract: Drop hits without an abstract.
-        article_type: Optional "review" / "article" / "conference".
+        article_type: Optional "review", "article", "conference" or "preprint",
+            as in ``search_literature``.
         create_if_missing: When False, error if KB doesn't already exist.
         description: KB description (used only when creating).
         dry_run: Return the filtered DOI list without fetching PDFs.
@@ -4964,6 +4975,10 @@ async def build_kb_from_search(
         return _json_error("max_results must be 1..100")
     if resolve_doi_budget < 1 or resolve_doi_budget > 100:
         return _json_error("resolve_doi_budget must be 1..100")
+    try:
+        article_type = check_article_type(article_type)
+    except ValueError as exc:
+        return _json_error(str(exc))
 
     try:
         from perspicacite.llm.mcp_sampling import use_mcp_context
@@ -7881,30 +7896,37 @@ async def suggest_databases(query: str, hints: list[str] | None = None) -> str:
     the query (plus optional ``hints``); no LLM is involved, so the same input
     always yields the same output. Examples: biomedical → pubmed/europepmc;
     machine learning / physics → arxiv; high-energy physics → inspire;
-    chemistry → pubchem. The server's default databases are always included, so
-    a recommendation is never empty: valency when its key is set, otherwise
-    europepmc, then openalex, and pubmed when a contact address is set.
+    chemistry → pubchem. The server's default databases are always included:
+    valency when its key is set, otherwise europepmc, then openalex, and pubmed
+    when a contact address is set. ``recommended`` is empty only when none of
+    them can be searched now.
 
     Args:
         query: The research question or topic to search for.
         hints: Optional extra terms (e.g. ["chemistry"]) to steer the topic match.
 
     Returns:
-        JSON {"success": True, "recommended": [...], "about": {...},
-        "reasoning": "...", "all_known": [...]}. ``about`` says what each
-        recommended database covers and how to write its query. ``all_known`` is
-        the sorted set of every database name accepted by ``search_literature``.
+        JSON {"success": True, "recommended": [...], "unavailable": {...},
+        "about": {...}, "reasoning": "...", "all_known": [...]}. ``unavailable``
+        names the databases that suit the topic but that this server cannot
+        search, with what each one needs. ``about`` says what each recommended
+        database covers and how to write its query. ``all_known`` is the sorted
+        set of every database name accepted by ``search_literature``.
     """
     from perspicacite.search.database_advisor import suggest_databases_for_query
+    from perspicacite.search.domain_aggregator import build_aggregator
     from perspicacite.search.scilex_adapter import KNOWN_DATABASES
 
     state = _require_state()
     config = None if isinstance(state, str) else state.config
     suggestion = suggest_databases_for_query(query, hints=hints, config=config)
+    missing = build_aggregator(config).unavailable(suggestion.databases) if config else {}
+    recommended = [name for name in suggestion.databases if name not in missing]
     return _json_ok(
         {
-            "recommended": suggestion.databases,
-            "about": suggestion.about,
+            "recommended": recommended,
+            "unavailable": missing,
+            "about": {k: v for k, v in suggestion.about.items() if k in recommended},
             "reasoning": suggestion.reasoning,
             "all_known": sorted(KNOWN_DATABASES),
         }

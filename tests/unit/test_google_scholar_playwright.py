@@ -380,3 +380,16 @@ async def test_openrouter_fallback_not_called_without_any_key():
         delay_seconds=0.0, openrouter_fallback_enabled=True, openrouter_api_key=""
     )
     assert await _capture_openrouter_key(provider) == []
+
+
+@pytest.mark.asyncio
+async def test_scholar_says_why_it_gave_nothing(monkeypatch):
+    """Without a browser the search came back empty, and the answer said that it ran cleanly."""
+    import sys
+
+    from perspicacite.search.serpapi_scholar import GoogleScholarChainProvider
+
+    monkeypatch.setitem(sys.modules, "playwright.async_api", None)
+    chain = GoogleScholarChainProvider([GoogleScholarPlaywrightProvider(delay_seconds=0.0)])
+    assert await chain.search("spectra") == []
+    assert "playwright install chromium" in chain.last_warning["error"]

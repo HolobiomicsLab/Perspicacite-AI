@@ -4,8 +4,11 @@ from types import SimpleNamespace
 
 import pytest
 
+from perspicacite.config.schema import Config
 from perspicacite.models.papers import Paper, PaperSource
+from perspicacite.search import domain_aggregator, europepmc_search, source_pause
 from perspicacite.search.domain_aggregator import DomainAwareAggregator, ProviderHealthTracker
+from perspicacite.search.scilex_adapter import KNOWN_DATABASES
 
 
 @pytest.fixture(autouse=True)
@@ -313,12 +316,68 @@ async def test_explicit_unknown_database_never_falls_back():
         {
             "kind": "requested_databases_unavailable",
             "databases": ["not_a_database"],
+            "reasons": {"not_a_database": "is not a database of this server"},
             "advice": (
-                "These explicitly requested databases are unknown, not configured, "
-                "or currently unavailable. No fallback databases were substituted."
+                "These explicitly requested databases were not searched, for the reasons "
+                "given. No fallback databases were substituted."
             ),
         }
     ]
+
+
+@pytest.fixture
+def plain_install(monkeypatch):
+    """Build the aggregator of a server without extras, keys or contact address."""
+    from perspicacite.search.scilex_adapter import SciLExAdapter
+
+    monkeypatch.setattr(SciLExAdapter, "_check_scilex", lambda self: False)
+    monkeypatch.setattr(domain_aggregator, "get_credential", lambda name, config=None: None)
+    monkeypatch.setattr(domain_aggregator, "contact_email", lambda config=None: None)
+    return domain_aggregator.build_aggregator(Config())
+
+
+@pytest.mark.asyncio
+async def test_a_plain_install_searches_openalex(plain_install, monkeypatch):
+    """The documentation says that it needs no key and no extra."""
+    asked = {}
+
+    async def call(provider, *, extra_kwargs, **_):
+        asked[provider.name] = extra_kwargs.get("apis")
+        return []
+
+    monkeypatch.setattr(plain_install, "_call_provider", call)
+    await plain_install.search("mass spectral similarity")
+    assert asked["scilex"] == ["openalex"]
+    assert "europepmc" in asked
+
+
+def test_every_database_left_out_has_its_reason(plain_install):
+    reasons = plain_install.unavailable(sorted(KNOWN_DATABASES))
+    assert not {"openalex", "europepmc", "inspire", "pubchem", "core"} & set(reasons)
+    assert "contact address" in reasons["pubmed"]
+    assert "keys.valency" in reasons["valency"]
+    assert "keys.ads" in reasons["ads"]
+    for name in ("arxiv", "semantic_scholar", "dblp", "dblp_sparql", "ieee", "springer"):
+        assert "scilex extra" in reasons[name]
+    assert "keys.ieee" in reasons["ieee"]
+    assert "enabled_providers" in reasons["google_scholar"]
+    assert "is not searched" in reasons["crossref"]
+    assert not [r for r in reasons.values() if "not a database" in r]
+
+
+def test_a_paused_database_cannot_be_searched_now(plain_install, monkeypatch):
+    monkeypatch.setattr(source_pause, "_UNTIL", {})
+    source_pause.pause_source("europepmc", 60)
+    assert "refused a recent call" in plain_install.unavailable(["europepmc"])["europepmc"]
+
+
+def test_a_database_that_did_not_start_says_so(monkeypatch):
+    def fail():
+        raise OSError("no certificate")
+
+    monkeypatch.setattr(europepmc_search, "EuropePMCSearchProvider", fail)
+    reasons = domain_aggregator.build_aggregator(Config()).unavailable(["europepmc"])
+    assert reasons["europepmc"] == "could not start on this server (OSError: no certificate)"
 
 
 @pytest.mark.asyncio
@@ -409,3 +468,25 @@ def test_build_aggregator_reads_ncbi_api_key_from_environment(monkeypatch):
         "email": "researcher@university.edu",
         "api_key": "ncbi-secret",
     }
+
+
+@pytest.mark.asyncio
+async def test_every_database_has_its_place_in_the_results():
+    """PubMed alone filled the answer, and what the others had found was cut off."""
+    pubmed = _Provider("pubmed", [_paper(f"10.1/p{i}") for i in range(25)])
+    valency = _Provider("valency", [_paper(f"10.1/v{i}") for i in range(25)])
+    agg = DomainAwareAggregator([pubmed, valency], provider_timeout_s=5.0)
+    found = await agg.search("spectra", max_results=6)
+    assert [p.doi for p in found] == [
+        "10.1/p0", "10.1/v0", "10.1/p1", "10.1/v1", "10.1/p2", "10.1/v2"
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_paper_found_by_several_databases_comes_first():
+    one = _Provider("one", [_paper("10.1/a"), _paper("10.1/B"), _paper("10.1/c")])
+    two = _Provider("two", [_paper("10.1/d"), _paper("10.1/e"), _paper("10.1/b")])
+    agg = DomainAwareAggregator([one, two], provider_timeout_s=5.0)
+    found = await agg.search("spectra")
+    assert [p.doi for p in found] == ["10.1/B", "10.1/a", "10.1/d", "10.1/e", "10.1/c"]
+    assert found[0].discovery_sources == ["one", "two"]

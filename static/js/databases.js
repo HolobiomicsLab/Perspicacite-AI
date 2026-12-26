@@ -1,12 +1,16 @@
 /* Database-source checkboxes in the sidebar (Valency, OpenAlex, etc.).
-   The server says which ones to preselect and which ones lack a key. */
+   The server says which ones to preselect, which ones lack a key and which ones it cannot use. */
 
 function applyDatabaseDefaults(info) {
     document.querySelectorAll('.db-option').forEach(opt => {
         const chosen = info.default.includes(opt.dataset.db);
         opt.querySelector('input').checked = chosen;
         opt.classList.toggle('selected', chosen);
-        if (info.missing_key.includes(opt.dataset.db)) {
+        const reason = info.unavailable[opt.dataset.db];
+        if (reason) {
+            opt.classList.add('missing-key');
+            opt.title = `Not searched on this server: it ${reason}.`;
+        } else if (info.missing_key.includes(opt.dataset.db)) {
             opt.classList.add('missing-key');
             opt.title = 'This database needs a key that is not set on this server.';
         }

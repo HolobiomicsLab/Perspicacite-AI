@@ -94,7 +94,7 @@ async def test_year_filter_in_query(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_http_error_returns_empty(monkeypatch):
+async def test_an_error_reaches_the_aggregator(monkeypatch):
     from perspicacite.search.ads_search import ADSSearchProvider
 
     async def mock_get(self, url, **kwargs):
@@ -103,8 +103,8 @@ async def test_http_error_returns_empty(monkeypatch):
     monkeypatch.setattr(httpx.AsyncClient, "get", mock_get)
 
     provider = ADSSearchProvider(api_key="tok")
-    papers = await provider.search("test")
-    assert papers == []
+    with pytest.raises(Exception, match=r"network error|connection refused|auth failed"):
+        await provider.search("test")
 
 
 def test_provider_metadata():
