@@ -1,4 +1,4 @@
-// The six RAG modes supported by the Perspicacité chat router.
+// The RAG modes of the Perspicacité chat router. See useOfferedModes for those a server runs.
 // Wording is GUI-only; values must match the backend `ChatRequest.mode` enum.
 
 export type RAGMode =

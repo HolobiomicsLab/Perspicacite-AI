@@ -332,6 +332,7 @@ export type Health = {
   status: string;
   initialized?: boolean;
   llm?: { default_provider?: string; default_model?: string };
+  deep_research?: boolean; // whether this server runs the mode, off by default
 };
 
 export const health = () => get<Health>("/api/health");
