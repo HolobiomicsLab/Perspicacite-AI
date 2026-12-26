@@ -83,7 +83,7 @@ class AgenticRAGMode(BaseRAGMode):
     def __init__(self, config: Any):
         super().__init__(config)
         self._orchestrator = None
-        self._built_for: Any = None  # embedding provider of ``_orchestrator``
+        self._built_for: Any = None  # embedding provider and model of ``_orchestrator``
         self._config = config
 
         # Extract settings for backward compatibility
@@ -102,21 +102,21 @@ class AgenticRAGMode(BaseRAGMode):
 
     def _get_orchestrator(
         self,
+        request: RAGRequest,
         llm: Any,
         vector_store: Any,
         embedding_provider: Any,
         tools: Any,
     ) -> "AgenticOrchestrator":
-        """Return the orchestrator, built again when the KB needs another embedding model."""
-        if self._orchestrator is None or self._built_for not in (None, embedding_provider):
+        """Return the orchestrator, built again when the KB or the request needs other models."""
+        needs = (embedding_provider, request.provider, request.model)
+        if self._orchestrator is None or self._built_for not in (None, needs):
             from perspicacite.rag.agentic import AgenticOrchestrator
-
-            # Create LLM adapter if needed
-            if not hasattr(llm, "complete"):
-                raise ValueError("LLM must have a complete method")
+            from perspicacite.rag.agentic.llm_adapter import LLMAdapter
 
             self._orchestrator = AgenticOrchestrator(
-                llm_client=llm,
+                # The orchestrator gives a prompt, and the client of the engine takes messages.
+                llm_client=LLMAdapter(llm, model=request.model, provider=request.provider),
                 tool_registry=tools,
                 embedding_provider=embedding_provider,
                 vector_store=vector_store,
@@ -129,7 +129,7 @@ class AgenticRAGMode(BaseRAGMode):
                 ),
                 config=self._config,
             )
-            self._built_for = embedding_provider
+            self._built_for = needs
         return self._orchestrator
 
     def _build_kb_metas_for_request(self, request: RAGRequest) -> list:
@@ -163,7 +163,9 @@ class AgenticRAGMode(BaseRAGMode):
 
         Delegates to AgenticOrchestrator internally.
         """
-        orchestrator = self._get_orchestrator(llm, vector_store, embedding_provider, tools)
+        orchestrator = self._get_orchestrator(
+            request, llm, vector_store, embedding_provider, tools
+        )
 
         logger.info("AgenticRAGMode delegating to AgenticOrchestrator", query=request.query)
 
@@ -236,7 +238,9 @@ class AgenticRAGMode(BaseRAGMode):
 
         Delegates to AgenticOrchestrator internally.
         """
-        orchestrator = self._get_orchestrator(llm, vector_store, embedding_provider, tools)
+        orchestrator = self._get_orchestrator(
+            request, llm, vector_store, embedding_provider, tools
+        )
 
         logger.info("AgenticRAGMode streaming via AgenticOrchestrator", query=request.query)
 
