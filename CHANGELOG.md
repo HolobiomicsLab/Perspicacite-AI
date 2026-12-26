@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-26
+
+The question modes and the passage tools read what answers the question, wherever it stands in a
+paper, tables included. Texts that are incomplete and papers that were retracted are said so. An
+agent can do the synthesis itself, with the same passages as the server, and deep research now
+runs in that agent.
+
 ### Added
 
 - What a text lacks is said in the text and in the answers. A table given only as a picture, or an
@@ -58,19 +65,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The `basic` and `advanced` modes show the model the passages that answer the question. They chose a
   paper for its best passage, then read only the first 4,000 or 12,000 characters of it. They now
-  read its record, its abstract and its best passages, within 8,000 and 12,000 characters. On 150
-  precise questions, `basic` answers 39 % instead of 10 %, and `advanced` 63 % instead of 37 %.
-  `search_fused_passages` with `paper_context_chars` returns the same text.
-- `basic`, `advanced` and `search_fused_passages` with `paper_context_chars` read a paper in shorter
-  pieces, within the same limits. The passages found, up to 20 per paper instead of 5, are cut at the
-  ends of sentences into pieces of about 150 words, and the pieces closest to the question are read.
-  A table is cut between two rows, and a part of it is read with its caption, its headings, its units
-  and the name of its group. On the 1,451 questions of the QASPER test set, with Mistral Flash and the
-  default local index, the answer score goes from 55.0 to 59.9 (62.7 with the whole paper, 61.0 with
-  a plain search over an index of short pieces). On 36 questions about metabolomics methods, `basic`
-  gives 29 complete answers instead of 18, and `advanced` 33 instead of 29. One right answer of
-  `advanced` became wrong: a caption was read without the sentence that gives the result. Existing
-  indexes are kept.
+  read its record, its abstract, and the pieces of about 150 words closest to the question, cut at
+  the ends of sentences in up to 20 passages of the paper, within 8,000 and 12,000 characters. A
+  table is cut between two rows, and a part of it is read with its caption, its headings, its units
+  and the name of its group. `search_fused_passages` with `paper_context_chars` returns the same
+  text. Existing indexes are kept.
+  - On 150 precise questions, reading the best passages instead of the start of the paper took
+    `basic` from 10 to 39 % of right answers, and `advanced` from 37 to 63 %. This was measured
+    before the passages were cut into pieces.
+  - On the 1,451 questions of the QASPER test set, the right paper being given, with Mistral Flash
+    and the default local index, the answer score is 59.9. It is 48.4 with the beginning of the
+    paper at the same length, 55.0 with whole passages, 61.0 with a plain search over an index of
+    short pieces, and 62.7 with the whole paper.
+  - On 36 questions about metabolomics methods, graded by a language model, `basic` gives 28
+    complete answers and `advanced` 33. With whole passages, they gave 18 and 29. One right answer
+    of `advanced` became wrong: a caption was read without the sentence that gives the result.
 - The `contradiction` mode reads up to two whole passages of each paper. It read the first 600
   characters of one passage, about a tenth of it. On the 188 judged claims of the SciFact
   development set, 80 % of the verdicts are right instead of 65 %, with Mistral Flash.
@@ -125,7 +134,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The search tools of the MCP server (`search_knowledge_base`, `search_by_passage`,
   `get_relevant_passages`, `search_fused_passages`, `search_literature`, `web_search`,
   `get_paper_content`) add a `retraction` field to a source that was retracted or is under an
-  expression of concern, so that an agent that writes the answer itself sees it.
+  expression of concern, so that an agent that writes the answer itself sees it. The usage guide
+  and the skill say what a notice means, and that its absence proves nothing.
 - The MCP prompts reach the client again: FastMCP 3 refused their format. `literature_review` no
   longer names an argument that `generate_report` does not have.
 - `generate_report` applies `max_total_seconds` to every mode; `basic` and `advanced` now
@@ -147,10 +157,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `95% CI [3.3, 6.5]`. It took them for words added by the writer and called the quote altered. A
   bracket that holds a number or a charge must now be in the paper. A `+` or a minus sign lost or
   added before a number is shown, as in `80 °C` for `−80 °C`.
+- An installed package holds its web page. The server of a package built with `uv build` stopped when it
+  started, because the folders `static/` and `templates/` stayed in the repository.
+- The help of `perspicacite mcp` gives a command that works from a checkout. It named a package that is
+  not published yet.
 - The web page offers deep research only when the server runs it, and a saved preference for it falls
   back to `advanced`. `GET /api/health` says so in `deep_research`.
-- `search_knowledge_base` over several knowledge bases flags retracted papers, as over one. The
-  usage guide and the skill for agents say what a notice means, and what its absence does not.
 - A question that names a paper, by its title in quotes or its DOI, no longer stops `basic` and
   `advanced` with an error when the search did not return that paper. The paper is looked up in the
   knowledge bases that are searched.
@@ -179,10 +191,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and keeps the metadata counts when only the vectors cannot be read (#43).
 - A knowledge base keeps its creation date: reads made one up on each call, and each save
   reset the stored one (#43).
-- An installed package holds its web page. The server of a package built with `uv build` stopped when it
-  started, because the folders `static/` and `templates/` stayed in the repository.
-- The help of `perspicacite mcp` gives a command that works from a checkout. It named a package that is
-  not published yet.
 - Reports now stop at their wall-clock budget when a model or embedding provider does not
   answer. Cancellation is not retried, provider calls and threaded embeddings are bounded,
   and a timeout returns `success: false` while retaining sources already retrieved.
