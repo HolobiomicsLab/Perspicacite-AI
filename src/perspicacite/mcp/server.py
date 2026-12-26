@@ -208,11 +208,21 @@ def _json_error(message: str, **extra: Any) -> str:
 
 
 def _with_success(tool: Any) -> Any:
-    """Add ``success`` and ``ok`` to the dict a tool returns, as the other tools have them."""
+    """Add ``success`` and ``ok`` to the dict a tool returns, as the other tools have them.
+
+    An exception becomes the ``error`` of the answer. FastMCP would only give the name of the
+    tool, since the text can hold a key: ``redact`` masks it here.
+    """
 
     @functools.wraps(tool)
     async def answer(*args: Any, **kwargs: Any) -> dict[str, Any]:
-        result = await tool(*args, **kwargs)
+        try:
+            result = await tool(*args, **kwargs)
+        except Exception as exc:
+            from perspicacite.config.credentials import redact
+
+            logger.error("mcp_tool_failed", tool=tool.__name__, error=str(exc), exc_info=True)
+            result = {"error": redact(f"{type(exc).__name__}: {exc}")}
         done = not result.get("error")
         return {"success": done, "ok": done, **result}
 
@@ -4560,30 +4570,22 @@ async def ingest_urls_to_kb(
                 kb_meta.chunk_count += added
                 await state.session_store.save_kb_metadata(kb_meta)
 
-    if not written_paths and not arxiv_dois:
-        return {"added_chunks": 0, "files": 0, "results": results}
-    if not written_paths:
-        return {
-            "added_chunks": int(arxiv_chunks),
-            "files": len(arxiv_dois),
-            "results": results,
-        }
-
     reg = _InlineJob()
-    ingest_result = await _ingest(
-        kb_name=kb_name,
-        paths=written_paths,
-        app_state=mcp_state,
-        registry=reg,
-        job_id="mcp-url-ingest",
-        recursive=False,
-    )
-    answer = {
-        "added_chunks": int(ingest_result.get("added_chunks", 0)) + int(arxiv_chunks),
-        "files": int(ingest_result.get("files", 0)) + len(arxiv_dois),
-        "results": results,
-    }
-    return {**answer, "error": reg.error} if reg.error else answer
+    page_chunks = 0
+    if written_paths:
+        ingest_result = await _ingest(
+            kb_name=kb_name,
+            paths=written_paths,
+            app_state=mcp_state,
+            registry=reg,
+            job_id="mcp-url-ingest",
+            recursive=False,
+        )
+        page_chunks = int(ingest_result.get("added_chunks", 0))
+    read = sum(r["status"] == "ok" for r in results)
+    answer = {"added_chunks": page_chunks + arxiv_chunks, "files": read, "results": results}
+    error = reg.error if read else "No page was read. The reason for each one is in results."
+    return {**answer, "error": error} if error else answer
 
 
 @mcp.tool()
@@ -4677,7 +4679,10 @@ async def build_capsules_for_kb(
         except Exception as exc:
             counts["errored"] += 1
             per_paper.append({"paper_id": paper.id, "status": "errored", "error": str(exc)})
-    return {"total": len(rows), **counts, "per_paper": per_paper}
+    summary = {"total": len(rows), **counts, "per_paper": per_paper}
+    if rows and counts["errored"] == len(rows):
+        summary["error"] = "No capsule was built. The reason for each paper is in per_paper."
+    return summary
 
 
 @mcp.tool()
@@ -6607,7 +6612,7 @@ async def search_by_passage(
             k=k,
             min_score=min_score,
             max_per_paper=max_per_paper,
-            kb_name=names[0],
+            kb_name=names[0] if len(names) == 1 else None,
         )
         results = [
             {
@@ -6739,7 +6744,7 @@ async def get_relevant_passages(
                 filters=filters,
                 # At least 2, so that the paper's text comes before its record.
                 max_per_paper=max(k, 2) if paper_doi else max_per_paper,
-                kb_name=names[0],
+                kb_name=names[0] if len(names) == 1 else None,
             )
 
         attempts: list[dict] = []
@@ -7480,11 +7485,9 @@ async def extract_claims_from_passages(
 
     try:
         conforms, report = validate_claims(claims, domain_adapter=adapter) if claims else (True, "")
-    except ImportError:
-        note = "The claims were not checked against the standard: indicium, a private package, "
-        return _json_ok(
-            {"claims": claims, "claims_valid": None, "warnings": [note + "is not installed."]}
-        )
+    except ImportError as exc:
+        note = f"Not checked against the standard, which needs indicium, a private package ({exc})."
+        return _json_ok({"claims": claims, "claims_valid": None, "warnings": [note]})
     out: dict = {"claims": claims, "claims_valid": conforms}
     if not conforms:
         out["validation_report"] = report
