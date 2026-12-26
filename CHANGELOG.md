@@ -21,6 +21,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   For five papers it takes 1 second with the local model and about 3 with a remote one. They are
   kept in the embedding cache. No knowledge base has to be built again.
 
+### Fixed
+
+- The embedding cache (`knowledge_base.embedding_cache_enabled`, on by default) had no effect: the
+  server never opened it. It now keeps the vectors that it computes in `data/embedding_cache.db`,
+  about 0.1 MB per paper with the default local model. A cache that cannot be opened or written is
+  left out, with a warning in the log.
+
 ## [2.2.0] - 2026-12-26
 
 The question modes and the passage tools read what answers the question, wherever it stands in a

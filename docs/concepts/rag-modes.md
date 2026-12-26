@@ -65,8 +65,10 @@ keep the order of the paper, and `[...]` marks a cut.
 An agent reads the same text with `search_fused_passages(paper_context_chars=12000)`.
 
 The vectors of the pieces are computed the first time a paper is read, with the embedding model of
-the KB, and kept in the embedding cache. When the model cannot answer, the rank of the 1,000-word
-passages gives the second order.
+the KB. For five papers this takes about one second with the default local model, and two or three
+with a remote one. They are then kept in the embedding cache
+(`knowledge_base.embedding_cache_enabled`). When the model cannot answer, the rank of the
+1,000-word passages gives the second order.
 
 ---
 

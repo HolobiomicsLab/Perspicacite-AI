@@ -52,6 +52,8 @@ PIECES_PER_PASSAGE = 5
 ROW_WORDS = 3 * PIECE_WORDS
 # Flattens the first ranks, so that neither order decides alone.
 RANK_OFFSET = 10
+# A small plan of a remote service refuses many calls at the same time.
+PAPERS_AT_ONCE = 8
 # Words are compared by their first letters: "annotated", "annotation" and the French "annoter".
 STEM_CHARS = 6
 _CUT = "\n[...]\n"
@@ -88,7 +90,8 @@ async def add_best_passages(
     """Put in each paper's ``best_passages`` where those that answer ``query`` stand.
 
     The vectors of the pieces are computed on the first reading of a paper, then kept in the
-    embedding cache. A failure is logged and leaves the start of the paper to read.
+    embedding cache of the server. A failure is logged. Without the vector of the question, the
+    start of the paper is read; without those of the pieces, the best passages.
     """
     long = [paper for paper in papers if len(paper.get("full_text") or "") > START_CHARS]
     if not long:
@@ -107,9 +110,9 @@ async def add_best_passages(
         stored = _stored_passages(paper)
         spans = [_locate(hit.chunk, paper["full_text"], stored) for hit in hits]
         cuts.append(_cut(paper["full_text"], list(filter(None, spans))))
-    # One call per paper, all together: a remote service takes its texts by 32.
+    gate = asyncio.Semaphore(PAPERS_AT_ONCE)
     ranks = await asyncio.gather(
-        *(_ranks_by_vector(cut.texts, embedding, embedding_provider) for cut in cuts)
+        *(_ranks_by_vector(cut.texts, embedding, embedding_provider, gate) for cut in cuts)
     )
     for paper, cut, near in zip(long, cuts, ranks, strict=True):
         paper["best_passages"] = _best_pieces(cut, query, near)
@@ -163,7 +166,7 @@ def _locate(chunk: Any, full_text: str, stored: dict[tuple[Any, Any], Span]) -> 
 
 
 def _cut(full_text: str, passages: list[Span]) -> _Cut:
-    """Cut the passages found in a paper, best first, in short pieces."""
+    """Cut in short pieces, in the order of the text, passages given from the best one."""
     tables = find_tables(full_text)
     passages = [with_whole_rows(passage, tables) for passage in passages]
     pieces = [piece for run in _merged(passages) for piece in _pieces(full_text, *run, tables)]
@@ -180,23 +183,23 @@ def _cut(full_text: str, passages: list[Span]) -> _Cut:
 
 
 async def _ranks_by_vector(
-    texts: list[str], question: list[float], embedding_provider: Any
+    texts: list[str], question: list[float], embedding_provider: Any, gate: asyncio.Semaphore
 ) -> list[int] | None:
-    """Rank texts by the likeness of their vectors with the question, None without vectors.
+    """Rank texts by the likeness of their vectors with the one of the question.
 
-    A remote service that fails gives way to a local model. Its vectors have another length
-    than the one of the question, and cannot be compared with it.
+    None when the model does not answer, or gives vectors of another length.
     """
     if not texts:
         return None
     try:
-        vectors = np.asarray(await embedding_provider.embed(texts), dtype=float)
+        async with gate:
+            vectors = np.asarray(await embedding_provider.embed(texts), dtype=float)
         likeness = vectors @ np.asarray(question, dtype=float) / np.linalg.norm(vectors, axis=1)
+        ranks = np.empty(len(texts), dtype=int)
+        ranks[np.argsort(-likeness, kind="stable")] = np.arange(len(texts))
     except Exception as error:
         logger.warning("piece_vectors_failed", error=str(error))
         return None
-    ranks = np.empty(len(texts), dtype=int)
-    ranks[np.argsort(-likeness, kind="stable")] = np.arange(len(texts))
     return ranks.tolist()
 
 
