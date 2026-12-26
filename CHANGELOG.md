@@ -9,6 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Several settings of the web page had no effect. The slider for recent papers was dropped before
+  the search. In the agentic mode, a choice of several knowledge bases searched none of them, and a
+  base indexed with another embedding model than the server's gave nothing. The agentic mode now
+  also follows `recency_weight` when it searches a knowledge base, in `generate_report` too.
+- A follow-up question such as "how does it work" searches the literature with the subject of the
+  answer before it. The page asked a language model for this subject and lost it.
+- `POST /api/chat` with `stream: false` treats the `basic` mode as the others. A failure is an HTTP
+  502 with its reason, where it gave an empty answer with status 200. The exchange is kept in the
+  conversation. `auto_translate` and `pre_screen` apply, as documented.
+- The page shows the tokens that the model counted for the whole answer. It showed a guess made
+  from the visible text, without the passages sent to the model: about 10 where 2,700 were read.
+  The guess is now marked "≈", and stays when the provider does not tell. `POST /api/chat` gives
+  the same numbers in `usage`, or null.
+
 ## [2.2.0] - 2026-12-26
 
 The question modes and the passage tools read what answers the question, wherever it stands in a

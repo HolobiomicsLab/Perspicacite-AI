@@ -20,6 +20,27 @@ _current_recency_half_life: ContextVar[float | None] = ContextVar(
 _current_kb_metas: ContextVar[list[Any] | None] = ContextVar(
     "agentic_kb_metas", default=None
 )
+_current_embedding_provider: ContextVar[Any] = ContextVar(
+    "agentic_embedding_provider", default=None
+)
+
+
+def set_request_overrides(
+    *,
+    recency_weight: float | None,
+    recency_half_life_years: float | None,
+    kb_metas: list[Any] | None,
+    embedding_provider: Any,
+) -> None:
+    """Install the overrides for the rest of the task.
+
+    For a generator that a web response reads: it can end in another context, where
+    ``agentic_request_overrides`` cannot put back what was there. Each web request has its task.
+    """
+    _current_recency_weight.set(recency_weight)
+    _current_recency_half_life.set(recency_half_life_years)
+    _current_kb_metas.set(kb_metas)
+    _current_embedding_provider.set(embedding_provider)
 
 
 @contextmanager
@@ -58,3 +79,8 @@ def get_current_recency_half_life() -> float | None:
 def get_current_kb_metas() -> list[Any] | None:
     """Return the per-request kb_metas list, or None if not set."""
     return _current_kb_metas.get()
+
+
+def get_current_embedding_provider() -> Any:
+    """Return the provider of the model that the KBs of the request were indexed with, or None."""
+    return _current_embedding_provider.get()

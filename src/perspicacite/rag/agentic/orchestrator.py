@@ -18,11 +18,13 @@ from perspicacite.provenance.context import get_collector
 from perspicacite.rag.dynamic_kb import DynamicKnowledgeBase
 from perspicacite.rag.utils import format_references_academic
 from perspicacite.retrieval.hybrid import hybrid_retrieval
+from perspicacite.retrieval.recency import apply_recency_weighting
 
 # SciLEx integration
 from perspicacite.search.default_sources import default_databases
 from perspicacite.search.scilex_adapter import SciLExAdapter
 
+from .context import get_current_recency_half_life, get_current_recency_weight
 from .intent import IntentClassifier
 from .planner import Plan, ResearchPlanner, Step, StepType, _log_steps_detail
 
@@ -512,15 +514,19 @@ class AgenticOrchestrator:
         """
         from types import SimpleNamespace
 
-        from perspicacite.rag.agentic.context import get_current_kb_metas
+        from perspicacite.rag.agentic.context import (
+            get_current_embedding_provider,
+            get_current_kb_metas,
+        )
         from perspicacite.rag.dynamic_kb import DynamicKnowledgeBase
         from perspicacite.retrieval.multi_kb import MultiKBRetriever
 
+        embeddings = get_current_embedding_provider() or self.embeddings
         ctx_metas = get_current_kb_metas()
         if ctx_metas and len(ctx_metas) > 1:
             return MultiKBRetriever(
                 vector_store=self.vector_store,
-                embedding_service=self.embeddings,
+                embedding_service=embeddings,
                 kb_metas=ctx_metas,
             )
 
@@ -539,14 +545,14 @@ class AgenticOrchestrator:
             ]
             return MultiKBRetriever(
                 vector_store=self.vector_store,
-                embedding_service=self.embeddings,
+                embedding_service=embeddings,
                 kb_metas=metas,
             )
 
         single = names[0] if names else default_kb_name
         dkb = DynamicKnowledgeBase(
             vector_store=self.vector_store,
-            embedding_service=self.embeddings,
+            embedding_service=embeddings,
         )
         if single:
             dkb.collection_name = chroma_collection_name_for_kb(single)
@@ -1548,6 +1554,9 @@ class AgenticOrchestrator:
                             threshold=min_relevance_threshold,
                         )
                         results = filtered_results
+                    results = apply_recency_weighting(
+                        results, get_current_recency_weight(), get_current_recency_half_life()
+                    )
                     for j, r in enumerate(results, 1):
                         meta = r.get("metadata")
                         pid = (

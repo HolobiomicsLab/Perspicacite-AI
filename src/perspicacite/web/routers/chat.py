@@ -15,7 +15,7 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, PrivateAttr, model_validator
 
 from perspicacite.integrations import retraction_watch
 from perspicacite.models.rag import RAGMode
@@ -433,6 +433,19 @@ class ChatRequest(BaseModel):
             "None = LLM-determined."
         ),
     )
+    recency_weight: float | None = Field(
+        default=None,
+        ge=0.0,
+        le=1.0,
+        description="Preference for recent papers in the ranking, from 0 (none) to 1.",
+    )
+    recency_half_life_years: float | None = Field(
+        default=None,
+        gt=0.0,
+        description="Age at which recency_weight counts a paper for half. 8 years when unset.",
+    )
+    # What an earlier turn says about this question, for the search of the basic mode.
+    _resolved_context: str | None = PrivateAttr(default=None)
     use_hyde: bool = Field(
         default=False,
         description=(
@@ -493,11 +506,10 @@ async def chat_endpoint(request: ChatRequest, raw_request: Request):
             logger.info(f"Created new conversation: {conversation_id} for session {session_id}")
 
     # --- Grounding context resolution for basic mode ---
-    resolved_context: str | None = None
     if request.mode == "basic":
         if request.context is not None:
             # Explicit client-provided context (empty string = disable)
-            resolved_context = request.context or None
+            request._resolved_context = request.context or None
         else:
             # Auto-extract from last assistant turn
             prior_excerpt: str | None = None
@@ -506,7 +518,7 @@ async def chat_endpoint(request: ChatRequest, raw_request: Request):
                     prior_excerpt = msg.content
                     break
             if prior_excerpt:
-                resolved_context = await extract_grounding_context(
+                request._resolved_context = await extract_grounding_context(
                     prior_excerpt=prior_excerpt,
                     query=request.query,
                     app_state=app_state,
@@ -518,14 +530,12 @@ async def chat_endpoint(request: ChatRequest, raw_request: Request):
         )
     else:
         # Non-streaming: consume the SSE stream internally, return JSON
-        if request.mode == "basic":
-            return await _invoke_basic_rag(request, conversation_id, context=resolved_context)
-
         answer = ""
         sources = []
         papers_list = []
         answer_tokens = []
         error_message = None
+        usage = None
         event_count = 0
 
         async for event in agentic_chat_stream(request, conversation_id):
@@ -572,6 +582,9 @@ async def chat_endpoint(request: ChatRequest, raw_request: Request):
                 # Bug 1: Use "papers" key, not "count"
                 papers_list = data.get("papers", [])
 
+            elif event_type == "done":
+                usage = data.get("usage")
+
             elif event_type == "error":
                 # Bug 3: Capture error instead of swallowing
                 error_message = data.get("message", "Unknown pipeline error")
@@ -590,7 +603,19 @@ async def chat_endpoint(request: ChatRequest, raw_request: Request):
             "sources": sources,
             "papers_found": len(papers_list) or len(sources),
             "conversation_id": conversation_id,
+            "usage": usage,
         }
+
+
+async def _metas_to_query(names: list[str]) -> tuple[list[Any], str | None]:
+    """Return the records of the KBs to query together, or the reason why they cannot be."""
+    from perspicacite.retrieval.multi_kb import check_embedding_compat
+
+    metas = [await app_state.session_store.get_kb_metadata(name) for name in names]
+    missing = [name for name, meta in zip(names, metas, strict=True) if meta is None]
+    if missing:
+        return [], f"Knowledge base not found: {missing[0]}"
+    return metas, check_embedding_compat(metas)
 
 
 async def agentic_chat_stream(request: ChatRequest, conversation_id: str | None = None):
@@ -812,6 +837,31 @@ async def _copyright_filter_for_router(
         return full_answer
 
 
+async def _prepare_agentic_kbs(request: ChatRequest, kb_names: list[str]) -> str | None:
+    """Give the agentic mode the KBs of the question and their embedding model.
+
+    Returns the reason when several KBs cannot be queried together.
+    """
+    from perspicacite.rag.agentic.context import set_request_overrides
+    from perspicacite.rag.kb_compat import provider_for_kb
+
+    metas: list[Any] = []
+    model_of_the_kbs = None  # that of the server
+    if kb_names and app_state.session_store:
+        metas, refusal = await _metas_to_query(kb_names)
+        if refusal and len(kb_names) > 1:
+            return refusal
+    if metas:
+        model_of_the_kbs = provider_for_kb(metas[0], app_state.embedding_provider, app_state.config)
+    set_request_overrides(
+        recency_weight=request.recency_weight,
+        recency_half_life_years=request.recency_half_life_years,
+        kb_metas=metas,
+        embedding_provider=model_of_the_kbs,
+    )
+    return None
+
+
 async def _stream_agentic(request: ChatRequest, conversation_id: str | None = None):
     """Stream using AgenticOrchestrator."""
     assistant_message_id = str(uuid.uuid4())
@@ -883,10 +933,16 @@ async def _stream_agentic(request: ChatRequest, conversation_id: str | None = No
     if known_retractions:
         known_retractions.refresh_in_background()
 
+    kb_names = request.kb_names or [name for name in [request.kb_name] if name]
+    refusal = await _prepare_agentic_kbs(request, kb_names)
+    if refusal:
+        yield f"data: {json.dumps({'type': 'error', 'message': refusal})}\n\n"
+        return
+
     async for event in app_state.orchestrator.chat(
         query=request.query,
         session_id=request.session_id,
-        kb_name=request.kb_name,
+        kb_name=kb_names[0] if kb_names else None,
         stream=True,
         max_papers_to_download=request.max_papers_to_download,
         databases=request.databases,
@@ -990,7 +1046,8 @@ async def _stream_agentic(request: ChatRequest, conversation_id: str | None = No
         )
 
     # End of stream
-    yield f"data: {json.dumps({'type': 'done', 'message_id': assistant_message_id})}\n\n"
+    done = {"type": "done", "message_id": assistant_message_id, "usage": collector.usage()}
+    yield f"data: {json.dumps(done)}\n\n"
 
     # Persist provenance record — best-effort, never raise
     if app_state.provenance_store is not None:
@@ -1135,16 +1192,9 @@ async def _stream_rag_mode(request: ChatRequest, conversation_id: str | None = N
                 effective_kb_names = compatible
 
     elif request.kb_names and len(request.kb_names) > 1 and app_state.session_store:
-        from perspicacite.retrieval.multi_kb import check_embedding_compat
-
-        metas = [await app_state.session_store.get_kb_metadata(n) for n in request.kb_names]
-        missing = next((request.kb_names[i] for i, m in enumerate(metas) if m is None), None)
-        if missing is not None:
-            yield f"data: {json.dumps({'type': 'error', 'message': f'Knowledge base not found: {missing}'})}\n\n"
-            return
-        compat_msg = check_embedding_compat(metas)
-        if compat_msg:
-            yield f"data: {json.dumps({'type': 'error', 'message': compat_msg})}\n\n"
+        _, refusal = await _metas_to_query(request.kb_names)
+        if refusal:
+            yield f"data: {json.dumps({'type': 'error', 'message': refusal})}\n\n"
             return
         effective_kb_names = request.kb_names
     elif request.kb_names and len(request.kb_names) == 1:
@@ -1179,6 +1229,8 @@ async def _stream_rag_mode(request: ChatRequest, conversation_id: str | None = N
         ),
         bm25_weight=request.bm25_weight,
         vector_weight=request.vector_weight,
+        recency_weight=request.recency_weight,
+        recency_half_life_years=request.recency_half_life_years,
         use_hyde=getattr(request, "use_hyde", False),
     )
     # Thread app_state and grounding context onto the RAGRequest so that
@@ -1281,7 +1333,12 @@ async def _stream_rag_mode(request: ChatRequest, conversation_id: str | None = N
                         )
                 except Exception as _exc:  # noqa: BLE001
                     logger.warning(f"asb_metadata_emit_failed: {_exc}")
-                yield f"data: {json.dumps({'type': 'done', 'message_id': assistant_message_id})}\n\n"
+                done = {
+                    "type": "done",
+                    "message_id": assistant_message_id,
+                    "usage": json.loads(event.data).get("usage"),
+                }
+                yield f"data: {json.dumps(done)}\n\n"
                 return
 
             elif event.event == "code_excerpt":
@@ -1318,63 +1375,3 @@ async def _stream_rag_mode(request: ChatRequest, conversation_id: str | None = N
 
     # End of stream (fallback if no done event)
     yield f"data: {json.dumps({'type': 'done', 'message_id': assistant_message_id})}\n\n"
-
-
-async def _invoke_basic_rag(
-    request: "ChatRequest",
-    conversation_id: str | None = None,
-    *,
-    context: str | None = None,
-) -> dict:
-    """Dispatch basic RAG mode with optional grounding context.
-
-    Wraps ``_stream_rag_mode`` for basic mode.
-    Separated into a named helper so tests can patch it and verify the
-    grounding context was threaded through correctly.
-    """
-    answer = ""
-    sources: list = []
-    papers_list: list = []
-    answer_tokens: list[str] = []
-
-    # Propagate the resolved grounding context so _stream_rag_mode can
-    # thread it onto the RAGRequest for BasicRAGMode.execute to consume.
-    try:
-        object.__setattr__(request, "_resolved_context", context)
-    except Exception:
-        pass
-
-    async for event in _stream_rag_mode(request, conversation_id):
-        if not event.startswith("data:"):
-            continue
-        try:
-            data = json.loads(event[5:].strip())
-        except Exception:
-            continue
-        etype = data.get("type", "")
-        if etype == "answer":
-            cb64 = data.get("content_b64")
-            if cb64:
-                answer = base64.b64decode(cb64).decode("utf-8", errors="replace")
-            elif "content" in data:
-                answer = str(data["content"])
-        elif etype == "token":
-            db64 = data.get("delta_b64")
-            if db64:
-                answer_tokens.append(base64.b64decode(db64).decode("utf-8", errors="replace"))
-            elif "delta" in data:
-                answer_tokens.append(str(data["delta"]))
-        elif etype == "source":
-            sources.append(data.get("source", {}))
-        elif etype == "papers_found":
-            papers_list = data.get("papers", [])
-
-    if not answer and answer_tokens:
-        answer = "".join(answer_tokens)
-
-    return {
-        "answer": answer,
-        "sources": sources,
-        "papers_found": len(papers_list) or len(sources),
-        "conversation_id": conversation_id,
-    }

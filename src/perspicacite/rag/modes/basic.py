@@ -686,7 +686,7 @@ class BasicRAGMode(BaseRAGMode):
                 _app = getattr(request, "app_state", None)
                 opt_res = await _qopt(
                     query=retrieval_query,
-                    context=None,
+                    context=getattr(request, "_resolved_context", None),
                     app_state=_app,
                     optimize_enabled=True,
                 )
