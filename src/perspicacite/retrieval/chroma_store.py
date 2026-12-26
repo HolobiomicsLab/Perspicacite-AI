@@ -718,7 +718,10 @@ class ChromaVectorStore:
         return await asyncio.to_thread(self._words_in, collection)
 
     def _words_in(self, collection: str) -> WordIndex:
-        """Return the words of a collection, read again when it has changed."""
+        """Return the words of a collection, read again when it has changed.
+
+        A text that another process replaces under the same id is seen at the next addition.
+        """
 
         def state(coll: Any) -> Any:
             count = coll.count()

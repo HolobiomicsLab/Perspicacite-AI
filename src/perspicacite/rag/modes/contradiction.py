@@ -70,7 +70,7 @@ class ContradictionRAGMode(BaseRAGMode):
             request.query,
             top_k=RETRIEVAL_TOP_K,
             max_per_paper=EXCERPTS_PER_PAPER,
-            vector_weight=vector_weight_of(request, True),
+            vector_weight=vector_weight_of(request, self.config.rag_modes.contradiction.use_hybrid),
         )
         if getattr(request, "recency_weight", None):
             from perspicacite.retrieval.recency import apply_recency_weighting
