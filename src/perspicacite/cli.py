@@ -406,6 +406,15 @@ def create_kb(
         f"   PDF download: attempted={st['attempted']} success={st['success']} "
         f"failed={st['failed']} no_doi={st['skipped_no_doi']}"
     )
+    _say_what_is_left_out(result["left_out"])
+
+
+def _say_what_is_left_out(entries: list[dict[str, Any]]) -> None:
+    """Name the entries of a BibTeX file that are not in the knowledge base, and why."""
+    if entries:
+        click.echo(f"   Not added: {len(entries)}")
+    for entry in entries:
+        click.echo(f"     - {(entry['title'] or entry['key'])[:90]}: {entry['reason']}")
 
 
 @cli.command("add-to-kb")
@@ -486,6 +495,7 @@ def add_to_kb(
         f"failed={st['failed']} no_doi={st['skipped_no_doi']}"
     )
     click.echo(f"  KB total: {result['total_papers']} papers, {result['total_chunks']} chunks")
+    _say_what_is_left_out(result["left_out"])
 
 
 @cli.command()
@@ -883,6 +893,8 @@ def screen_papers_cmd(
 
     import bibtexparser
 
+    from perspicacite.models.latex import latex_to_text
+    from perspicacite.pipeline.bibtex_kb import read_entries
     from perspicacite.search.screening import screen_papers
 
     if method == "llm":
@@ -891,17 +903,17 @@ def screen_papers_cmd(
             "use --method bm25 (or the screen_papers MCP tool for LLM scoring)."
         )
 
-    ref_entries = bibtexparser.loads(Path(input_bib).read_text()).entries
-    cand_db = bibtexparser.loads(Path(cand_bib).read_text())
-    cand_entries = cand_db.entries
+    ref_entries, _ = read_entries(Path(input_bib).read_text(encoding="utf-8"))
+    cand_entries, unread = read_entries(Path(cand_bib).read_text(encoding="utf-8"))
+    _say_what_is_left_out(unread)
     if not cand_entries:
         raise click.ClickException("No entries found in the candidates .bib file.")
 
-    refs = [f"{e.get('title', '')} {e.get('abstract', '')}".strip() for e in ref_entries]
-    cands = [
-        {"title": e.get("title", ""), "abstract": e.get("abstract", ""), "_entry": e}
-        for e in cand_entries
-    ]
+    def plain(entry: dict[str, Any]) -> dict[str, str]:
+        return {field: latex_to_text(entry.get(field, "")) for field in ("title", "abstract")}
+
+    refs = [" ".join(plain(e).values()).strip() for e in ref_entries]
+    cands = [{**plain(e), "_entry": e} for e in cand_entries]
     results = screen_papers(cands, reference=refs or "", method="bm25", threshold=threshold)
 
     kept_entries = [r.item["_entry"] for r in results if r.kept]

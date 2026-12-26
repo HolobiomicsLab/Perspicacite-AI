@@ -1,10 +1,13 @@
 """Paper and document models."""
 
+import re
 from datetime import datetime
 from enum import Enum
 from typing import Any
 
 from pydantic import BaseModel, Field, field_validator
+
+from perspicacite.models.latex import bibtex_names, latex_to_text
 
 
 def paper_id_forms(paper_id: str) -> list[str]:
@@ -151,44 +154,17 @@ class Paper(BaseModel):
 
     @classmethod
     def from_bibtex(cls, entry: dict[str, Any]) -> "Paper":
-        """Create Paper from BibTeX entry dict."""
-        # Extract authors
-        authors = []
-        author_field = entry.get("author", "")
-        if author_field:
-            for author_str in author_field.split(" and "):
-                author_str = author_str.strip()
-                if not author_str:
-                    continue
-                # Try to parse "Family, Given" format
-                if "," in author_str:
-                    parts = author_str.split(",", 1)
-                    family = parts[0].strip()
-                    given = parts[1].strip() if len(parts) > 1 else None
-                    name = f"{given} {family}" if given else family
-                    authors.append(
-                        Author(name=name, given=given, family=family)
-                    )
-                else:
-                    # "Given Family" format
-                    parts = author_str.rsplit(" ", 1)
-                    if len(parts) == 2:
-                        family = parts[1]
-                        given = parts[0]
-                        authors.append(
-                            Author(name=author_str, given=given, family=family)
-                        )
-                    else:
-                        authors.append(Author(name=author_str))
+        """Create Paper from BibTeX entry dict. Its LaTeX becomes plain text."""
 
-        # Extract year
-        year = None
-        year_str = entry.get("year")
-        if year_str:
-            try:
-                year = int(year_str)
-            except ValueError:
-                pass
+        def text(*fields: str) -> str | None:
+            value = next((entry[field] for field in fields if entry.get(field)), "")
+            return latex_to_text(value) or None
+
+        authors = [
+            Author(name=name, given=given, family=family)
+            for name, given, family in bibtex_names(entry.get("author") or "")
+        ]
+        year = re.search(r"\d{4}", entry.get("year") or "")
 
         # Generate ID from DOI or PMID, or create from title
         doi = entry.get("doi")
@@ -198,7 +174,7 @@ class Paper(BaseModel):
         elif pmid:
             paper_id = f"pmid:{pmid}"
         else:
-            # Generate from title hash
+            # From the title as it is written in the file, so that the id never changes.
             import hashlib
 
             title = entry.get("title", "")
@@ -206,16 +182,16 @@ class Paper(BaseModel):
 
         return cls(
             id=paper_id,
-            title=entry.get("title", ""),
+            title=text("title") or "",
             authors=authors,
-            abstract=entry.get("abstract"),
-            year=year,
-            journal=entry.get("journal") or entry.get("journaltitle"),
+            abstract=text("abstract"),
+            year=int(year[0]) if year else None,
+            journal=text("journal", "journaltitle", "booktitle"),
             doi=doi,
             pmid=pmid,
-            url=entry.get("url"),
+            url=re.sub(r"[{}\\]", "", entry.get("url") or "") or None,
             pdf_url=entry.get("file"),
-            keywords=entry.get("keywords", "").split(", ") if entry.get("keywords") else [],
+            keywords=[word for word in re.split(r"\s*[,;]\s*", text("keywords") or "") if word],
             source=PaperSource.BIBTEX,
             metadata={k: v for k, v in entry.items() if k not in {
                 "title", "author", "abstract", "year", "journal", "journaltitle",

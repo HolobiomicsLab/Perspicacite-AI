@@ -325,55 +325,24 @@ async def _resolve_push_input(inp: dict, *, http_client: Any) -> tuple[dict, str
     """
     # BibTeX route: parse and recurse with the parsed dict.
     if inp.get("bibtex"):
-        try:
-            import bibtexparser
-        except ImportError as exc:
-            raise RuntimeError("bibtexparser not installed; pip install bibtexparser") from exc
         import re as _re
 
-        bib = bibtexparser.loads(inp["bibtex"])
-        if not bib.entries:
-            raise RuntimeError("bibtex string contained no entries")
-        e = bib.entries[0]
+        from perspicacite.models.latex import bibtex_names, latex_to_text
+        from perspicacite.pipeline.bibtex_kb import doi_of_entry, read_entries
 
-        def _unbrace(s: str) -> str:
-            """Recursively strip BibTeX ``{...}`` case-preservation braces.
-            ``The {Evolving} {Role} of {LLM}`` → ``The Evolving Role of LLM``."""
-            if not s:
-                return s
-            prev = None
-            while s != prev:
-                prev = s
-                s = _re.sub(r"\{([^{}]*)\}", r"\1", s)
-            # Collapse runs of whitespace introduced by removed braces
-            return _re.sub(r"\s+", " ", s).strip()
+        entries, unread = read_entries(inp["bibtex"])
+        if not entries:
+            reason = f"entry {unread[0]['reason']}" if unread else "string contained no entries"
+            raise RuntimeError(f"bibtex {reason}")
+        e = entries[0]
 
-        # arXiv promotion: prefer eprint+archivePrefix=arXiv (canonical),
-        # fall back to a url like ``arxiv.org/abs/<id>``. The synthesized
-        # ``10.48550/arXiv.<id>`` routes the entry through the DOI path
-        # (preprint item_type, real PDF fetch) instead of being demoted
-        # to a webpage when only ``url`` is present in the bib.
-        eprint = (e.get("eprint") or "").strip()
-        archive_prefix = (e.get("archiveprefix") or e.get("archivePrefix") or "").lower()
-        arxiv_id: str | None = None
-        if (
-            archive_prefix == "arxiv" and _re.match(r"^[0-9]{4}\.[0-9]{4,6}$", eprint)
-        ) or _re.match(r"^[0-9]{4}\.[0-9]{4,6}$", eprint):
-            arxiv_id = eprint
-        elif e.get("url"):
-            m = _re.search(
-                r"arxiv\.org/(?:abs|pdf)/([0-9]{4}\.[0-9]{4,6})",
-                e.get("url", ""),
-            )
-            if m:
-                arxiv_id = m.group(1)
-
-        explicit_doi = (e.get("doi") or "").strip().rstrip(".") or None
-        synthetic_doi = f"10.48550/arXiv.{arxiv_id}" if arxiv_id else None
-
-        promoted_title = _unbrace(e.get("title", ""))
+        # An arXiv number goes the DOI way too (preprint item_type, real PDF fetch) instead of
+        # being demoted to a webpage.
+        explicit_doi = doi_of_entry(e)
+        promoted_title = latex_to_text(e.get("title") or "")
         promoted_authors = [
-            _unbrace(a.strip()) for a in (e.get("author") or "").split(" and ") if a.strip()
+            f"{family}, {given}" if given else name
+            for name, given, family in bibtex_names(e.get("author") or "")
         ]
 
         # Last-resort: if the bib entry has no DOI and no usable URL
@@ -386,7 +355,6 @@ async def _resolve_push_input(inp: dict, *, http_client: Any) -> tuple[dict, str
         bib_url = (e.get("url") or "").strip()
         if (
             not explicit_doi
-            and not synthetic_doi
             and promoted_title
             and (not bib_url or _re.search(r"(github\.com|docs?\.)", bib_url))
         ):
@@ -420,13 +388,13 @@ async def _resolve_push_input(inp: dict, *, http_client: Any) -> tuple[dict, str
                 resolved_doi = None
 
         promoted = {
-            "doi": explicit_doi or synthetic_doi or resolved_doi,
+            "doi": explicit_doi or resolved_doi,
             "url": e.get("url") or "",
             "title": promoted_title,
             "year": e.get("year"),
             "authors": promoted_authors,
-            "journal": _unbrace(e.get("journal") or ""),
-            "abstract": _unbrace(e.get("abstract") or ""),
+            "journal": latex_to_text(e.get("journal") or ""),
+            "abstract": latex_to_text(e.get("abstract") or ""),
         }
         promoted = {k: v for k, v in promoted.items() if v}
         return await _resolve_push_input(promoted, http_client=http_client)
