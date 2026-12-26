@@ -210,7 +210,8 @@ def _knowledge_base_raising(error: Exception):
 
     from perspicacite.rag.dynamic_kb import DynamicKnowledgeBase
 
-    kb = DynamicKnowledgeBase(MagicMock(), MagicMock())
+    store = MagicMock(peek_paper_metadata_row=AsyncMock(return_value=None))
+    kb = DynamicKnowledgeBase(store, MagicMock())
     kb._initialized = True
     kb._add_paper = AsyncMock(side_effect=error)
     return kb

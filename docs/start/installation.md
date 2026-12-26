@@ -123,7 +123,8 @@ server refuses to start when the key of `llm.default_provider` is missing.
 
 The default embedding model runs locally with sentence-transformers. Hosted embedders such as
 `text-embedding-3-small` need `OPENAI_API_KEY` in addition to your chat-provider key. A KB keeps
-the embedding model it was built with, so choose before you ingest. See
+the embedding model it was built with, for searches and for the papers you add later: another
+choice here only applies to new KBs. See
 [Embeddings and reranking](../concepts/embeddings-and-reranking.md).
 
 Every configuration key is listed in [Configuration](../reference/configuration.md).

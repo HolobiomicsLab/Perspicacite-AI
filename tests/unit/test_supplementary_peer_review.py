@@ -80,7 +80,7 @@ async def test_later_addition_skips_the_exchange_too(files, monkeypatch):
         embedding_provider=SimpleNamespace(dimension=8),
         vector_store=SimpleNamespace(paper_exists=AsyncMock(return_value=False)),
         session_store=SimpleNamespace(
-            get_kb_metadata=AsyncMock(return_value=base), save_kb_metadata=AsyncMock()
+            get_kb_metadata=AsyncMock(return_value=base), save_kb_counts=AsyncMock()
         ),
     )
     monkeypatch.setattr(kb, "app_state", state)
