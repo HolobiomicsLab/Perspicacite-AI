@@ -26,7 +26,13 @@ from perspicacite.rag.agentic.planner import Step, StepType
 from perspicacite.rag.engine import RAGEngine
 from perspicacite.web.routers import chat
 
-SERVER = SimpleNamespace(model_name="model-of-the-server")
+
+class _Model:
+    def __init__(self, model_name: str) -> None:
+        self.model_name = model_name
+
+
+SERVER = _Model("model-of-the-server")
 ERROR = StreamEvent(event="error", data=json.dumps({"message": "the key is refused"}))
 
 
@@ -132,7 +138,7 @@ async def test_the_agentic_mode_searches_all_the_chosen_kbs(
 async def test_the_agentic_mode_takes_the_model_of_the_kb(
     state: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    other = SimpleNamespace(model_name="m2")
+    other = _Model("m2")
     monkeypatch.setattr("perspicacite.rag.kb_compat._load_provider", lambda name: other)
     given, _ = await _agentic(state, monkeypatch, kb_name="old")
     assert given["model"] is other
