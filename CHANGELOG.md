@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   addition failed; when they were equal, as for `all-MiniLM-L6-v2` and `all-MiniLM-L12-v2`, the two
   kinds were mixed without a word and searches ranked by chance. The three ways that refused
   the addition (from a search, from GitHub and from an ASB run) now accept it.
+- When this model does not answer, nothing is added and the error names it. The commands
+  that read a BibTeX file no longer go on with a local model whose vectors do not match.
 
 ## [2.2.0] - 2026-12-26
 

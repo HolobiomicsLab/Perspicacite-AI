@@ -515,6 +515,7 @@ async def ingest_dois_into_kb(
     from perspicacite.pipeline.download.article_xml import incomplete_texts
     from perspicacite.pipeline.download.cookies import build_authenticated_client
     from perspicacite.rag.dynamic_kb import DynamicKnowledgeBase
+    from perspicacite.rag.kb_compat import provider_for_kb
 
     # ---- checkpoint setup (Wave 3.3) -----------------------------------
     ck_dir = _Path(getattr(app_state.config.knowledge_base, "checkpoint_dir", "data/checkpoints"))
@@ -539,6 +540,10 @@ async def ingest_dois_into_kb(
     if not kb_meta:
         raise ValueError(f"Knowledge base '{kb_name}' not found")
     collection_name = chroma_collection_name_for_kb(kb_name)
+    # Before any download: a model that cannot be loaded ends the call here.
+    embedding_provider = provider_for_kb(
+        kb_meta, app_state.embedding_provider, app_state.config
+    )
 
     from perspicacite.config.credentials import download_kwargs
 
@@ -657,12 +662,7 @@ async def ingest_dois_into_kb(
 
     added_chunks = 0
     if papers_to_add:
-        from perspicacite.rag.kb_compat import provider_for_kb
-
-        dkb = DynamicKnowledgeBase(
-            app_state.vector_store,
-            provider_for_kb(kb_meta, app_state.embedding_provider, app_state.config),
-        )
+        dkb = DynamicKnowledgeBase(app_state.vector_store, embedding_provider)
         dkb.collection_name = collection_name
         dkb._initialized = True
         try:

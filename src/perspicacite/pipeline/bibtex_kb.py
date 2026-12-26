@@ -308,8 +308,9 @@ async def create_kb_from_bibtex(
             f"No importable entries in {bib_path} (need title + supported @entry types)."
         )
 
+    # Without a local fallback: its shorter vectors would fill the new KB if the service failed.
     embedding_provider = create_embedding_provider(
-        model=config.knowledge_base.embedding_model,
+        model=config.knowledge_base.embedding_model, use_local_fallback=False
     )
     chroma_dir.mkdir(parents=True, exist_ok=True)
     session_db.parent.mkdir(parents=True, exist_ok=True)
@@ -453,9 +454,10 @@ async def add_bibtex_to_existing_kb(
         )
 
     # Connect to existing KB collection
-    embedding_provider = provider_for_kb(
-        kb, create_embedding_provider(model=config.knowledge_base.embedding_model), config
+    served = create_embedding_provider(
+        model=config.knowledge_base.embedding_model, use_local_fallback=False
     )
+    embedding_provider = provider_for_kb(kb, served, config)
     vector_store = ChromaVectorStore(
         persist_dir=str(chroma_dir),
         embedding_provider=embedding_provider,

@@ -20,7 +20,12 @@ try:
 except ImportError:
     IncludeEnum = None  # Will use literal values instead
 
-from perspicacite.llm.embeddings import EmbeddingFailedError, EmbeddingProvider, is_zero_vector
+from perspicacite.llm.embeddings import (
+    EmbeddingFailedError,
+    EmbeddingProvider,
+    embed_to_store,
+    is_zero_vector,
+)
 from perspicacite.logging import get_logger
 from perspicacite.models.documents import ChunkMetadata, DocumentChunk
 from perspicacite.models.search import RetrievedChunk, SearchFilters
@@ -473,14 +478,9 @@ class ChromaVectorStore:
                 count=len(texts_to_embed),
                 collection=collection,
             )
-            try:
-                provider = embedding_provider or self.embedding_provider
-                embeddings = await provider.embed(texts_to_embed)
-            except Exception as exc:
-                raise EmbeddingFailedError(
-                    f"embedding {len(texts_to_embed)} chunk(s) for collection "
-                    f"{collection!r} failed: {exc}"
-                ) from exc
+            embeddings = await embed_to_store(
+                embedding_provider or self.embedding_provider, texts_to_embed
+            )
             _reject_degenerate_embeddings(texts_to_embed, embeddings, collection)
             for idx, embedding in zip(indices_to_embed, embeddings, strict=True):
                 chunks[idx].embedding = embedding

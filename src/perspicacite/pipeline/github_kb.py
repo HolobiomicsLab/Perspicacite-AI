@@ -36,6 +36,7 @@ from typing import Any, Literal
 
 from perspicacite.config.credentials import get_credential
 from perspicacite.config.schema import Config
+from perspicacite.llm.embeddings import embed_to_store
 from perspicacite.models.kb import (
     ChunkConfig,
     KnowledgeBase,
@@ -570,7 +571,7 @@ async def _ingest_code_papers_symbolwise(
     added = 0
     if code_chunks:
         texts = [c.text for c in code_chunks]
-        embeds = await embedding_service.embed(texts)
+        embeds = await embed_to_store(embedding_service, texts)
         # strict: providers drop blank inputs, so a short list would silently
         # shift every vector onto the wrong chunk. The store's own guard cannot
         # see this path — these chunks arrive already embedded.

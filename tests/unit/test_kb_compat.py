@@ -15,6 +15,7 @@ import pytest
 
 import perspicacite
 from perspicacite.config.schema import Config
+from perspicacite.llm.embeddings import EmbeddingFailedError
 from perspicacite.mcp import server
 from perspicacite.memory.session_store import SessionStore
 from perspicacite.models.kb import KnowledgeBase, chroma_collection_name_for_kb
@@ -147,3 +148,31 @@ async def test_a_bibtex_file_added_by_the_command_line(tmp_path, monkeypatch):
         session_db=tmp_path / "sessions.db", chroma_dir=tmp_path / "chroma",
     )
     assert _vectors(SimpleNamespace(vector_store=store)) == {(1.0, 0.0)}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("tool", "given"),
+    [
+        ("ingest_local_documents", {"paths": ["note.md"]}),
+        ("add_papers_to_kb", {"papers": [{"title": "A record", "abstract": "Sponges."}]}),
+    ],
+)
+async def test_a_model_that_does_not_answer_is_named(state, tmp_path, monkeypatch, tool, given):
+    """The key of the older service is gone. The error did not say which model it was."""
+
+    async def refuse(texts):
+        raise RuntimeError("no key for this service")
+
+    monkeypatch.setattr(kb_compat._load_provider("old-model"), "embed", refuse)
+    (tmp_path / "note.md").write_text("Linked ions.")
+    given = json.loads(json.dumps(given).replace("note.md", str(tmp_path / "note.md")))
+
+    try:
+        answer = str(await getattr(server, tool)(kb_name="older", **given))
+    except EmbeddingFailedError as error:
+        answer = str(error)
+
+    assert "old-model" in answer, answer
+    assert "no key for this service" in answer
+    assert _vectors(state) == set()

@@ -10,6 +10,7 @@ from perspicacite.integrations.capsule_reader import (
     ingest_capsule,
     is_capsule_dir,
 )
+from perspicacite.llm.embeddings import embed_to_store
 from perspicacite.logging import get_logger
 from perspicacite.models.documents import ChunkMetadata
 from perspicacite.models.papers import Paper, PaperSource
@@ -208,7 +209,7 @@ async def _ingest_files(
                 )
             if chunks:
                 texts = [c.text for c in chunks]
-                embeds = await embedding.embed(texts)
+                embeds = await embed_to_store(embedding, texts)
                 for c, e in zip(chunks, embeds, strict=True):
                     c.embedding = e
                 await app_state.vector_store.add_documents(kb.collection_name, chunks)
