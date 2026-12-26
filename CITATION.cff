@@ -5,20 +5,17 @@ title: "Perspicacité: AI-powered scientific literature research assistant"
 abstract: >-
   Perspicacité is a local-first research assistant for scientific literature.
   It searches academic databases, builds knowledge bases from BibTeX, DOIs,
-  Zotero and local documents, and answers research questions with six
+  Zotero and local documents, and answers research questions in several
   retrieval-augmented generation modes. It runs as a web app, a REST API and
   an MCP server for AI agents.
-version: 2.1.0
-date-released: 2026-11-27
+version: 2.2.0
+date-released: 2026-12-26
 license: Apache-2.0
 doi: 10.5281/zenodo.24627158
 identifiers:
   - type: doi
     value: 10.5281/zenodo.24627158
     description: "Concept DOI: all versions, resolves to the latest release"
-  - type: doi
-    value: 10.5281/zenodo.24627159
-    description: "Version 2.1.0"
 repository-code: "https://github.com/HolobiomicsLab/Perspicacite-AI"
 keywords:
   - scientific literature

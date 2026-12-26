@@ -1,7 +1,7 @@
 # INSTALL_AGENT: installing Perspicacité for a user
 
 A step-by-step install guide for an AI agent (Claude Code, Codex or another assistant with a
-shell) that sets up Perspicacité 2.1.0 on a user's machine. Every step ends with a check and its
+shell) that sets up Perspicacité 2.2.0 on a user's machine. Every step ends with a check and its
 expected output. The human-oriented version of the same steps is
 [docs/start/installation.md](docs/start/installation.md).
 
@@ -42,7 +42,7 @@ every extra in one command; a later plain `uv sync` removes the others. Extras a
 
 ```bash
 uv run perspicacite version
-# Perspicacité v2.1.0
+# Perspicacité v2.2.0
 ```
 
 ## Step 2: configuration files

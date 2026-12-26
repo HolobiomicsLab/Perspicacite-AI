@@ -62,7 +62,7 @@ With the server running, point your harness at `http://127.0.0.1:8000/mcp` (stre
 | **VS Code / Copilot** | `code --add-mcp '{"name":"perspicacite","type":"http","url":"http://127.0.0.1:8000/mcp"}'` |
 | **Cursor** | `.cursor/mcp.json`: `{"mcpServers": {"perspicacite": {"url": "http://127.0.0.1:8000/mcp"}}}` |
 | **Gemini CLI** | `~/.gemini/settings.json`: `{"mcpServers": {"perspicacite": {"httpUrl": "http://127.0.0.1:8000/mcp"}}}` |
-| **Claude Desktop** and other stdio-only clients | a stdio-to-HTTP bridge for now; a built-in `perspicacite mcp` bridge is planned for 2.2 |
+| **Claude Desktop** and other stdio-only clients | `uv run --directory /path/to/Perspicacite-AI perspicacite mcp`, which starts the server when none is running |
 
 One page per harness, with checks: [docs/start/](docs/start/installation.md). Agents get the most out of
 the tools with the [`perspicacite-mcp` skill](.claude/skills/perspicacite-mcp/SKILL.md) or the
@@ -138,11 +138,11 @@ app at `http://localhost:3000` (streaming chat, KB management, database picker).
 
 ## Status and limits
 
-Perspicacité is research software in active use in the lab, at version 2.1.0 (see
+Perspicacité is research software in active use in the lab, at version 2.2.0 (see
 [`CHANGELOG.md`](CHANGELOG.md)). Known limits:
 
 - Install is from source for now; PyPI, an MCP Registry entry, a Claude Code / Codex plugin and a
-  container image are planned with the 2.2 release pipeline.
+  container image are planned.
 - Without `auth.token` the MCP endpoint is unauthenticated, so the server binds `127.0.0.1` only; with a token, `/mcp` requires it.
 - The local embedding model pulls PyTorch, so the first install is large.
 - Free API tiers (Valency, OpenAlex, Semantic Scholar) have quotas; Perspicacité paces itself and
