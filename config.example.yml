@@ -161,6 +161,17 @@ llm:
       timeout: 60
       max_retries: 3
 
+  # Refuse the calls that go over a limit. All requests share the count, which starts with
+  # the server. A limit in dollars needs the price of the model: LiteLLM knows most of them,
+  # and pricing_overrides gives the others, in dollars per million tokens, [input, output].
+  # budget:
+  #   enabled: true
+  #   max_usd: 5.0
+  #   max_output_tokens: 2000000
+  # pricing_overrides:
+  #   mistral:
+  #     my-model: [0.5, 1.5]
+
   context:
     max_tokens: 8000
     chat_history_turns: 10

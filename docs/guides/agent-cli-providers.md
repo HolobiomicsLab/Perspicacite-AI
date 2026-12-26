@@ -73,7 +73,7 @@ CLI's JSON output when `usage_input_tokens_path` and
 
 When paths are unset or the CLI doesn't surface usage, provenance
 records `prompt_tokens=0, completion_tokens=0` (today's behaviour, no
-regression). Budget caps (Wave 2.4) treat those as "unknown cost".
+regression). The limits of `llm.budget` then count nothing for these calls.
 
 ## Per-CLI caveats
 

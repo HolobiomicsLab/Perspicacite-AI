@@ -72,6 +72,17 @@ ANTHROPIC_API_KEY=sk-ant-...
 
 Leave no placeholder text such as `your_key_here`: it would be sent to the provider as a key.
 
+To limit what a paid model may cost, set `llm.budget` in `config.yml` ([all its
+settings](../reference/configuration.md#llmbudget)). The server then refuses the calls over the
+limit and says why. The count covers all requests and starts again with the server:
+
+```yaml
+llm:
+  budget:
+    enabled: true
+    max_usd: 5.0
+```
+
 Also set a real contact e-mail. Unpaywall, NCBI PubMed, OpenAlex and Crossref use it for their
 polite pools, and the standalone PubMed adapter and Unpaywall are skipped without it.
 Placeholder addresses such as `you@example.com` count as unset.

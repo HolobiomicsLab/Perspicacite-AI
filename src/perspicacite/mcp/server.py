@@ -7921,7 +7921,8 @@ async def get_server_info() -> str:
         JSON {"success": True, "version", "data_home", "config_file",
         "working_directory", "serving_from_data_home", "embedding_model",
         "kb_count", "auth_token_configured", "credentials": [{"name", "source"}],
-        "llm": {"provider", "model", "last_call"}, "initialized"}.
+        "llm": {"provider", "model", "last_call", "budget"}, "initialized"}. ``budget`` holds
+        what was used since the server started and the limits of ``llm.budget``, or null.
     """
     import os
 
@@ -7929,9 +7930,11 @@ async def get_server_info() -> str:
     from perspicacite.config.credentials import credential_status
     from perspicacite.config.home import data_home, is_home_config
     from perspicacite.config.loader import resolve_config_path
+    from perspicacite.llm.budget import get_budget_tracker
     from perspicacite.web.auth import resolve_token
 
     config = mcp_state.config
+    budget = get_budget_tracker()
     config_file = os.environ.get("PERSPICACITE_CONFIG_PATH") or resolve_config_path()
     kb_count = None
     if mcp_state.initialized and mcp_state.session_store is not None:
@@ -7963,6 +7966,7 @@ async def get_server_info() -> str:
                 "provider": config.llm.default_provider if config is not None else None,
                 "model": config.llm.default_model if config is not None else None,
                 "last_call": getattr(mcp_state.llm_client, "last_call", None),
+                "budget": budget.summary() if budget is not None else None,
             },
             "initialized": mcp_state.initialized,
         }
