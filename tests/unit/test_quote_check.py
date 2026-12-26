@@ -57,7 +57,15 @@ IONS = (
     "Cells received [U-13C]glucose for two hours before the extraction. "
     "The gain was 4.9 points (95% CI [3.3, 6.5]) in both groups of animals. "
     "The correlation was weak (r = \u22120.46) but significant. "
-    "The column was kept at 0.4 mL min \u22121 during the whole run."
+    "The column was kept at 0.4 mL min \u22121 during the whole run. "
+    "[13C]serine was added to the medium of the second group. "
+    "The loss was 2.1 points (95% CI [\u221212, \u22123]) in women. "
+    "The median delay was 45 days (IQR [30, 61]) after the first visit. "
+    "Samples were stored at \u221280 \u00b0C until the last extraction. "
+    "The slope of the control was \u22125 in both groups. "
+    "The limit of detection was 2 \u00d7 10\u207b\u2075 M in plasma. "
+    "The second correlation was lower (rho = \u2212\u20090.31) in older animals. "
+    "Patients with COVID -19 were left out of the analysis."
 )
 
 
@@ -70,6 +78,15 @@ IONS = (
         "The gain was 4.9 points (95% CI [3.3, 6.5]) in both groups",
         "The correlation was weak (r = -0.46) but significant",
         "The column was kept at 0.4 mL min-1 during the whole run",
+        "The loss was 2.1 points (95% CI [-12, -3]) in women",
+        "The median delay was 45 days (IQR [30, 61]) after the first visit",
+        "Samples were stored at -80 °C until the last extraction",
+        "The slope of the control was -5 in both groups",
+        "The limit of detection was 2 \u00d7 10^-5 M in plasma",
+        "The second correlation was lower (rho = -0.31) in older animals",
+        "Patients with COVID-19 were left out of the analysis",
+        "[P]atients with COVID-19 were left out [our emphasis]",
+        "Patients with COVID-19 were left out … [emphasis added]",
     ],
 )
 def test_brackets_and_signs_of_the_authors_are_part_of_their_words(quote):
@@ -79,17 +96,40 @@ def test_brackets_and_signs_of_the_authors_are_part_of_their_words(quote):
 @pytest.mark.parametrize(
     ("quote", "difference"),
     [
-        ("such as [M+H]+ and [M+K]+ were merged in positive mode", {"quote": "k", "source": "na"}),
-        ("such as [M+H]+ and [M-Na]+ were merged in positive mode", {"quote": "", "source": "+"}),
-        ("Cells received [U-15N]glucose for two hours", {"quote": "15 n", "source": "13 c"}),
-        ("(95% CI [3.3, 7.5]) in both groups of animals", {"quote": "7.5", "source": "6.5"}),
-        ("The correlation was weak (r = 0.46) but significant", {"quote": "", "source": "-"}),
+        ("such as [M+H]+ and [M+K]+ were merged in positive mode", ("k", "na")),
+        ("such as [M+H]+ and [M-Na]+ were merged in positive mode", ("", "+")),
+        ("Cells received [U-15N]glucose for two hours", ("15 n", "13 c")),
+        ("(95% CI [3.3, 7.5]) in both groups of animals", ("7.5", "6.5")),
+        ("The correlation was weak (r = 0.46) but significant", ("0.46", "-0.46")),
+        ("The gain was 4.9 points (95% CI [-3.3, 6.5])", ("-3.3", "3.3")),
+        # A changed bracket at the beginning or at the end is not a remark of the writer.
+        ("[15N]serine was added to the medium of the second group", ("15 n", "13 c")),
+        ("The gain was 4.9 points (95% CI [3.3, 7.5])", ("7.5", "6.5")),
+        ("The median delay was 45 days (IQR [30, 71])", ("71", "61")),
+        ("The loss was 2.1 points (95% CI [-12, 3]) in women", ("3", "-3")),
+        ("Samples were stored at 80 °C until the last extraction", ("80", "-80")),
+        ("The slope of the control was 5 in both groups", ("5", "-5")),
+        ("The limit of detection was 2 \u00d7 10^5 M in plasma", ("5", "-5")),
+        ("The second correlation was lower (rho = 0.31) in older", ("0.31", "-0.31")),
+        ("Patients with COVID -20 were left out of the analysis", ("-20", "19")),
     ],
 )
 def test_another_ion_isotope_interval_or_sign_is_an_alteration(quote, difference):
+    written, source = difference
     result = check_quote(quote, IONS)
     assert result.status == "altered"
-    assert result.differences == [difference]
+    assert result.differences == [{"quote": written, "source": source}]
+
+
+def test_a_remark_is_refused_where_the_paper_has_its_own_bracket():
+    text = "The rise of [Ca] after the stimulation of the cells was slow in all the wells."
+    assert check_quote("[Na] after the stimulation of the cells was slow", text).status == "altered"
+    assert check_quote("[Ca] after the stimulation of the cells was slow", text).status == "exact"
+
+
+def test_the_place_with_the_right_sign_is_preferred():
+    text = "The slope was 5 in mice of both groups. The slope was \u22125 in mice of both groups."
+    assert check_quote("The slope was -5 in mice of both groups", text).status == "exact"
 
 
 def test_words_added_by_the_writer_do_not_make_a_quote_long_enough():

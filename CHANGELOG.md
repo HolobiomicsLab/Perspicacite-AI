@@ -135,7 +135,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `verify_quotes` accepts the square brackets of the authors, as in `[M+H]+`, `[13C]glucose` or
   `95% CI [3.3, 6.5]`. It took them for words added by the writer and called the quote altered. A
-  sign that differs, `+` or a minus sign before a number, is now shown.
+  bracket that holds a number or a charge must now be in the paper. A `+` or a minus sign lost or
+  added before a number is shown, as in `80 °C` for `−80 °C`.
 - The web page offers deep research only when the server runs it, and a saved preference for it falls
   back to `advanced`. `GET /api/health` says so in `deep_research`.
 - `search_knowledge_base` over several knowledge bases flags retracted papers, as over one. The
