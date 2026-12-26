@@ -1,6 +1,7 @@
 """Async LLM client using LiteLLM."""
 
 import asyncio
+import math
 import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
@@ -224,6 +225,11 @@ def _is_deterministic_fail(exc: BaseException) -> bool:
 def _should_retry_llm(exc: BaseException) -> bool:
     """Retry transient provider errors, never task cancellation."""
     return isinstance(exc, Exception) and not _is_deterministic_fail(exc)
+
+
+# Models that set their temperature themselves, learned from their refusal. LiteLLM does
+# not know all of them. Kept for the process, since the LLM proxy makes a client per request.
+_SET_THEIR_TEMPERATURE: set[str] = set()
 
 
 def _refuses_temperature(exc: BaseException) -> bool:
@@ -465,8 +471,6 @@ class AsyncLLMClient:
     def __init__(self, config: LLMConfig):
         self.config = config
         self._litellm = None
-        # Models that set their temperature themselves, learned from their refusal.
-        self._no_temperature: set[str] = set()
         self.last_call: dict[str, bool | str | None] | None = None
         self._last_error: Exception | None = None
         self._last_finish_reason: str | None = None
@@ -614,22 +618,29 @@ class AsyncLLMClient:
         return self._litellm
 
     async def _acompletion(self, **request: Any) -> Any:
-        """Call LiteLLM, without a temperature for the models that refuse one.
+        """Call LiteLLM with the key of the provider, and without a temperature if it refuses one.
 
-        Reasoning models set it themselves, and LiteLLM does not know all of them.
+        A usual temperature refused, from 0 to 1, means that the model sets it itself. A
+        higher one can be a mistake of the caller, who gets the error.
         """
         litellm, model = self._get_litellm(), request["model"]
-        if model in self._no_temperature:
+        credential = LLM_PROVIDER_CREDENTIALS.get(model.split("/")[0])
+        if credential and not request.get("api_key"):
+            request["api_key"] = get_credential(credential)
+        if model in _SET_THEIR_TEMPERATURE:
             request.pop("temperature", None)
+        temperature = request.get("temperature")
         try:
             return await litellm.acompletion(**request)
         except Exception as exc:
-            if "temperature" not in request or not _refuses_temperature(exc):
+            if temperature is None or not 0 <= temperature <= 1 or not _refuses_temperature(exc):
                 raise
-            logger.info("llm_temperature_refused", model=model)
-            self._no_temperature.add(model)
-            request.pop("temperature")
-            return await litellm.acompletion(**request)
+        logger.info("llm_temperature_refused", model=model, temperature=temperature)
+        request.pop("temperature")
+        response = await litellm.acompletion(**request)
+        if temperature > 0:  # some models refuse only 0
+            _SET_THEIR_TEMPERATURE.add(model)
+        return response
 
     def _get_provider_config(self, provider: str) -> LLMProviderConfig:
         """Get configuration for a provider.
@@ -639,15 +650,16 @@ class AsyncLLMClient:
         """
         if provider in self.config.providers:
             return self.config.providers[provider]
-        if provider in LLM_PROVIDER_CREDENTIALS:
-            return LLMProviderConfig()
+        if provider.lower() in LLM_PROVIDER_CREDENTIALS:
+            return LLMProviderConfig(timeout=math.ceil(self.config.default_timeout_s))
         raise ValueError(f"Unknown provider: {provider}")
 
     def _build_model_string(self, provider: str, model: str) -> str:
         """Build the model string for LiteLLM (e.g., 'anthropic/claude-3-5-sonnet')."""
         # LiteLLM format: provider/model
         # For Minimax, the actual API call uses minimax/{model} format directly
-        return f"{provider}/{model}"
+        # LiteLLM names a provider as its key is named: "google" is "gemini".
+        return f"{LLM_PROVIDER_CREDENTIALS.get(provider.lower(), provider)}/{model}"
 
     def _provider_extra_params(self, provider: str) -> dict[str, Any]:
         """Provider-specific kwargs merged into the LiteLLM completion call.

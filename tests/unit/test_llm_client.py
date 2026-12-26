@@ -54,6 +54,18 @@ class TestAsyncLLMClient:
         assert config.base_url == ""  # LiteLLM knows the address
         assert client._effective_timeout(provider) > 0
 
+    def test_it_follows_the_general_timeout(self):
+        client = AsyncLLMClient(LLMConfig(default_provider="mistral", default_timeout_s=300))
+        assert client._effective_timeout("mistral") == 300
+
+    @pytest.mark.parametrize(
+        ("provider", "sent"),
+        [("google", "gemini/a"), ("Mistral", "mistral/a"), ("openai", "openai/a")],
+    )
+    def test_litellm_gets_the_name_that_it_knows(self, client, provider, sent):
+        assert client._build_model_string(provider, "a") == sent
+        assert client._get_provider_config(provider)
+
     def test_get_provider_config_unknown(self, client):
         """Test getting unknown provider config."""
         with pytest.raises(ValueError, match="Unknown provider"):
@@ -135,6 +147,10 @@ class TestModelsThatRefuseATemperature:
 
     REFUSAL = "temperature is controlled by reasoning_effort for this model; omit it or use 1.0."
 
+    @pytest.fixture(autouse=True)
+    def forget(self, monkeypatch):
+        monkeypatch.setattr("perspicacite.llm.client._SET_THEIR_TEMPERATURE", set())
+
     @pytest.fixture
     def sent(self, monkeypatch):
         """Replace LiteLLM by a model that refuses a temperature, and keep what it was sent."""
@@ -166,8 +182,9 @@ class TestModelsThatRefuseATemperature:
         # Without the disk cache, which would answer in place of the model.
         return AsyncLLMClient(LLMConfig(default_provider="mistral", cache_enabled=False))
 
-    async def _ask(self, client, streamed):
-        request = dict(messages=[{"role": "user", "content": "Hello"}], model="mistral-5-0-flash")
+    async def _ask(self, client, streamed, **options):
+        messages = [{"role": "user", "content": "Hello"}]
+        request = dict(messages=messages, model="mistral-5-0-flash", **options)
         if streamed:
             return "".join([piece async for piece in client.stream(**request)])
         return await client.complete(**request)
@@ -180,9 +197,31 @@ class TestModelsThatRefuseATemperature:
 
     @pytest.mark.asyncio
     async def test_the_model_is_remembered(self, client, sent):
-        for _ in range(3):
+        for _ in range(2):
             await self._ask(client, streamed=False)
+        # The LLM proxy makes a client for each request.
+        await self._ask(AsyncLLMClient(client.config), streamed=False)
         assert ["temperature" in request for request in sent] == [True, False, False, False]
+
+    @pytest.mark.asyncio
+    async def test_a_refusal_of_zero_says_nothing_of_other_values(self, client, sent):
+        assert await self._ask(client, streamed=False, temperature=0.0) == "Answer"
+        await self._ask(client, streamed=False, temperature=0.3)
+        assert ["temperature" in request for request in sent] == [True, False, True, False]
+
+    @pytest.mark.asyncio
+    async def test_a_temperature_out_of_range_is_an_error_of_the_caller(self, client, sent):
+        with pytest.raises(Exception, match="temperature"):
+            await self._ask(client, streamed=False, temperature=1.5)
+        assert all(request["temperature"] == 1.5 for request in sent)
+
+    @pytest.mark.asyncio
+    async def test_a_key_under_another_name_reaches_the_provider(self, client, sent, monkeypatch):
+        """LiteLLM does not read every variable that the configuration accepts."""
+        monkeypatch.delenv("HF_TOKEN", raising=False)
+        monkeypatch.setenv("HUGGING_FACE_HUB_TOKEN", "a-key-for-the-test")
+        await self._ask(client, streamed=False, provider="huggingface")
+        assert {request["api_key"] for request in sent} == {"a-key-for-the-test"}
 
     @pytest.mark.asyncio
     async def test_another_refusal_is_not_hidden(self, client, monkeypatch):
