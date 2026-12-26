@@ -3,9 +3,11 @@ from __future__ import annotations
 
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
 import pytest
 
 from perspicacite.models.papers import PaperSource
+from perspicacite.search import europepmc_search
 
 _SAMPLE_RESPONSE = {
     "resultList": {
@@ -128,13 +130,34 @@ def test_provider_metadata():
     assert p.retry == 0
 
 
+def _provider_answered_by(monkeypatch, answer):
+    client = httpx.AsyncClient
+    monkeypatch.setattr(
+        europepmc_search.httpx, "AsyncClient",
+        lambda **_: client(transport=httpx.MockTransport(answer)),
+    )
+    return europepmc_search.EuropePMCSearchProvider()
+
+
+@pytest.mark.asyncio
+async def test_a_full_text_search_that_fails_leaves_the_titles_and_says_so(monkeypatch):
+    def answer(request):
+        if "TITLE_ABS" not in request.url.params["query"]:
+            return httpx.Response(500)
+        return httpx.Response(200, json={"resultList": {"result": [{"id": "1", "title": "One"}]}})
+
+    provider = _provider_answered_by(monkeypatch, answer)
+    assert [p.title for p in await provider.search("lipids", max_results=3)] == ["One"]
+    assert provider.last_warning["kind"] == "partial_results"
+    assert "500" in provider.last_warning["error"]
+
+    await provider.search("lipids", max_results=1)
+    assert provider.last_warning is None
+
+
 @pytest.mark.asyncio
 async def test_titles_and_abstracts_come_before_the_full_text(monkeypatch):
     """A word said in passing in the full text brought papers of another topic."""
-    import httpx
-
-    from perspicacite.search import europepmc_search
-
     asked = []
 
     def answer(request):
@@ -143,12 +166,7 @@ async def test_titles_and_abstracts_come_before_the_full_text(monkeypatch):
         found = [{"id": i, "title": f"Paper {i}"} for i in (["1"] if first else ["2", "1", "3"])]
         return httpx.Response(200, json={"resultList": {"result": found}})
 
-    client = httpx.AsyncClient
-    monkeypatch.setattr(
-        europepmc_search.httpx, "AsyncClient",
-        lambda **_: client(transport=httpx.MockTransport(answer)),
-    )
-    provider = europepmc_search.EuropePMCSearchProvider()
+    provider = _provider_answered_by(monkeypatch, answer)
 
     found = await provider.search("ion mobility: lipids?", max_results=3)
     assert asked == ["TITLE_ABS:(ion mobility  lipids)", "ion mobility: lipids?"]

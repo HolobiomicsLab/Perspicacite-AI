@@ -7896,9 +7896,10 @@ async def suggest_databases(query: str, hints: list[str] | None = None) -> str:
     the query (plus optional ``hints``); no LLM is involved, so the same input
     always yields the same output. Examples: biomedical → pubmed/europepmc;
     machine learning / physics → arxiv; high-energy physics → inspire;
-    chemistry → pubchem. The server's default databases are always included, so
-    a recommendation is never empty: valency when its key is set, otherwise
-    europepmc, then openalex, and pubmed when a contact address is set.
+    chemistry → pubchem. The server's default databases are always included:
+    valency when its key is set, otherwise europepmc, then openalex, and pubmed
+    when a contact address is set. ``recommended`` is empty only when none of
+    them can be searched now.
 
     Args:
         query: The research question or topic to search for.

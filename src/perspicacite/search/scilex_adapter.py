@@ -615,11 +615,15 @@ class SciLExAdapter:
 
         OpenAlex is asked directly, so it needs no package.
         """
+        needs: dict[str, list[str]] = {}
         if not self._scilex_available:
-            others = [name for name in _SCILEX_API_NAMES if name != "openalex"]
-            return dict.fromkeys(others, "needs the scilex extra (uv sync --extra scilex)")
-        without_key = [n for n in _NEED_A_KEY if not get_credential(n, self._config)]
-        return {name: f"needs a key (keys.{name})" for name in without_key}
+            for name in _SCILEX_API_NAMES:
+                if name != "openalex":
+                    needs[name] = ["the scilex extra (uv sync --extra scilex)"]
+        for name in _NEED_A_KEY:
+            if not get_credential(name, self._config):
+                needs.setdefault(name, []).append(f"a key (keys.{name})")
+        return {name: "needs " + " and ".join(missing) for name, missing in needs.items()}
 
     async def search(
         self,

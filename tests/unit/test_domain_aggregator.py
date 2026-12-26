@@ -6,7 +6,7 @@ import pytest
 
 from perspicacite.config.schema import Config
 from perspicacite.models.papers import Paper, PaperSource
-from perspicacite.search import domain_aggregator
+from perspicacite.search import domain_aggregator, europepmc_search, source_pause
 from perspicacite.search.domain_aggregator import DomainAwareAggregator, ProviderHealthTracker
 from perspicacite.search.scilex_adapter import KNOWN_DATABASES
 
@@ -359,9 +359,25 @@ def test_every_database_left_out_has_its_reason(plain_install):
     assert "keys.ads" in reasons["ads"]
     for name in ("arxiv", "semantic_scholar", "dblp", "dblp_sparql", "ieee", "springer"):
         assert "scilex extra" in reasons[name]
+    assert "keys.ieee" in reasons["ieee"]
     assert "enabled_providers" in reasons["google_scholar"]
     assert "is not searched" in reasons["crossref"]
     assert not [r for r in reasons.values() if "not a database" in r]
+
+
+def test_a_paused_database_cannot_be_searched_now(plain_install, monkeypatch):
+    monkeypatch.setattr(source_pause, "_UNTIL", {})
+    source_pause.pause_source("europepmc", 60)
+    assert "refused a recent call" in plain_install.unavailable(["europepmc"])["europepmc"]
+
+
+def test_a_database_that_did_not_start_says_so(monkeypatch):
+    def fail():
+        raise OSError("no certificate")
+
+    monkeypatch.setattr(europepmc_search, "EuropePMCSearchProvider", fail)
+    reasons = domain_aggregator.build_aggregator(Config()).unavailable(["europepmc"])
+    assert reasons["europepmc"] == "could not start on this server (OSError: no certificate)"
 
 
 @pytest.mark.asyncio

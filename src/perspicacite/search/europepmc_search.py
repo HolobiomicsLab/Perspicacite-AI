@@ -8,6 +8,7 @@ from typing import Any, ClassVar
 
 import httpx
 
+from perspicacite.config.credentials import redact
 from perspicacite.logging import get_logger
 from perspicacite.models.papers import Author, Paper, PaperSource
 from perspicacite.search.article_types import EUROPEPMC_FORMS
@@ -46,6 +47,9 @@ class EuropePMCSearchProvider:
     tier: ClassVar[str] = "reliable"
     retry: ClassVar[int] = 0
 
+    def __init__(self) -> None:
+        self.last_warning: dict[str, Any] | None = None  # read by the aggregator
+
     async def search(
         self,
         query: str,
@@ -55,6 +59,7 @@ class EuropePMCSearchProvider:
         article_type: str | None = None,
         **_: Any,
     ) -> list[Paper]:
+        self.last_warning = None
         only = EUROPEPMC_FORMS.get(article_type or "", "{}")
         years = ""
         if year_min or year_max:
@@ -80,9 +85,15 @@ class EuropePMCSearchProvider:
                     found = (resp.json().get("resultList") or {}).get("result") or []
                 except Exception as exc:
                     logger.warning("europepmc_search_error", error=str(exc), query=query[:80])
-                    if items:
-                        break
-                    raise  # the aggregator reports it
+                    if not items:
+                        raise  # the aggregator reports it
+                    self.last_warning = {
+                        "kind": "partial_results",
+                        "error": redact(f"{type(exc).__name__}: {exc}"),
+                        "advice": "The search in the full texts failed. "
+                        "These papers match by their title or abstract.",
+                    }
+                    break
                 for item in found:
                     items.setdefault(f"{item.get('source')}:{item.get('id')}", item)
 

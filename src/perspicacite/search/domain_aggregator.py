@@ -242,7 +242,12 @@ class DomainAwareAggregator:
 
     def unavailable(self, databases: list[str]) -> dict[str, str]:
         """Say why each of these databases cannot be searched now. Leave out the others."""
-        return self._select_requested_providers(databases)[2]
+        reasons = self._select_requested_providers(databases)[2]
+        for database in databases:
+            source = _PROVIDER_NAME_ALIASES.get(database, database)
+            if database not in reasons and (left := pause_remaining(source)) is not None:
+                reasons[database] = f"refused a recent call and is not asked for {left} s"
+        return reasons
 
     def _leave_out_paused(
         self, providers: list[Any], scilex_apis: list[str]
@@ -281,14 +286,19 @@ class DomainAwareAggregator:
             if len(left) < len(papers)
         }
         if lost:
+            unknown = (
+                "A paper whose type nothing states is kept as an article."
+                if article_type == "article"
+                else "So was a paper whose type nothing states."
+            )
             self.last_warnings.append(
                 {
                     "kind": "article_type_filter",
                     "article_type": article_type,
                     "left_out": lost,
                     "advice": (
-                        "These databases also returned papers of another type, or whose type "
-                        "nothing states. They were left out."
+                        "These databases also returned papers of another type, which were "
+                        f"left out. {unknown}"
                     ),
                 }
             )
@@ -468,6 +478,10 @@ class DomainAwareAggregator:
         return merged[:max_results]
 
 
+def _did_not_start(exc: Exception) -> str:
+    return redact(f"could not start on this server ({type(exc).__name__}: {exc})")
+
+
 def build_aggregator(config: Any) -> DomainAwareAggregator:
     """Construct a DomainAwareAggregator from a Config object.
 
@@ -524,6 +538,7 @@ def build_aggregator(config: Any) -> DomainAwareAggregator:
                 )
         except Exception as exc:
             logger.warning("build_aggregator_pubmed_unavailable", error=str(exc))
+            off["pubmed"] = _did_not_start(exc)
 
     if "scilex" in enabled:
         try:
@@ -533,6 +548,7 @@ def build_aggregator(config: Any) -> DomainAwareAggregator:
             off = adapter.not_searchable | off
         except Exception as exc:
             logger.warning("build_aggregator_scilex_unavailable", error=str(exc))
+            off = dict.fromkeys(_SCILEX_SUB_PROVIDERS, _did_not_start(exc)) | off
     else:
         off = dict.fromkeys(_SCILEX_SUB_PROVIDERS, "needs scilex in search.enabled_providers") | off
 
@@ -542,6 +558,7 @@ def build_aggregator(config: Any) -> DomainAwareAggregator:
             providers.append(EuropePMCSearchProvider())
         except Exception as exc:
             logger.warning("build_aggregator_europepmc_unavailable", error=str(exc))
+            off["europepmc"] = _did_not_start(exc)
 
     if "core" in enabled:
         try:
@@ -551,6 +568,7 @@ def build_aggregator(config: Any) -> DomainAwareAggregator:
             )
         except Exception as exc:
             logger.warning("build_aggregator_core_unavailable", error=str(exc))
+            off["core"] = _did_not_start(exc)
 
     if "inspire" in enabled:
         try:
@@ -558,6 +576,7 @@ def build_aggregator(config: Any) -> DomainAwareAggregator:
             providers.append(INSPIREHEPSearchProvider())
         except Exception as exc:
             logger.warning("build_aggregator_inspire_unavailable", error=str(exc))
+            off["inspire"] = _did_not_start(exc)
 
     if "ads" in enabled:
         try:
@@ -570,6 +589,7 @@ def build_aggregator(config: Any) -> DomainAwareAggregator:
                 logger.info("build_aggregator_ads_skipped_no_key")
         except Exception as exc:
             logger.warning("build_aggregator_ads_unavailable", error=str(exc))
+            off["ads"] = _did_not_start(exc)
 
     if "-valency" not in enabled_raw:
         # Registered whenever a token exists, even with an explicit
@@ -585,6 +605,7 @@ def build_aggregator(config: Any) -> DomainAwareAggregator:
                 logger.info("build_aggregator_valency_skipped_no_key")
         except Exception as exc:
             logger.warning("build_aggregator_valency_unavailable", error=str(exc))
+            off["valency"] = _did_not_start(exc)
 
     if "pubchem" in enabled:
         try:
@@ -597,6 +618,7 @@ def build_aggregator(config: Any) -> DomainAwareAggregator:
             )
         except Exception as exc:
             logger.warning("build_aggregator_pubchem_unavailable", error=str(exc))
+            off["pubchem"] = _did_not_start(exc)
 
     if "google_scholar" in enabled:
         try:
@@ -649,6 +671,7 @@ def build_aggregator(config: Any) -> DomainAwareAggregator:
                 logger.info("build_aggregator_scholar_skipped_not_enabled")
         except Exception as exc:
             logger.warning("build_aggregator_scholar_unavailable", error=str(exc))
+            off["google_scholar"] = _did_not_start(exc)
 
     if "dblp_sparql" in enabled:
         try:
@@ -656,6 +679,7 @@ def build_aggregator(config: Any) -> DomainAwareAggregator:
             providers.append(DBLPSPARQLSearchProvider())
         except Exception as exc:
             logger.warning("build_aggregator_dblp_sparql_unavailable", error=str(exc))
+            off["dblp"] = _did_not_start(exc)
 
     logger.info(
         "build_aggregator_ready",
