@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Papers, files and web pages added to a knowledge base get the vectors of the embedding model it
+  was indexed with. They got those of the server's current model. When the sizes differed the
+  addition failed; when they were equal, as for `all-MiniLM-L6-v2` and `all-MiniLM-L12-v2`, the two
+  kinds were mixed without a word and searches ranked by chance. The three ways that refused
+  the addition (from a search, from GitHub and from an ASB run) now accept it.
+
 ## [2.2.0] - 2026-12-26
 
 The question modes and the passage tools read what answers the question, wherever it stands in a

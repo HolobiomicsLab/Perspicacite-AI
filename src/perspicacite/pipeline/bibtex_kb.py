@@ -17,6 +17,7 @@ from perspicacite.pipeline.download import retrieve_paper_content
 from perspicacite.pipeline.download.article_xml import incomplete_texts
 from perspicacite.pipeline.parsers.pdf import PDFParser
 from perspicacite.rag.dynamic_kb import DynamicKnowledgeBase, KnowledgeBaseConfig
+from perspicacite.rag.kb_compat import provider_for_kb
 
 logger = get_logger("perspicacite.pipeline.bibtex_kb")
 
@@ -452,8 +453,8 @@ async def add_bibtex_to_existing_kb(
         )
 
     # Connect to existing KB collection
-    embedding_provider = create_embedding_provider(
-        model=config.knowledge_base.embedding_model,
+    embedding_provider = provider_for_kb(
+        kb, create_embedding_provider(model=config.knowledge_base.embedding_model), config
     )
     vector_store = ChromaVectorStore(
         persist_dir=str(chroma_dir),

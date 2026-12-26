@@ -410,6 +410,7 @@ class ChromaVectorStore:
         chunks: list[DocumentChunk],
         *,
         per_chunk_context: list[str] | None = None,
+        embedding_provider: EmbeddingProvider | None = None,
     ) -> int:
         """
         Add documents to a collection.
@@ -426,6 +427,8 @@ class ChromaVectorStore:
                 ``retrieval.contextual.generate_chunk_contexts_bulk``
                 and passes the result here. ``None`` or empty entries
                 are treated as no-extra-context.
+            embedding_provider: Gives the vectors of the chunks that have
+                none. The provider of the store by default.
 
         Returns:
             Number of chunks added
@@ -471,7 +474,8 @@ class ChromaVectorStore:
                 collection=collection,
             )
             try:
-                embeddings = await self.embedding_provider.embed(texts_to_embed)
+                provider = embedding_provider or self.embedding_provider
+                embeddings = await provider.embed(texts_to_embed)
             except Exception as exc:
                 raise EmbeddingFailedError(
                     f"embedding {len(texts_to_embed)} chunk(s) for collection "

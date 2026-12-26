@@ -1,201 +1,149 @@
-"""Unit tests for the embedding-model compatibility check at KB-ingest time.
+"""A knowledge base keeps the embedding model it was indexed with, also for what is added later.
 
-Companion module: :mod:`perspicacite.rag.kb_compat`. The check is invoked
-by all three KB-creation sites (search_to_kb._create_kb_if_missing,
-asb/run_ingest._make_or_get_kb, github_kb._add_papers_to_kb) right
-after ``get_kb_metadata`` resolves an existing KB. Until 2026-05-16 the
-sites silently re-ingested with a different model than the existing
-KB was built with — see backlog entry in
-``docs/superpowers/handoffs/2026-05-16-backlog-session-handoff.md``.
+The server may use another model since. Its vectors in an older KB would be refused when their
+size differs, and mixed in silence when it is the same.
 """
+
 from __future__ import annotations
 
-from typing import Any
+import ast
+import json
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-from perspicacite.rag.kb_compat import (
-    EmbeddingModelConflictError,
-    check_embedding_compat_for_ingest,
+import perspicacite
+from perspicacite.config.schema import Config
+from perspicacite.mcp import server
+from perspicacite.memory.session_store import SessionStore
+from perspicacite.models.kb import KnowledgeBase, chroma_collection_name_for_kb
+from perspicacite.pipeline import download
+from perspicacite.pipeline.download.base import PaperContent
+from perspicacite.rag import kb_compat
+from perspicacite.retrieval.chroma_store import ChromaVectorStore
+
+COLLECTION = chroma_collection_name_for_kb("older")
+
+
+class FakeModel:
+    """Give every text the same vector, which tells the models apart."""
+
+    dimension = 2
+
+    def __init__(self, model_name: str, vector: list[float]) -> None:
+        self.model_name, self.vector = model_name, vector
+
+    async def embed(self, texts: list[str]) -> list[list[float]]:
+        return [self.vector for _ in texts]
+
+    embed_query = embed
+
+
+@pytest.fixture
+async def state(tmp_path, monkeypatch):
+    """Serve ``new-model`` with a KB that was indexed with ``old-model``."""
+    config = Config(local_docs={"allowed_roots": [str(tmp_path)]})
+    config.capsule.auto_build_on_ingest = False
+    sessions = SessionStore(tmp_path / "sessions.db")
+    await sessions.init_db()
+    kb = KnowledgeBase(name="older", collection_name=COLLECTION, embedding_model="old-model")
+    await sessions.save_kb_metadata(kb)
+    served, own = FakeModel("new-model", [0.0, 1.0]), FakeModel("old-model", [1.0, 0.0])
+    monkeypatch.setattr(kb_compat, "_load_provider", lambda name: {"old-model": own}[name])
+    state = server.MCPState()
+    state.initialized, state.config, state.session_store = True, config, sessions
+    state.embedding_provider, state.pdf_parser = served, None
+    state.vector_store = ChromaVectorStore(str(tmp_path / "chroma"), served)
+    await state.vector_store.create_collection(COLLECTION)
+    monkeypatch.setattr(server, "mcp_state", state)
+    monkeypatch.chdir(tmp_path)
+    return state
+
+
+def _vectors(state) -> set[tuple[float, ...]]:
+    stored = state.vector_store.client.get_collection(COLLECTION).get(include=["embeddings"])
+    return {tuple(float(x) for x in vector) for vector in stored["embeddings"]}
+
+
+async def _paper(doi: str, **_) -> PaperContent:
+    return PaperContent(
+        success=True, doi=doi, content_type="full_text", content_source="test",
+        full_text="Ions of the same molecule are linked. " * 30, metadata={"title": "A paper"},
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("tool", "given"),
+    [
+        ("ingest_local_documents", {"paths": ["note.md"]}),
+        ("add_local_papers_to_kb", {"papers": [{"file": "note.md", "title": "A note"}]}),
+        ("add_papers_to_kb", {"papers": [{"title": "A record", "abstract": "Sponges."}]}),
+        ("add_dois_to_kb", {"dois": ["10.1234/a"]}),
+        ("ingest_urls_to_kb", {"urls": ["https://arxiv.org/abs/2401.00001"]}),
+    ],
 )
+async def test_what_is_added_has_the_vectors_of_the_kb(state, tmp_path, monkeypatch, tool, given):
+    note = tmp_path / "note.md"
+    note.write_text("# Protocol\n\nThe centrifugation lasts ten minutes at 4 degrees.\n")
+    given = json.loads(json.dumps(given).replace("note.md", str(note)))
+    monkeypatch.setattr(download, "retrieve_paper_content", _paper)
+
+    answer = await getattr(server, tool)(kb_name="older", **given)
+    answer = json.loads(answer) if isinstance(answer, str) else answer
+
+    assert answer["added_chunks"] > 0, answer
+    assert _vectors(state) == {(1.0, 0.0)}
 
 
-class _FakeKBMeta:
-    """Minimal stand-in for the KnowledgeBase pydantic model — only the
-    two attributes the check reads are exposed."""
-
-    def __init__(self, name: str, embedding_model: str | None) -> None:
-        self.name = name
-        self.embedding_model = embedding_model
-
-
-class _FakeEmbedder:
-    """Minimal stand-in for the embedding service — exposes ``model_name``."""
-
-    def __init__(self, model_name: str | None) -> None:
-        self.model_name = model_name
+def _opens_a_kb_with_the_model_of_the_server(call: ast.Call) -> bool:
+    given = [*call.args, *(k.value for k in call.keywords)]
+    name = ast.unparse(call.func)
+    if name.endswith("DynamicKnowledgeBase"):
+        return any(ast.unparse(a).endswith("state.embedding_provider") for a in given)
+    return name.endswith("state.embedding_provider.embed")
 
 
-def test_no_op_when_kb_meta_is_none() -> None:
-    """No-op when the KB doesn't exist yet — caller will create it."""
-    # Must not raise and must not poke at the embedder.
-    check_embedding_compat_for_ingest(
-        kb_meta=None,
-        embedding_service=_FakeEmbedder("any-model"),
-    )
-
-
-def test_no_op_when_models_match() -> None:
-    """Matching embedding-model names → no raise."""
-    check_embedding_compat_for_ingest(
-        kb_meta=_FakeKBMeta(name="kb-a", embedding_model="model-A"),
-        embedding_service=_FakeEmbedder("model-A"),
-    )
-
-
-def test_raises_when_models_differ() -> None:
-    """Conflicting embedding-model names → EmbeddingModelConflictError."""
-    with pytest.raises(EmbeddingModelConflictError):
-        check_embedding_compat_for_ingest(
-            kb_meta=_FakeKBMeta(name="kb-a", embedding_model="model-A"),
-            embedding_service=_FakeEmbedder("model-B"),
-        )
-
-
-def test_exception_carries_all_3_fields() -> None:
-    """kb_name, existing_model, and attempted_model are on the exception."""
-    try:
-        check_embedding_compat_for_ingest(
-            kb_meta=_FakeKBMeta(name="my_kb", embedding_model="old-model"),
-            embedding_service=_FakeEmbedder("new-model"),
-        )
-    except EmbeddingModelConflictError as exc:
-        assert exc.kb_name == "my_kb"
-        assert exc.existing_model == "old-model"
-        assert exc.attempted_model == "new-model"
-        # The repr should mention all three so operators can diagnose
-        # without a debugger.
-        msg = str(exc)
-        assert "my_kb" in msg
-        assert "old-model" in msg
-        assert "new-model" in msg
-    else:  # pragma: no cover — failure path
-        raise AssertionError("expected EmbeddingModelConflictError")
-
-
-def test_no_op_when_service_missing_model_name() -> None:
-    """Best-effort: a mock embedder without ``.model_name`` doesn't crash."""
-    # spec=[] removes auto-attribute behaviour. Then setattr=delattr to
-    # ensure ``model_name`` truly isn't there. Simpler: use a bare object.
-    class _NoModelName:
-        pass
-
-    # Pre-existing KB metadata exists but the service can't tell us its model
-    # — skip the check rather than fail.
-    check_embedding_compat_for_ingest(
-        kb_meta=_FakeKBMeta(name="kb-a", embedding_model="model-A"),
-        embedding_service=_NoModelName(),
-    )
-
-
-def test_no_op_when_kb_missing_embedding_model() -> None:
-    """Best-effort: kb_meta with ``embedding_model=None`` doesn't crash."""
-    check_embedding_compat_for_ingest(
-        kb_meta=_FakeKBMeta(name="kb-a", embedding_model=None),
-        embedding_service=_FakeEmbedder("model-A"),
-    )
-
-
-def test_no_op_when_service_model_name_is_none() -> None:
-    """Best-effort: embedder reports ``model_name=None`` (e.g. test stub) → skip."""
-    check_embedding_compat_for_ingest(
-        kb_meta=_FakeKBMeta(name="kb-a", embedding_model="model-A"),
-        embedding_service=_FakeEmbedder(None),
-    )
-
-
-def test_exception_is_a_value_error_subclass() -> None:
-    """Callers may still ``except ValueError`` and catch this conflict —
-    important for the existing search_to_kb error-handling discipline."""
-    exc = EmbeddingModelConflictError(
-        kb_name="x", existing_model="a", attempted_model="b",
-    )
-    assert isinstance(exc, ValueError)
-
-
-# ---------------------------------------------------------------------------
-# Direct coverage for ``_create_kb_if_missing`` (Site A)
-# ---------------------------------------------------------------------------
-
-
-class _StubSessionStore:
-    """In-memory session-store stub exposing the two coroutines
-    ``_create_kb_if_missing`` consumes."""
-
-    def __init__(self, existing_meta: Any = None) -> None:
-        self.existing_meta = existing_meta
-        self.saved: list[Any] = []
-
-    async def get_kb_metadata(self, _name: str) -> Any:
-        return self.existing_meta
-
-    async def save_kb_metadata(self, kb: Any) -> None:
-        self.saved.append(kb)
-
-
-class _StubVectorStore:
-    def __init__(self) -> None:
-        self.created: list[str] = []
-
-    async def create_collection(self, name: str) -> None:
-        self.created.append(name)
-
-
-class _StubConfig:
-    class _KBSub:
-        chunk_size = 256
-        chunk_overlap = 32
-
-    knowledge_base = _KBSub()
-
-
-class _StubAppState:
-    def __init__(self, *, existing_meta: Any, model_name: str) -> None:
-        self.session_store = _StubSessionStore(existing_meta=existing_meta)
-        self.vector_store = _StubVectorStore()
-        self.embedding_provider = _FakeEmbedder(model_name)
-        self.config = _StubConfig()
+def test_no_other_place_opens_a_kb_with_the_model_of_the_server():
+    """The web page, Zotero, capsules and the others follow the same rule."""
+    root = Path(perspicacite.__file__).parent
+    found = [
+        f"{path.relative_to(root)}:{node.lineno}"
+        for path in root.rglob("*.py")
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+        if isinstance(node, ast.Call) and _opens_a_kb_with_the_model_of_the_server(node)
+    ]
+    assert found == []
 
 
 @pytest.mark.asyncio
-async def test_create_kb_if_missing_raises_on_embedding_conflict() -> None:
-    """Site A: pre-existing KB built with a different model → raise."""
-    from perspicacite.pipeline.search_to_kb import _create_kb_if_missing
+async def test_a_bibtex_file_added_by_the_command_line(tmp_path, monkeypatch):
+    """The command opens the stores itself, from the paths of the configuration."""
+    from perspicacite.llm import embeddings
+    from perspicacite.pipeline import bibtex_kb
 
-    existing = _FakeKBMeta(name="kb_a", embedding_model="old-model")
-    app_state = _StubAppState(existing_meta=existing, model_name="new-model")
+    own = FakeModel("old-model", [1.0, 0.0])
+    monkeypatch.setattr(kb_compat, "_load_provider", lambda name: own)
+    monkeypatch.setattr(
+        embeddings, "create_embedding_provider", lambda **_: FakeModel("new-model", [0.0, 1.0])
+    )
 
-    with pytest.raises(EmbeddingModelConflictError) as excinfo:
-        await _create_kb_if_missing(app_state, "kb_a", "desc")
+    async def no_download(papers, **_):
+        return {}
 
-    assert excinfo.value.kb_name == "kb_a"
-    assert excinfo.value.existing_model == "old-model"
-    assert excinfo.value.attempted_model == "new-model"
-    # No partial-state writes when the conflict trips.
-    assert app_state.vector_store.created == []
-    assert app_state.session_store.saved == []
+    monkeypatch.setattr(bibtex_kb, "enrich_papers_with_pdf", no_download)
+    sessions = SessionStore(tmp_path / "sessions.db")
+    await sessions.init_db()
+    kb = KnowledgeBase(name="older", collection_name=COLLECTION, embedding_model="old-model")
+    await sessions.save_kb_metadata(kb)
+    store = ChromaVectorStore(str(tmp_path / "chroma"), own)
+    await store.create_collection(COLLECTION)
+    bib = tmp_path / "one.bib"
+    bib.write_text("@article{a, title={Ions}, abstract={Linked ions.}, doi={10.1234/a}}")
 
-
-@pytest.mark.asyncio
-async def test_create_kb_if_missing_reuses_existing_when_models_match() -> None:
-    """Site A happy path: same model → reuse, no create, no save."""
-    from perspicacite.pipeline.search_to_kb import _create_kb_if_missing
-
-    existing = _FakeKBMeta(name="kb_a", embedding_model="same-model")
-    app_state = _StubAppState(existing_meta=existing, model_name="same-model")
-
-    kb_meta, created = await _create_kb_if_missing(app_state, "kb_a", "desc")
-    assert kb_meta is existing
-    assert created is False
-    assert app_state.vector_store.created == []
-    assert app_state.session_store.saved == []
+    await bibtex_kb.add_bibtex_to_existing_kb(
+        Config(), kb_name="older", bib_path=bib,
+        session_db=tmp_path / "sessions.db", chroma_dir=tmp_path / "chroma",
+    )
+    assert _vectors(SimpleNamespace(vector_store=store)) == {(1.0, 0.0)}

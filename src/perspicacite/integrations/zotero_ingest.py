@@ -15,6 +15,7 @@ from perspicacite.logging import get_logger
 from perspicacite.models.papers import Author, Paper, PaperSource
 from perspicacite.pipeline.download import retrieve_paper_content
 from perspicacite.rag.dynamic_kb import DynamicKnowledgeBase
+from perspicacite.rag.kb_compat import provider_for_kb
 
 if TYPE_CHECKING:
     from perspicacite.integrations.zotero import ZoteroClient
@@ -333,7 +334,9 @@ async def build_kbs_from_zotero(
             if papers:
                 dkb = DynamicKnowledgeBase(
                     vector_store=app_state.vector_store,
-                    embedding_service=app_state.embedding_provider,
+                    embedding_service=provider_for_kb(
+                        kb, app_state.embedding_provider, app_state.config
+                    ),
                 )
                 dkb.collection_name = kb.collection_name
                 dkb._initialized = True

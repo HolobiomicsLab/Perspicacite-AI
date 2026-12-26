@@ -197,7 +197,10 @@ async def ingest_capsule(
     total = 0
     if all_chunks:
         texts = [c.text for c in all_chunks]
-        embeds = await app_state.embedding_provider.embed(texts)
+        from perspicacite.rag.kb_compat import provider_for_kb
+
+        embedding = provider_for_kb(kb, app_state.embedding_provider, app_state.config)
+        embeds = await embedding.embed(texts)
         for c, e in zip(all_chunks, embeds, strict=True):
             c.embedding = e
         await app_state.vector_store.add_documents(kb.collection_name, all_chunks)
