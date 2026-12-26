@@ -1425,7 +1425,7 @@ async def verify_quotes(
     """
     Check that quoted sentences are really in the papers they are taken from.
 
-    Reads each paper once and compares the words, numbers and comparison signs.
+    Reads each paper once and compares the words, numbers and signs.
     Case, punctuation, line breaks and typography are ignored. No LLM is used.
     It checks the wording only, not that the quote supports your statement.
 
