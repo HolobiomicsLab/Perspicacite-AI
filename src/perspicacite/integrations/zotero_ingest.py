@@ -333,9 +333,7 @@ async def build_kbs_from_zotero(
             if papers:
                 dkb = open_kb_to_add(app_state, kb)
                 added_chunks = await dkb.add_papers(papers, include_full_text=True)
-                kb.paper_count += len(papers)
-                kb.chunk_count += added_chunks
-                await app_state.session_store.save_kb_metadata(kb)
+                await app_state.session_store.save_kb_counts(kb, app_state.vector_store)
 
             # Cycle A: on-disk capsule artifacts per added paper (metadata + resources + blocks).
             # Skip per-paper if capsule auto-build disabled.

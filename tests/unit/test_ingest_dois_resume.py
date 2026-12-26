@@ -20,7 +20,7 @@ def _app_state(tmp_path: Path) -> SimpleNamespace:
     session_store.get_kb_metadata = AsyncMock(return_value=SimpleNamespace(
         collection_name="kb", paper_count=0, chunk_count=0,
     ))
-    session_store.save_kb_metadata = AsyncMock()
+    session_store.save_kb_counts = AsyncMock()
     vector_store = MagicMock()
     vector_store.paper_exists = AsyncMock(return_value=False)
     return SimpleNamespace(

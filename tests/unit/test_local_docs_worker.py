@@ -34,8 +34,9 @@ class _VS:
     def __init__(self):
         self.added: list = []
 
-    async def add_documents(self, collection, chunks):
+    async def add_documents(self, collection, chunks, **_):
         self.added.extend(chunks)
+        return len(chunks)
 
 
 @pytest.mark.asyncio
@@ -57,7 +58,7 @@ async def test_worker_ingests_markdown_and_code(tmp_path, monkeypatch):
             get_kb_metadata=AsyncMock(return_value=SimpleNamespace(
                 collection_name="perspicacite_local", paper_count=0, chunk_count=0,
             )),
-            save_kb_metadata=AsyncMock(),
+            save_kb_counts=AsyncMock(),
         ),
     )
     reg = _Reg()

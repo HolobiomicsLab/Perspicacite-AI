@@ -299,7 +299,8 @@ async def create_kb_from_bibtex(
 
     if await session_store.get_kb_metadata(safe_name):
         raise FileExistsError(
-            f"Knowledge base '{safe_name}' already exists. Delete it in the UI or DB first."
+            f"Knowledge base '{safe_name}' already exists. Add to it with 'perspicacite "
+            "add-to-kb', or remove it with 'perspicacite delete-kb'."
         )
 
     entries = load_bibtex_entries(bib_path)
@@ -367,9 +368,7 @@ async def create_kb_from_bibtex(
             await db.commit()
         raise
 
-    kb.paper_count = len(papers)
-    kb.chunk_count = chunks_added
-    await session_store.save_kb_metadata(kb)
+    await session_store.save_kb_counts(kb, vector_store)
 
     logger.info(
         "bibtex_kb_created",
@@ -425,8 +424,18 @@ async def add_bibtex_to_existing_kb(
     # Parse bibtex
     entries = load_bibtex_entries(bib_path)
     papers = entries_to_papers(entries)
-    if not papers:
-        return {"name": safe_name, "papers": 0, "chunks_added": 0, "skipped": 0, "pdf_stats": {}}
+
+    # Connect to existing KB collection
+    served = create_embedding_provider(
+        model=config.knowledge_base.embedding_model, use_local_fallback=False
+    )
+    embedding_provider = provider_for_kb(kb, served, config)
+    vector_store = ChromaVectorStore(
+        persist_dir=str(chroma_dir),
+        embedding_provider=embedding_provider,
+    )
+    listed = len(papers)
+    papers = [p for p in papers if not await vector_store.paper_exists(collection_name, p.id)]
 
     logger.info("add_bibtex_start", kb=safe_name, bib=str(bib_path), entries=len(papers))
 
@@ -444,26 +453,13 @@ async def add_bibtex_to_existing_kb(
             abstract_only=(config.knowledge_base.ingest_mode == "abstract_only"),
         )
 
-    # Connect to existing KB collection
-    served = create_embedding_provider(
-        model=config.knowledge_base.embedding_model, use_local_fallback=False
-    )
-    embedding_provider = provider_for_kb(kb, served, config)
-    vector_store = ChromaVectorStore(
-        persist_dir=str(chroma_dir),
-        embedding_provider=embedding_provider,
-    )
-
     dkb = open_for_adding(
         vector_store, embedding_provider, collection_name, config, AsyncLLMClient(config.llm)
     )
 
     chunks_added = await dkb.add_papers(papers, include_full_text=True)
 
-    # Update counts incrementally
-    kb.paper_count = (kb.paper_count or 0) + len(papers)
-    kb.chunk_count = (kb.chunk_count or 0) + chunks_added
-    await session_store.save_kb_metadata(kb)
+    await session_store.save_kb_counts(kb, vector_store)
 
     logger.info(
         "add_bibtex_done",
@@ -477,6 +473,7 @@ async def add_bibtex_to_existing_kb(
     return {
         "name": safe_name,
         "new_papers": len(papers),
+        "skipped": listed - len(papers),
         "chunks_added": chunks_added,
         "incomplete_texts": incomplete_texts(papers),
         "pdf_stats": pdf_stats,

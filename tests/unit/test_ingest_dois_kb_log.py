@@ -23,7 +23,7 @@ def _app_state(tmp_path: Path) -> SimpleNamespace:
             get_kb_metadata=AsyncMock(return_value=SimpleNamespace(
                 collection_name="kb", paper_count=0, chunk_count=0,
             )),
-            save_kb_metadata=AsyncMock(),
+            save_kb_counts=AsyncMock(),
         ),
         vector_store=MagicMock(paper_exists=AsyncMock(return_value=False)),
         embedding_provider=MagicMock(),

@@ -476,7 +476,10 @@ def add_to_kb(
         click.echo(f"Error: {e}", err=True)
         sys.exit(1)
 
-    click.echo(f"\n  Papers added: {result['new_papers']}, new chunks: {result['chunks_added']}")
+    click.echo(
+        f"\n  Papers added: {result['new_papers']}, new chunks: {result['chunks_added']}, "
+        f"already there: {result['skipped']}"
+    )
     st = result["pdf_stats"]
     click.echo(
         f"  PDF download: attempted={st['attempted']} success={st['success']} "

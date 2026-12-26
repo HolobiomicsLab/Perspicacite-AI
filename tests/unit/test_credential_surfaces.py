@@ -400,7 +400,7 @@ async def test_zotero_ingest_worker_passes_download_kwargs(monkeypatch):
         vector_store=SimpleNamespace(paper_exists=AsyncMock(return_value=False)),
         session_store=SimpleNamespace(
             get_kb_metadata=AsyncMock(return_value=None),
-            save_kb_metadata=AsyncMock(),
+            save_kb_counts=AsyncMock(),
         ),
     )
     monkeypatch.setattr(zotero_ingest, "retrieve_paper_content", fake_retrieve)

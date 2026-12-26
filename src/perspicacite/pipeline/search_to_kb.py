@@ -670,9 +670,7 @@ async def ingest_dois_into_kb(
                 ck_state.processed.pop(pending, None)
             ckpt.save(ck_state)
             raise
-        kb_meta.paper_count = (kb_meta.paper_count or 0) + len(papers_to_add)
-        kb_meta.chunk_count = (kb_meta.chunk_count or 0) + added_chunks
-        await app_state.session_store.save_kb_metadata(kb_meta)
+        await app_state.session_store.save_kb_counts(kb_meta, app_state.vector_store)
 
     # Clean up checkpoint on clean completion (Wave 3.3).
     if ck_state.is_complete():

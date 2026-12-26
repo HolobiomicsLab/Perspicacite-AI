@@ -170,6 +170,21 @@ the scored KB list without generating an answer.
 
 ---
 
+## Adding the same thing again
+
+- **A paper.** An import by DOI, from a search, from Zotero or from a BibTeX file skips the papers
+  that are already in the KB, whether their id is written `10.1038/x` or `doi:10.1038/x`.
+- **A file.** `ingest-local` reads it again. If its text has changed, the new text replaces the
+  former one; if not, nothing is embedded and the file is reported as `unchanged`. A file is known
+  by its path: moved or renamed, it is another document.
+- **A text of your own.** With `full_text`, the MCP tool `add_papers_to_kb` replaces the text of a
+  paper that is already there.
+
+The numbers of papers and chunks are counted in the collection after each addition. Files,
+supplementary documents and skills count as papers.
+
+---
+
 ## Deleting a KB
 
 ```bash

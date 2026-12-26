@@ -17,9 +17,15 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+
+
+@pytest.fixture(autouse=True)
+def _no_count(monkeypatch):
+    """These KBs are mocks: there is nothing to count in them."""
+    monkeypatch.setattr("perspicacite.pipeline.asb.run_ingest._save_counts", AsyncMock())
 
 
 _NON_OA_DOI = "10.9999/closed.paper.example"

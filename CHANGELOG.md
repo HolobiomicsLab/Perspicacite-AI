@@ -27,6 +27,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The words that two chunks of a paper share are removed for any `chunk_overlap`. With the default
   settings, one paper in four was read with up to 199 of its last words twice.
 - The web chat refuses an unknown `mode` and lists the modes. It ran `basic` under the unknown name.
+- A file added again after a change replaces its former text. The knowledge base kept the old text,
+  while the tool reported the addition. This also holds for the files of a code repository, and for
+  a paper given again with its `full_text`.
+- What is already in a knowledge base is not embedded a second time. `add-to-kb` and
+  `add_papers_to_kb` skip the papers whose text is there, as the other imports do.
+- The numbers of papers and chunks of a knowledge base are counted in it. Each addition added to the
+  former numbers, so papers or files added twice counted twice, files did not count as papers, and
+  skills were not counted at all. The next addition corrects the numbers of an existing one.
+- A paper is found by its DOI with or without `doi:`. Those of BibTeX files had it in their id, so
+  importing the same DOI another way stored the paper twice. New ones have the DOI alone.
+- A knowledge base of more than 32,766 chunks can be read. It showed no paper, could not be
+  exported, and its papers could not be found by title, without an error.
+- The chunks of local files and of code are embedded with their title and their section, as those of
+  papers and as the documentation says.
 
 ## [2.2.0] - 2026-12-26
 
