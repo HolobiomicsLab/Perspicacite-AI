@@ -600,7 +600,7 @@ class SciLExAdapter:
             __import__("scilex")
             return True
         except ImportError:
-            logger.info("scilex_not_available")
+            logger.debug("scilex_not_available")
             return False
 
     @property
