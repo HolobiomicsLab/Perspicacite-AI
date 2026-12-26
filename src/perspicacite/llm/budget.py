@@ -1,19 +1,16 @@
-"""Per-process LLM budget tracking with optional caps.
+"""Limits on what the language models may use.
 
-See docs/superpowers/specs/2026-05-14-budget-caps-design.md.
-
-The tracker lives in a ``ContextVar`` so concurrent MCP requests on
-the same server process get independent budgets. Call sites consult
-``get_budget_tracker()`` and skip the check entirely when it returns
-``None`` — preserving today's behaviour for users who don't enable
-budgets.
+``llm.budget`` in ``config.yml`` limits a process: its first LLM client starts the count, and
+all its requests share it. A caller can also give one task its own limit, with
+``set_budget_tracker``. Without either, nothing is counted.
 """
 
 from __future__ import annotations
 
 import contextvars
+import sys
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import Any, Literal
 
 from perspicacite.logging import get_logger
 
@@ -33,8 +30,6 @@ PRICING_TABLE: dict[tuple[str, str], tuple[float, float]] = {
     ("anthropic", "claude-opus-4"):     (15.00, 75.00),
     ("openai", "gpt-4o-mini"):           (0.15, 0.60),
     ("openai", "gpt-4o"):                (2.50, 10.00),
-    ("openai", "gpt-5"):                 (2.50, 10.00),  # placeholder
-    ("openai", "gpt-5.5"):               (2.50, 10.00),  # placeholder
     ("deepseek", "deepseek-chat"):       (0.27, 1.10),
     ("gemini", "gemini-1.5-flash"):      (0.075, 0.30),
     ("gemini", "gemini-1.5-pro"):        (1.25, 5.00),
@@ -55,7 +50,8 @@ def lookup_pricing(
     1. ``overrides[provider][model]`` (exact)
     2. ``PRICING_TABLE[(provider, model)]``
     3. ``PRICING_TABLE[(provider, "*")]``
-    4. ``(None, None)``
+    4. The prices that LiteLLM carries
+    5. ``(None, None)``
     """
     if overrides:
         prov_over = overrides.get(provider)
@@ -65,7 +61,19 @@ def lookup_pricing(
         return PRICING_TABLE[(provider, model)]
     if (provider, "*") in PRICING_TABLE:
         return PRICING_TABLE[(provider, "*")]
-    return (None, None)
+    return _litellm_pricing(provider, model)
+
+
+def _litellm_pricing(provider: str, model: str) -> tuple[float | None, float | None]:
+    """Return the prices of LiteLLM, which is loaded once a model has been called."""
+    prices = getattr(sys.modules.get("litellm"), "model_cost", None)
+    if not isinstance(prices, dict):
+        return (None, None)
+    entry = prices.get(f"{provider}/{model}") or prices.get(model) or {}
+    paid_in, paid_out = entry.get("input_cost_per_token"), entry.get("output_cost_per_token")
+    if paid_in is None or paid_out is None:
+        return (None, None)
+    return (paid_in * 1e6, paid_out * 1e6)
 
 
 @dataclass
@@ -89,6 +97,8 @@ class BudgetTracker:
     pricing_overrides: dict[str, dict[str, tuple[float, float]]] = field(
         default_factory=dict,
     )
+    # Said after the reason of a refusal: where the limit comes from.
+    origin: str = ""
 
     tokens_in: int = 0
     tokens_out: int = 0
@@ -148,16 +158,40 @@ class BudgetTracker:
         self.usd += float(cost_usd or 0.0)
         self._enforce()
 
-    def check(self) -> None:
-        """Raise if any cap is already breached. Idempotent."""
+    def check(self, provider: str | None = None, model: str | None = None) -> None:
+        """Raise if a cap is already breached, or could not be checked for this model.
+
+        A limit in dollars says nothing about a model whose price is unknown. The call is
+        then refused before it is paid.
+        """
         self._enforce(checking=True)
+        if self.max_usd is None or provider is None or model is None:
+            return
+        if None not in lookup_pricing(provider, model, self.pricing_overrides):
+            return
+        message = (
+            f"The price of {provider}/{model} is not known, so a limit in dollars cannot count it. "
+            f"Write its price in llm.pricing_overrides, or limit the tokens"
+        )
+        if self.action == "abort":
+            raise BudgetExceededError(message + self.origin)
+        if message not in self._warned_breaches:
+            logger.warning("budget_price_unknown", detail=message)
+            self._warned_breaches.add(message)
 
     def summary(self) -> dict:
+        """Return what was used and the limits that are set."""
+        limits = {
+            "max_input_tokens": self.max_input_tokens,
+            "max_output_tokens": self.max_output_tokens,
+            "max_usd": self.max_usd,
+        }
         return {
             "tokens_in": self.tokens_in,
             "tokens_out": self.tokens_out,
             "usd": round(self.usd, 6),
             "has_unknown_costs": self.has_unknown_costs,
+            "limits": {name: value for name, value in limits.items() if value is not None},
             "breaches": list(self.breaches),
         }
 
@@ -181,7 +215,7 @@ class BudgetTracker:
             if self.has_unknown_costs:
                 note = " (note: some calls had unknown pricing — usd is a lower bound)"
             breaches.append(("usd",
-                f"usd=${self.usd:.4f} > cap=${self.max_usd:.2f}{note}"))
+                f"usd=${self.usd:.4f} > cap=${self.max_usd:g}{note}"))
 
         if not breaches:
             return
@@ -197,7 +231,7 @@ class BudgetTracker:
                 logger.error("budget_breach_abort", kind=kind, detail=msg)
 
         if self.action == "abort":
-            raise BudgetExceededError("; ".join(m for _, m in breaches))
+            raise BudgetExceededError("; ".join(m for _, m in breaches) + self.origin)
         # warn mode: fall through, allow the caller to proceed.
 
 
@@ -208,8 +242,32 @@ _tracker: contextvars.ContextVar[BudgetTracker | None] = contextvars.ContextVar(
 )
 
 
+# The count of ``llm.budget``, shared by all the requests of the process.
+_process_tracker: BudgetTracker | None = None
+
+
+def start_process_budget(llm_config: Any) -> None:
+    """Start the count of ``llm.budget`` when it is enabled, once for the process."""
+    global _process_tracker
+    budget = getattr(llm_config, "budget", None)
+    if _process_tracker is not None or getattr(budget, "enabled", None) is not True:
+        return
+    _process_tracker = BudgetTracker(
+        max_input_tokens=budget.max_input_tokens,
+        max_output_tokens=budget.max_output_tokens,
+        max_usd=budget.max_usd,
+        action=budget.action,
+        pricing_overrides={
+            provider: {model: tuple(prices) for model, prices in models.items()}
+            for provider, models in llm_config.pricing_overrides.items()
+        },
+        origin=" (limit set by llm.budget in config.yml, counted since the program started)",
+    )
+
+
 def get_budget_tracker() -> BudgetTracker | None:
-    return _tracker.get()
+    """Return the limit of this task when it has its own, else the one of the process."""
+    return _tracker.get() or _process_tracker
 
 
 def set_budget_tracker(t: BudgetTracker | None) -> contextvars.Token:

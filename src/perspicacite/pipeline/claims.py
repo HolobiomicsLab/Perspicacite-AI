@@ -7,6 +7,12 @@ import re
 import uuid
 from typing import Any
 
+from perspicacite.logging import get_logger
+from perspicacite.pipeline.extraction import UnreadableAnswerError
+from perspicacite.rag.utils.json_salvage import salvage_truncated_array
+
+logger = get_logger(__name__)
+
 # Matches ```...``` or ```json\n...\n``` wrappers that some LLMs add when
 # asked to "return JSON" without strict JSON-mode. The leading/trailing
 # whitespace and optional ``json`` language tag are both stripped.
@@ -50,6 +56,7 @@ async def extract_claims(
     model: str | None = None,
     provider: str | None = None,
     domain_adapter: Any | None = None,
+    strict: bool = False,
 ) -> list[dict]:
     """Extract typed claims from passages via LLM.
 
@@ -63,6 +70,8 @@ async def extract_claims(
             - its extraction_context() is appended to the LLM prompt;
             - its enrich_claim() is called on every coerced claim.
             No import from indicium_adapters is required — structural typing only.
+        strict: Raise when the answer of the model cannot be read, instead of
+            returning no claim.
     """
     valid_qualifiers = (
         _QUALIFIERS | domain_adapter.qualifiers
@@ -87,7 +96,7 @@ async def extract_claims(
         passages=rendered,
     )
     messages = [{"role": "user", "content": prompt}]
-    completion_kwargs: dict[str, Any] = {"messages": messages}
+    completion_kwargs: dict[str, Any] = {"messages": messages, "reasoning_effort": "low"}
     if model:
         completion_kwargs["model"] = model
     if provider:
@@ -99,11 +108,16 @@ async def extract_claims(
     # don't silently return zero claims.
     raw = _strip_markdown_fence(raw)
     try:
-        data = json.loads(raw)
-    except (json.JSONDecodeError, TypeError):
+        found = json.loads(raw).get("claims")
+    except (json.JSONDecodeError, TypeError, AttributeError):
+        found = salvage_truncated_array(raw or "", "claims")
+    if found is None:
+        logger.warning("claims_answer_unreadable", length=len(raw or ""))
+        if strict:
+            raise UnreadableAnswerError("the answer of the model holds no list of claims")
         return []
     out: list[dict] = []
-    for raw_claim in data.get("claims", []):
+    for raw_claim in found:
         claim = _coerce_claim(raw_claim, valid_qualifiers)
         if claim is not None:
             out.append(claim)
