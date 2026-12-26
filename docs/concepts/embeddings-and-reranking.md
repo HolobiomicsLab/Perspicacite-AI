@@ -17,14 +17,13 @@ This document answers three practical questions:
 |------------|----------------------|----------|----------|---------------|
 | **Biomedical / scientific (default)** | `all-MiniLM-L6-v2` | local | **ON** (ms-marco) | **ON** |
 | Biomedical, higher recall | `BAAI/bge-m3` | local | ON (bge-reranker-v2-m3) | ON |
-| Code | `openrouter/mistralai/codestral-embed-2505` | OpenRouter | **OFF** | **OFF** |
-| Hard / asymmetric retrieval | `openrouter/qwen/qwen3-embedding-8b` | OpenRouter | **OFF** | **OFF** |
-| General, hosted | `openrouter/openai/text-embedding-3-large` | OpenRouter | **OFF** | OFF |
+| Code | `openrouter/mistralai/codestral-embed-2505` | OpenRouter | **OFF** | ON |
+| Hard / asymmetric retrieval | `openrouter/qwen/qwen3-embedding-8b` | OpenRouter | **OFF** | ON |
+| General, hosted | `openrouter/openai/text-embedding-3-large` | OpenRouter | **OFF** | **ON** |
 
-**The rule in one line:** *both the reranker and the BM25 hybrid only help when they
-add signal the embedder lacks. Weak local embedder → rerank + hybrid ON. Strong
-instruction-tuned embedder → both OFF (trust the embedder).* See §3 (reranker) and
-§4 (hybrid) for the measured evidence.
+**The rule in one line:** *the reranker only helps when it adds signal the embedder lacks: ON
+with a weak local embedder, OFF with a strong one. The words of the question help both.* See §3
+(reranker) and §4 (words) for the measured evidence.
 
 ---
 
@@ -106,36 +105,45 @@ NDCG@10 (0.745 → 0.851). A weak bi-encoder leaves real headroom for a cross-en
 
 ---
 
-## 4. Hybrid retrieval (BM25 + vector) — same axis as the reranker
+## 4. Words and vectors together
 
-BM25 lexical scoring is blended with vector scores when `use_hybrid: true`
-(per-mode in `rag_modes`). Like the reranker, **its value shrinks as the
-embedder strengthens** — and a high BM25 weight actively hurts a strong embedder.
+A search looks in the whole KB for the chunks closest to the question by meaning, and for those
+that hold its words. It ranks both together. Half of the score is the cosine. The other half is the
+share of the question's words that the chunk holds, rare words counting more (BM25).
 
-Measured (`perspicacite-eval/scripts/qads_qwen3_hybrid_probe.py`,
-`score = α·vector + (1−α)·BM25`, SciFact dev n=188):
+A name that only one paper uses, such as that of a tool, thus finds this paper even when the vectors
+miss it. The words of a question in another language than the papers are mostly absent from the KB,
+so they count for little.
 
-| Embedder | pure vector | light BM25 (α≈0.75) | balanced (α=0.5) | BM25-heavy (α=0.25) | pure BM25 |
-|----------|-------------|---------------------|------------------|---------------------|-----------|
-| **Qwen3-8B** (strong) | 0.906 | **0.912** (+0.6) | 0.892 (−1.4) | 0.869 (−3.7) | 0.820 (−8.6) |
-| **all-MiniLM** (weak) | 0.745 | — | **0.774** (+2.9) | — | — |
+What the words change, compared with vectors alone:
 
-- **Weak embedder (MiniLM):** a balanced hybrid adds ~+3 pp. Keep `use_hybrid: true`.
-- **Strong embedder (Qwen3, codestral, OpenAI-3-large):** only a *light* BM25 touch
-  is marginally positive; balanced weights HURT. Because `advanced` mode lets the LLM
-  pick the weight (it has chosen 0.5–0.6, which lands in the harmful zone — this is the
-  root cause of the SciFact claim-431 miss), the safe choice is **`use_hybrid: false`**.
-  The +0.6 pp upside of perfectly-tuned light BM25 is not worth the −3.7 pp downside
-  risk of LLM mis-weighting.
+| Questions | Embedding | Vectors | Words and vectors |
+|---|---|---|---|
+| 216 on one of 525 metabolomics papers, right paper first / among five | text-embedding-3-large | 71 / 88 % | **91 / 99 %** |
+| The same | MiniLM, chunks read whole | 66 / 82 % | **86 / 95 %** |
+| The same, translated into French | text-embedding-3-large | 65 / 85 % | **78 / 90 %** |
+| SciFact, 188 claims, NDCG@10 | text-embedding-3-large | 0.882 | 0.878 |
+| SciFact | MiniLM | 0.796 | **0.853** |
+| NFCorpus, 323 questions, NDCG@10 | MiniLM | 0.319 | **0.353** |
+| NFCorpus | bge-small-en-v1.5 | 0.339 | **0.351** |
+| SciDocs, 1,000 titles, NDCG@10 | MiniLM | 0.215 | 0.209 |
 
-So the rule generalises across all three stages — **reranker, hybrid/BM25 weight,
-and QADS dimension masking all want: weak embedder → add the auxiliary signal;
-strong embedder → trust the embedder.**
+180 of the 216 questions were written by a language model from the papers, and they name the tools:
+they favour words. NFCorpus and SciDocs were used only to check the rule once it was fixed.
+
+- `rag_modes.<mode>.use_hybrid: false`, or `use_hybrid=False` in a request, leaves the words out.
+- `bm25_weight` and `vector_weight` change the two halves. In the advanced mode, the LLM chooses them
+  for each question. On these sets its choice does slightly better than two halves.
+- The first search after a change reads the words of the KB, about 0.4 s for 1,000 chunks. They are
+  then kept in memory.
+
+An earlier rule re-ranked only the chunks that the vectors had found. With Qwen3-8B on SciFact, equal
+weights then lost 1.4 points. The present rule has not been measured with Qwen3 or codestral.
 
 | Stage | Weak embedder (MiniLM) | Strong embedder (Qwen3/codestral/OpenAI) |
 |-------|------------------------|------------------------------------------|
 | Cross-encoder reranker | ON (+~10 pp on SciFact) | OFF (−1 to −5 pp) |
-| Hybrid BM25 | ON, balanced (+~3 pp) | OFF / very light only |
+| Words of the question | ON | ON |
 | QADS topk dim mask | n/a (low-dim) | helps (+3.8 pp at top-1024 of 4096) |
 
 ## 6. KB compatibility constraint (why you can't swap embeddings per query)
@@ -188,7 +196,7 @@ workflow:
 > **Per-request override (no reconfig needed):** `generate_report` /
 > `RAGRequest` accept `use_hybrid` and `use_reranker` (both `bool | None`,
 > default `None` = config). So even on a single server an agent can flip them
-> per call — set both `False` when querying a strong-embedder KB. Effective for
+> per call: set `use_reranker=False` when querying a strong-embedder KB. Effective for
 > `basic`/`advanced`/`contradiction`; `deep_research`'s internal web step still
 > uses the server default. Pull the recommendation straight from
 > `list_knowledge_bases` → `retrieval_hint`.

@@ -9,8 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- A search in a knowledge base finds the papers that hold the words of the question, and no longer
+  only those that the vectors bring. On 216 questions about 525 metabolomics papers, with
+  `text-embedding-3-large`, the right paper comes first for 91 % of them instead of 78 % in the
+  advanced mode and `search_fused_passages`, and instead of 71 % in the basic mode and the other
+  search tools. The scores of the passages change scale: they are the mean of the similarity and
+  of the share of the question's words. `use_hybrid: false` leaves the words out.
+
 ### Fixed
 
+- The basic mode and `rag_modes.basic.use_hybrid: true` use the words of the question, as the
+  documentation said. Only a request with explicit weights did, to reorder papers already chosen.
+- Words next to a sign, such as "(FBMN)" or "networking?", are recognised in the searches by words.
+- `list_knowledge_bases` no longer advises agents to leave the words out with large embedding models.
 - Papers, files and web pages added to a knowledge base get the vectors of the embedding model it
   was indexed with. They got those of the server's current model. When the sizes differed the
   addition failed; when they were equal, as for `all-MiniLM-L6-v2` and `all-MiniLM-L12-v2`, the two

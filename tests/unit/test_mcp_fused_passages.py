@@ -20,6 +20,7 @@ from perspicacite.models.papers import PaperSource
 from perspicacite.models.rag import RAGRequest
 from perspicacite.models.search import RetrievedChunk
 from perspicacite.rag.modes.advanced import AdvancedRAGMode
+from perspicacite.retrieval.words import WordIndex
 
 CANDIDATES_PER_QUERY = 150
 
@@ -77,6 +78,8 @@ class _EmbeddingProvider:
 
 
 class _VectorStore:
+    searches_words = True
+
     def __init__(
         self,
         hits_by_marker: dict[int, list[_Hit]],
@@ -95,14 +98,26 @@ class _VectorStore:
         collection: str,
         query_embedding: list[float],
         top_k: int,
+        words: dict[str, float] | None = None,
+        vector_weight: float = 1.0,
         **_: Any,
     ) -> list[RetrievedChunk]:
         marker = int(query_embedding[0])
         self.calls.append({"collection": collection, "marker": marker, "top_k": top_k})
-        return [
-            _retrieved(hit, kb_name=_display_name(collection))
-            for hit in self.hits_by_marker.get(marker, [])
-        ]
+        hits = self.hits_by_marker.get(marker, [])
+        found = [_retrieved(hit, kb_name=_display_name(collection)) for hit in hits]
+        if words:
+            shares = self._index(hits).shares(words)
+            for chunk, share in zip(found, shares, strict=True):
+                chunk.score = vector_weight * chunk.score + (1 - vector_weight) * float(share)
+        return found
+
+    async def word_index(self, collection: str) -> WordIndex:
+        return self._index([hit for hits in self.hits_by_marker.values() for hit in hits])
+
+    @staticmethod
+    def _index(hits: list[_Hit]) -> WordIndex:
+        return WordIndex([str(row) for row in range(len(hits))], [hit.text for hit in hits])
 
     async def get_chunks_by_paper_ids(
         self,

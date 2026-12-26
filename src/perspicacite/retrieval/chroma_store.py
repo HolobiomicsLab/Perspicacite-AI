@@ -4,11 +4,13 @@ import asyncio
 import itertools
 import sqlite3
 import threading
+from collections import Counter, OrderedDict, defaultdict
 from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 from typing import Any, TypeVar
 
 import chromadb
+import numpy as np
 
 try:
     import resource
@@ -31,6 +33,7 @@ from perspicacite.logging import get_logger
 from perspicacite.models.documents import ChunkMetadata, DocumentChunk
 from perspicacite.models.papers import paper_id_forms
 from perspicacite.models.search import RetrievedChunk, SearchFilters
+from perspicacite.retrieval.words import WordIndex
 
 logger = get_logger("perspicacite.retrieval.chroma")
 
@@ -284,6 +287,9 @@ class ChromaVectorStore:
     Supports metadata filtering and hybrid search.
     """
 
+    # Tells that ``search`` accepts the words of the question (see ``retrieval.hybrid``).
+    searches_words = True
+
     def __init__(
         self,
         persist_dir: str,
@@ -301,6 +307,10 @@ class ChromaVectorStore:
         self.embedding_provider = embedding_provider
         # Built now so a store that cannot open fails at start-up.
         _shared_chroma_client(self.persist_dir)
+        # The words of the collections searched lately, each with the state it was read in.
+        self._word_indexes: OrderedDict[str, tuple[Any, WordIndex]] = OrderedDict()
+        self._word_locks: defaultdict[str, threading.Lock] = defaultdict(threading.Lock)
+        self._writes: Counter[str] = Counter()
         logger.info(
             "chroma_store_initialized",
             persist_dir=self.persist_dir,
@@ -536,6 +546,7 @@ class ChromaVectorStore:
             # Looked up again: another request may have written while the vectors were awaited.
             if replace and (former := _rows_of_former_text(coll, document)):
                 coll.delete(ids=list(former))
+            self._writes[collection] += 1
             logger.info(
                 "documents_added",
                 collection=collection,
@@ -556,6 +567,9 @@ class ChromaVectorStore:
         query_embedding: list[float],
         top_k: int = 10,
         filters: SearchFilters | None = None,
+        *,
+        words: dict[str, float] | None = None,
+        vector_weight: float = 0.5,
     ) -> list[RetrievedChunk]:
         """
         Search for similar documents.
@@ -565,6 +579,10 @@ class ChromaVectorStore:
             query_embedding: Query embedding vector
             top_k: Number of results
             filters: Optional metadata filters
+            words: The words of the question with what each counts for. The
+                chunks that hold them are then found too, and the score is
+                the mean of the cosine and of the share of the words held.
+            vector_weight: What the cosine counts for in this mean.
 
         Returns:
             List of retrieved chunks with scores
@@ -596,6 +614,12 @@ class ChromaVectorStore:
         # Convert filters to Chroma where clause
         where_clause = _filters_to_where(filters) if filters else None
 
+        if words:
+            return await asyncio.to_thread(
+                self._search_words_and_vectors,
+                collection, query_embedding, top_k, where_clause, words, vector_weight,
+            )
+
         try:
             results = self.with_collection(
                 collection,
@@ -611,31 +635,17 @@ class ChromaVectorStore:
             retrieved = []
             if results["ids"] and results["ids"][0]:
                 for i, doc_id in enumerate(results["ids"][0]):
-                    metadata = results["metadatas"][0][i]
                     distance = float(results["distances"][0][i])
-                    document = results["documents"][0][i]
 
                     # Chroma returns a distance (lower = more similar). Map to (0,1] so
                     # downstream min_score filters work for both cosine and legacy L2 collections.
                     score = 1.0 / (1.0 + max(0.0, distance))
 
-                    # Guard: some legacy collections (e.g. QADS-extracted embeddings) store
-                    # None metadata. Reconstruct a minimal metadata dict from the doc_id
-                    # so paper_id is available for downstream Source construction.
-                    # doc_id format: "scifact:12345678_metadata" → paper_id "scifact:12345678"
-                    if metadata is None:
-                        paper_id_from_id = doc_id.removesuffix("_metadata") if "_metadata" in doc_id else doc_id
-                        metadata = {"paper_id": paper_id_from_id}
-
-                    chunk = DocumentChunk(
-                        id=doc_id,
-                        text=document or "",
-                        metadata=_metadata_to_chunk(metadata),
-                    )
-
                     retrieved.append(
                         RetrievedChunk(
-                            chunk=chunk,
+                            chunk=_chunk_from_row(
+                                doc_id, results["documents"][0][i], results["metadatas"][0][i]
+                            ),
                             score=score,
                             retrieval_method="vector",
                         )
@@ -655,6 +665,84 @@ class ChromaVectorStore:
                 error=str(e),
             )
             raise
+
+    def _search_words_and_vectors(
+        self,
+        collection: str,
+        query_embedding: list[float],
+        top_k: int,
+        where: dict[str, Any] | None,
+        words: dict[str, float],
+        vector_weight: float,
+    ) -> list[RetrievedChunk]:
+        """Rank the chunks nearest to a vector together with those that hold the words best."""
+        index = self._words_in(collection)
+        shares = index.shares(words)
+        count = max(top_k, _CANDIDATES)
+
+        def read(coll: Any) -> Any:
+            near = coll.query(
+                query_embeddings=[query_embedding], n_results=count, where=where, include=[]
+            )["ids"][0]
+            if where is None:
+                open_rows = np.flatnonzero(shares)
+            else:
+                allowed = [i for page in _read_pages(coll, [], where) for i in page["ids"]]
+                rows = np.array([index.row_of[i] for i in allowed if i in index.row_of], dtype=int)
+                open_rows = rows[shares[rows] > 0]
+            best = open_rows[np.argsort(-shares[open_rows], kind="stable")[:count]]
+            ids = dict.fromkeys([*near, *(index.ids[row] for row in best)])
+            return coll.get(ids=list(ids), include=["documents", "metadatas", "embeddings"])
+
+        found = self.with_collection(collection, read)
+        if not found["ids"]:
+            return []
+        held = np.array([shares[index.row_of[i]] if i in index.row_of else 0 for i in found["ids"]])
+        close = np.clip(_cosines(found["embeddings"], query_embedding), 0, 1)
+        scores = vector_weight * close + (1 - vector_weight) * held
+        order = np.argsort(-scores, kind="stable")[:top_k]
+        logger.debug("search_with_words_complete", collection=collection, query_hits=len(order))
+        return [
+            RetrievedChunk(
+                chunk=_chunk_from_row(
+                    found["ids"][row], found["documents"][row], found["metadatas"][row]
+                ),
+                score=min(1.0, float(scores[row])),
+                retrieval_method="hybrid",
+            )
+            for row in order
+        ]
+
+    async def word_index(self, collection: str) -> WordIndex:
+        """Return the words of the chunks of a collection."""
+        return await asyncio.to_thread(self._words_in, collection)
+
+    def _words_in(self, collection: str) -> WordIndex:
+        """Return the words of a collection, read again when it has changed."""
+
+        def state(coll: Any) -> Any:
+            count = coll.count()
+            last = coll.get(limit=1, offset=max(count - 1, 0), include=[])["ids"]
+            return str(coll.id), count, last, self._writes[collection]
+
+        def read(coll: Any) -> WordIndex:
+            pages = list(_read_pages(coll, ["documents"]))
+            ids = [i for page in pages for i in page["ids"]]
+            return WordIndex(ids, (text or "" for page in pages for text in page["documents"]))
+
+        with self._word_locks[collection]:
+            now = self.with_collection(collection, state)
+            known, index = self._word_indexes.pop(collection, (None, None))
+            if index is None or known != now:
+                index = self.with_collection(collection, read)
+                logger.info("words_read", collection=collection, chunks=len(index.ids))
+            self._word_indexes[collection] = (now, index)
+        while (
+            len(self._word_indexes) > 1
+            and sum(len(kept.ids) for _, kept in list(self._word_indexes.values())) > _WORDS_KEPT
+        ):
+            self._word_indexes.popitem(last=False)
+        return index
 
     async def all_collection_stats(self) -> dict[str, dict[str, int]]:
         """
@@ -970,6 +1058,7 @@ class ChromaVectorStore:
         try:
             coll = self.client.get_collection(name=collection)
             coll.delete(ids=ids)
+            self._writes[collection] += 1
             logger.info(
                 "documents_deleted",
                 collection=collection,
@@ -988,6 +1077,27 @@ class ChromaVectorStore:
 # Chroma asks SQLite for one value per row, and SQLite takes 32,766 of them at most.
 _ROWS_PER_READ = 10_000
 _PAPERS_PER_READ = 400
+# Chunks ranked in a search with words: so many by the vector, so many by the words.
+_CANDIDATES = 150
+# Chunks whose words are kept in memory, about 3 kB each.
+_WORDS_KEPT = 100_000
+
+
+def _chunk_from_row(row_id: str, text: str | None, metadata: Any) -> DocumentChunk:
+    """Return the chunk that a row holds. Some old rows have no metadata but the id of the paper."""
+    return DocumentChunk(
+        id=row_id,
+        text=text or "",
+        metadata=_metadata_to_chunk(metadata or {"paper_id": row_id.removesuffix("_metadata")}),
+    )
+
+
+def _cosines(vectors: Any, query: list[float]) -> np.ndarray:
+    """Return the cosine of each vector with that of the query."""
+    rows, wanted = np.asarray(vectors, dtype=np.float32), np.asarray(query, dtype=np.float32)
+    lengths = np.linalg.norm(rows, axis=1) * np.linalg.norm(wanted)
+    cosines: np.ndarray = rows @ wanted / np.maximum(lengths, 1e-9)
+    return cosines
 
 
 def _read_pages(

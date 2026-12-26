@@ -228,7 +228,7 @@ Settings for a RAG mode.
 | `enable_planning` | bool | `false` |  |
 | `enable_reflection` | bool | `false` |  |
 | `build_citation_graph` | bool | `false` |  |
-| `use_hybrid` | bool | `false` |  |
+| `use_hybrid` | bool | `false` | Search the KB by the words of the question as well as by meaning. On by default in the basic, advanced and contradiction modes. |
 | `max_papers` | int (≥ 1, ≤ 50) | `10` |  |
 | `evaluator_provider` | str or null | `null` |  |
 | `evaluator_model` | str or null | `null` |  |
@@ -253,7 +253,7 @@ Settings for a RAG mode.
 | `enable_planning` | bool | `false` |  |
 | `enable_reflection` | bool | `false` |  |
 | `build_citation_graph` | bool | `false` |  |
-| `use_hybrid` | bool | `false` |  |
+| `use_hybrid` | bool | `false` | Search the KB by the words of the question as well as by meaning. On by default in the basic, advanced and contradiction modes. |
 | `max_papers` | int (≥ 1, ≤ 50) | `10` |  |
 | `evaluator_provider` | str or null | `null` |  |
 | `evaluator_model` | str or null | `null` |  |
@@ -278,7 +278,7 @@ Settings for a RAG mode.
 | `enable_planning` | bool | `false` |  |
 | `enable_reflection` | bool | `false` |  |
 | `build_citation_graph` | bool | `false` |  |
-| `use_hybrid` | bool | `false` |  |
+| `use_hybrid` | bool | `false` | Search the KB by the words of the question as well as by meaning. On by default in the basic, advanced and contradiction modes. |
 | `max_papers` | int (≥ 1, ≤ 50) | `10` |  |
 | `evaluator_provider` | str or null | `null` |  |
 | `evaluator_model` | str or null | `null` |  |
@@ -303,7 +303,7 @@ Settings for a RAG mode.
 | `enable_planning` | bool | `false` |  |
 | `enable_reflection` | bool | `false` |  |
 | `build_citation_graph` | bool | `false` |  |
-| `use_hybrid` | bool | `false` |  |
+| `use_hybrid` | bool | `false` | Search the KB by the words of the question as well as by meaning. On by default in the basic, advanced and contradiction modes. |
 | `max_papers` | int (≥ 1, ≤ 50) | `10` |  |
 | `evaluator_provider` | str or null | `null` |  |
 | `evaluator_model` | str or null | `null` |  |
@@ -328,7 +328,7 @@ Settings for a RAG mode.
 | `enable_planning` | bool | `false` |  |
 | `enable_reflection` | bool | `false` |  |
 | `build_citation_graph` | bool | `false` |  |
-| `use_hybrid` | bool | `false` |  |
+| `use_hybrid` | bool | `false` | Search the KB by the words of the question as well as by meaning. On by default in the basic, advanced and contradiction modes. |
 | `max_papers` | int (≥ 1, ≤ 50) | `10` |  |
 | `evaluator_provider` | str or null | `null` |  |
 | `evaluator_model` | str or null | `null` |  |
@@ -353,7 +353,7 @@ Settings for a RAG mode.
 | `enable_planning` | bool | `false` |  |
 | `enable_reflection` | bool | `false` |  |
 | `build_citation_graph` | bool | `false` |  |
-| `use_hybrid` | bool | `false` |  |
+| `use_hybrid` | bool | `false` | Search the KB by the words of the question as well as by meaning. On by default in the basic, advanced and contradiction modes. |
 | `max_papers` | int (≥ 1, ≤ 50) | `10` |  |
 | `evaluator_provider` | str or null | `null` |  |
 | `evaluator_model` | str or null | `null` |  |
