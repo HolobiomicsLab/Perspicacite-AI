@@ -100,6 +100,17 @@ class ProvenanceCollector:
             )
         )
 
+    def usage(self) -> dict[str, int] | None:
+        """Return the tokens of the answer, or None when a model did not tell those of a call."""
+        calls = self.llm_calls
+        if not calls or not all(call.prompt_tokens or call.completion_tokens for call in calls):
+            return None
+        return {
+            "tokens_in": sum(call.prompt_tokens for call in calls),
+            "tokens_out": sum(call.completion_tokens for call in calls),
+            "llm_calls": len(calls),
+        }
+
     def finalize(self) -> dict[str, Any]:
         return {
             "conversation_id": self.conversation_id,
