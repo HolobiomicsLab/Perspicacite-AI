@@ -119,9 +119,9 @@ What the words change, compared with vectors alone:
 
 | Questions | Embedding | Vectors | Words and vectors |
 |---|---|---|---|
-| 216 on one of 525 metabolomics papers, right paper first / among five | text-embedding-3-large | 71 / 88 % | **91 / 99 %** |
-| The same | MiniLM, chunks read whole | 66 / 82 % | **86 / 95 %** |
-| The same, translated into French | text-embedding-3-large | 65 / 85 % | **78 / 90 %** |
+| 216 on one of 525 metabolomics papers, right paper first / among five | text-embedding-3-large | 71 / 87 % | **91 / 99 %** |
+| The same | MiniLM, chunks read whole | 64 / 81 % | **86 / 94 %** |
+| The same, translated into French | text-embedding-3-large | 65 / 85 % | **77 / 91 %** |
 | SciFact, 188 claims, NDCG@10 | text-embedding-3-large | 0.882 | 0.878 |
 | SciFact | MiniLM | 0.796 | **0.853** |
 | NFCorpus, 323 questions, NDCG@10 | MiniLM | 0.319 | **0.353** |

@@ -13,10 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - A search in a knowledge base finds the papers that hold the words of the question, and no longer
   only those that the vectors bring. On 216 questions about 525 metabolomics papers, with
-  `text-embedding-3-large`, the right paper comes first for 91 % of them instead of 78 % in the
-  advanced mode and `search_fused_passages`, and instead of 71 % in the basic mode and the other
-  search tools. The scores of the passages change scale: they are the mean of the similarity and
-  of the share of the question's words. `use_hybrid: false` leaves the words out.
+  `text-embedding-3-large`, the right paper comes first for 91 % of them, instead of 79 % in the
+  advanced mode and `search_fused_passages`, and of 71 % in the basic mode and the other search
+  tools. The scores of the passages change scale: they are the mean of the similarity and of the
+  share of the question's words held. `use_hybrid: false` leaves the words out.
 
 ### Fixed
 
