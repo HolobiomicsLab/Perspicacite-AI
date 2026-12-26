@@ -152,3 +152,45 @@ async def test_llm_screening_bad_json_degrades():
     assert all(r.score is None and r.kept is None for r in results)
     assert all(r.reason.startswith("LLM scoring failed: ValueError:") for r in results)
     assert len(results.failures) == 1
+
+
+# One paper on the topic among many that share no word with it.
+_CROWD = [
+    {"title": "Molecular networking of tandem mass spectra"},
+    *(
+        {"title": title}
+        for title in (
+            "Baking bread at home",
+            "A history of railway bridges",
+            "Teaching chess to children",
+            "Urban trees and shade",
+            "Painting with watercolours",
+            "Choosing a bicycle for winter",
+        )
+    ),
+]
+
+
+def test_a_paper_without_a_word_of_the_topic_scores_nothing():
+    """The floor of BM25+ alone took such a paper past the default threshold."""
+    results = screen_papers(_CROWD, reference="tandem mass spectra of natural products")
+    assert [r.item["title"] for r in results if r.kept] == [_CROWD[0]["title"]]
+    assert {r.score for r in results if not r.kept} == {0.0}
+
+
+def test_the_order_does_not_change():
+    from rank_bm25 import BM25Plus
+
+    from perspicacite.search.screening import _bm25_scores, _tokenize
+
+    corpus = [
+        _tokenize(text)
+        for text in ("mass spectra", "mass spectra of plants and more words", "bread", "plants")
+    ]
+    index = BM25Plus(corpus)
+    reference = ["mass", "spectra", "plants"]
+    expected = index.get_scores(reference)
+    scores = _bm25_scores(index, reference)
+    order = sorted(range(4), key=lambda i: -expected[i])
+    assert sorted(range(4), key=lambda i: -scores[i]) == order
+    assert scores[2] == 0.0

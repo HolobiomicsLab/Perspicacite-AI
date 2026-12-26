@@ -85,7 +85,9 @@ perspicacite -c config.yml search-to-kb \
 ```
 
 The `--screen-threshold` range is 0.0–1.0. A threshold of 0.5 for LLM screening
-keeps papers the model rates as clearly relevant.
+keeps papers the model rates as clearly relevant. With BM25, a paper that shares no word with
+the query scores 0. On 846 papers found for 12 topics, a threshold of 0.3 kept 98 % of those on
+the topic and dropped a third of those off it; 0.5 kept 74 % and dropped 79 %.
 
 ---
 

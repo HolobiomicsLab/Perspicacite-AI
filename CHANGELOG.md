@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Screening by words (`bm25`, the default of `screen_papers`) drops papers. Each word of the topic
+  gave the same floor to every paper, so one that shared no word with it passed the threshold. On
+  846 papers found for 12 topics, the default threshold of 0.3 kept all of them, the 155 off the
+  topic included. It now keeps 98 % of the 324 papers on the topic and drops a third of the 155.
+  For one query, the order of the papers is the same and their scores are lower.
+  `search_literature`, `build_kb_from_search` and `expand_kb_via_citations` use the same score when
+  asked to screen.
+
 ## [2.2.0] - 2026-12-26
 
 The question modes and the passage tools read what answers the question, wherever it stands in a
