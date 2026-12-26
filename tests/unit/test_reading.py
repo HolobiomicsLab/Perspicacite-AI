@@ -20,6 +20,7 @@ from perspicacite.rag.reading import (
     PIECE_WORDS,
     RECORD_CHARS,
     START_CHARS,
+    _best_pieces,
     _locate,
     _pieces,
     _stems,
@@ -193,6 +194,18 @@ def test_a_piece_ends_with_a_sentence_and_a_long_table_is_cut_all_the_same():
 def test_words_are_compared_by_their_first_letters_in_english_and_in_french():
     assert _stems("How are the metabolites annotated?") == ["metabo", "annota"]
     assert _stems("L'annotation des métabolites") == ["annota", "metabo"]
+
+
+@pytest.mark.parametrize("words", ["測定結果。 ", "the and "])
+@pytest.mark.parametrize("query", ["example", "測定", "the and"])
+def test_a_text_without_a_known_word_keeps_the_order_of_its_passages(words, query):
+    text = words * 1500
+    first, second = (4000, 6000), (0, 2000)
+
+    pieces = _best_pieces(text, query, [first, second])
+
+    assert pieces[0][0] == first[0]
+    assert sorted(pieces)[0][0] == second[0]
 
 
 # ── several knowledge bases ───────────────────────────────────────────────
