@@ -2407,8 +2407,9 @@ def mcp(ctx: click.Context, no_start: bool, wait_s: float) -> None:
     in the background when it is not running, so every harness session
     shares one server and one set of knowledge bases. With no config
     anywhere, the data home is created first (`perspicacite init`).
-    Register it with, for example:
-      claude mcp add --scope user perspicacite -- uvx perspicacite mcp
+    Register it from your checkout with, for example:
+      claude mcp add --scope user perspicacite -- \\
+        uv run --directory /path/to/Perspicacite-AI perspicacite mcp
     """
     from perspicacite.bridge import DaemonUnavailableError, ensure_daemon, run_stdio_proxy
     from perspicacite.config.home import init_home

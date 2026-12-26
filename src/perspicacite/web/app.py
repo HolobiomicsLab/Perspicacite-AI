@@ -82,7 +82,19 @@ logger = logging.getLogger("perspicacite.web")
 # This file lives at: <repo>/src/perspicacite/web/app.py
 # parents[3] from __file__ is <repo>.
 _REPO_ROOT = Path(__file__).resolve().parents[3]
-_TEMPLATE_PATH = _REPO_ROOT / "templates" / "index.html"
+
+
+def _web_folder(name: str) -> Path:
+    """Return a folder of the web page.
+
+    An installed package holds its own copy (see ``force-include`` in ``pyproject.toml``).
+    A checkout uses the folders at the root of the repository.
+    """
+    packaged = Path(__file__).resolve().parent / name
+    return packaged if packaged.is_dir() else _REPO_ROOT / name
+
+
+_TEMPLATE_PATH = _web_folder("templates") / "index.html"
 _DEEP_RESEARCH_SLOT = "<!-- deep_research_option -->"
 _DEEP_RESEARCH_OPTION = (
     '<option value="deep_research" title="Iterates plan → retrieve → reflect up to 3 cycles. '
@@ -110,7 +122,7 @@ app = FastAPI(title="Perspicacité v2 - True Agentic RAG", lifespan=lifespan)
 
 
 # Mount static assets (CSS/JS extracted from templates/index.html)
-STATIC_DIR = Path(__file__).resolve().parents[3] / "static"
+STATIC_DIR = _web_folder("static")
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
