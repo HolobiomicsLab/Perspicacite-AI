@@ -143,10 +143,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- An installed package holds its web page. The server of a package built with `uv build` stopped when it
-  started, because the folders `static/` and `templates/` stayed in the repository.
-- The help of `perspicacite mcp` gives a command that works from a checkout. It named a package that is
-  not published yet.
 - The web page offers deep research only when the server runs it, and a saved preference for it falls
   back to `advanced`. `GET /api/health` says so in `deep_research`.
 - `search_knowledge_base` over several knowledge bases flags retracted papers, as over one. The
@@ -172,6 +168,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and keeps the metadata counts when only the vectors cannot be read (#43).
 - A knowledge base keeps its creation date: reads made one up on each call, and each save
   reset the stored one (#43).
+- An installed package holds its web page. The server of a package built with `uv build` stopped when it
+  started, because the folders `static/` and `templates/` stayed in the repository.
+- The help of `perspicacite mcp` gives a command that works from a checkout. It named a package that is
+  not published yet.
 - Reports now stop at their wall-clock budget when a model or embedding provider does not
   answer. Cancellation is not retried, provider calls and threaded embeddings are bounded,
   and a timeout returns `success: false` while retaining sources already retrieved.
