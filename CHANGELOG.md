@@ -9,6 +9,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The agentic mode did not work through `generate_report` nor through the engine: it gave a bare
+  text to a client that takes messages. Only the web page wrapped the client, and there the
+  weights of the hybrid search failed the other way round. The mode now also uses the model that
+  the request names.
+- `generate_report` refuses an unknown `mode` and lists the modes. It ran `advanced` and gave back
+  the unknown name.
+- Every MCP tool answers with `success`, as the guide for agents says. Fourteen tools, for local
+  files, URLs, capsules and Zotero, left it out.
+- Files and web pages sent to a knowledge base that does not exist are an error, and so is an
+  ingestion that fails. `ingest_local_documents` and `ingest_urls_to_kb` answered `success` with
+  no chunk added, and `build_capsules_for_kb` with no capsule built.
+- When one of these tools stops on an exception, the agent reads its reason, with the keys masked.
+  It read only "Error calling tool".
+- `extract_claims_from_passages` gives its claims when the private package that checks them is
+  missing, with a warning. It crashed as soon as it found one.
+- `general_web_search` says that it needs the `browser` extra, or that DuckDuckGo refused. It gave
+  an empty list with `success`.
+- `screen_papers` takes titles, DOIs and records in the same list, as its description says.
+- `search_by_passage` and `get_relevant_passages` name the knowledge base when it is the only one;
+  the `chunk_id` began with `None:`.
+- A web page that refuses the browser name, as Wikipedia does, is asked again as `Perspicacite`.
+
 ## [2.2.0] - 2026-12-26
 
 The question modes and the passage tools read what answers the question, wherever it stands in a

@@ -27,6 +27,7 @@ Tools exposed:
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import re
 import uuid
@@ -204,6 +205,43 @@ def _json_error(message: str, **extra: Any) -> str:
 
     payload = _redact_value({"success": False, "ok": False, "error": message, **extra})
     return redact(json.dumps(payload, default=lambda o: redact(str(o))))
+
+
+def _with_success(tool: Any) -> Any:
+    """Add ``success`` and ``ok`` to the dict a tool returns, as the other tools have them.
+
+    An exception becomes the ``error`` of the answer. FastMCP would only give the name of the
+    tool, since the text can hold a key: ``redact`` masks it here.
+    """
+
+    @functools.wraps(tool)
+    async def answer(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        try:
+            result = await tool(*args, **kwargs)
+        except Exception as exc:
+            from perspicacite.config.credentials import redact
+
+            logger.error("mcp_tool_failed", tool=tool.__name__, error=str(exc), exc_info=True)
+            result = {"error": redact(f"{type(exc).__name__}: {exc}")}
+        done = not result.get("error")
+        return {"success": done, "ok": done, **result}
+
+    return answer
+
+
+class _InlineJob:
+    """Stands for the job registry when a tool waits for the ingestion itself."""
+
+    error: str | None = None
+
+    async def publish(self, job_id: str, event: dict[str, Any]) -> None:
+        """No one follows the progress."""
+
+    async def finish(self, job_id: str, result: dict[str, Any]) -> None:
+        """The caller reads the result that the ingestion returns."""
+
+    async def fail(self, job_id: str, error: str) -> None:
+        self.error = error
 
 
 def _llm_error(message: str, exc: BaseException, **extra: Any) -> str:
@@ -944,9 +982,9 @@ async def general_web_search(
     dicts. Optional LLM-judged relevance filtering via ``relevance_method``
     + ``min_relevance`` mirrors ``search_literature``.
 
-    **Requires** the ``[browser]`` extra (``uv pip install -e '.[browser]'``
-    + ``playwright install chromium``). When the extra is missing, returns
-    an empty result list with a clear warning in the logs.
+    **Requires** the ``browser`` extra on the server (``uv sync --extra browser``,
+    then ``uv run playwright install chromium``). Without it, or when DuckDuckGo
+    refuses the search, the answer is an error that says so.
 
     Args:
         query: Free-text web search query.
@@ -997,6 +1035,8 @@ async def general_web_search(
         logger.error("mcp_general_web_search_error", error=str(e), query=query[:80])
         return _json_error(f"General web search failed: {e}")
 
+    if not raw_results and provider.problem:
+        return _json_error(f"General web search did not run: {provider.problem}")
     if not raw_results:
         return _json_ok({"results": [], "count": 0, "method": "none"})
 
@@ -1285,7 +1325,8 @@ async def get_paper_content(
             lengths.
 
     Returns:
-        JSON with title, authors (ten at most), year, journal, content_type,
+        JSON with title, authors (a list of ten at most, or one text when the paper
+        is read from a knowledge base), year, journal, content_type,
         source, attempts, and either ``full_text`` with
         an ``outline`` of its sections, or the ``sections`` asked for. Titles
         that match nothing are in ``sections_not_found``. ``text_gaps`` lists
@@ -2475,7 +2516,8 @@ async def generate_report(
             "literature_survey": RAGMode.LITERATURE_SURVEY,
             "contradiction": RAGMode.CONTRADICTION,
         }
-        rag_mode = mode_map.get(mode, RAGMode.ADVANCED)
+        if (rag_mode := mode_map.get(mode)) is None:
+            return _json_error(f"Unknown mode '{mode}'. Use one of: {', '.join(mode_map)}")
 
         # Resolve provider/model from server-side config so MCP respects
         # llm.default_provider / llm.default_model rather than the
@@ -2905,7 +2947,7 @@ async def generate_report(
 
 @mcp.tool()
 async def screen_papers(
-    candidates: list[str] | list[dict],
+    candidates: list[str | dict],
     query: str,
     method: str = "bm25",
     threshold: float = 0.3,
@@ -4039,6 +4081,7 @@ async def ingest_url(
 
 
 @mcp.tool()
+@_with_success
 async def build_kbs_from_zotero(
     top_level_collection_keys: list[str] | None = None,
     include_unfiled: bool = True,
@@ -4132,6 +4175,7 @@ async def build_kbs_from_zotero(
 
 
 @mcp.tool()
+@_with_success
 async def ingest_local_documents(
     kb_name: str,
     paths: list[str],
@@ -4162,18 +4206,8 @@ async def ingest_local_documents(
     except LocalDocsValidationError as exc:
         return {"error": str(exc)}
 
-    class _Reg:
-        async def publish(self, jid, ev):
-            pass
-
-        async def finish(self, jid, res):
-            self._res = res
-
-        async def fail(self, jid, err):
-            self._err = err
-
-    reg = _Reg()
-    return await _ingest(
+    reg = _InlineJob()
+    added = await _ingest(
         kb_name=kb_name,
         paths=validated,
         app_state=mcp_state,
@@ -4181,6 +4215,7 @@ async def ingest_local_documents(
         job_id="mcp-inline",
         recursive=recursive,
     )
+    return {**added, "error": reg.error} if reg.error else added
 
 
 @mcp.tool()
@@ -4338,6 +4373,7 @@ async def add_local_papers_to_kb(
 
 
 @mcp.tool()
+@_with_success
 async def ingest_urls_to_kb(
     kb_name: str,
     urls: list[str],
@@ -4389,6 +4425,8 @@ async def ingest_urls_to_kb(
         return {"added_chunks": 0, "files": 0, "results": []}
     if len(urls) > 50:
         return {"error": "url batch too large (max 50)"}
+    if await state.session_store.get_kb_metadata(kb_name) is None:
+        return {"error": f"Knowledge base '{kb_name}' not found"}
 
     import re as _re
     from pathlib import Path
@@ -4532,42 +4570,26 @@ async def ingest_urls_to_kb(
                 kb_meta.chunk_count += added
                 await state.session_store.save_kb_metadata(kb_meta)
 
-    if not written_paths and not arxiv_dois:
-        return {"added_chunks": 0, "files": 0, "results": results}
-    if not written_paths:
-        return {
-            "added_chunks": int(arxiv_chunks),
-            "files": len(arxiv_dois),
-            "results": results,
-        }
-
-    class _Reg:
-        async def publish(self, jid, ev):
-            pass
-
-        async def finish(self, jid, res):
-            self._res = res
-
-        async def fail(self, jid, err):
-            self._err = err
-
-    reg = _Reg()
-    ingest_result = await _ingest(
-        kb_name=kb_name,
-        paths=written_paths,
-        app_state=mcp_state,
-        registry=reg,
-        job_id="mcp-url-ingest",
-        recursive=False,
-    )
-    return {
-        "added_chunks": int(ingest_result.get("added_chunks", 0)) + int(arxiv_chunks),
-        "files": int(ingest_result.get("files", 0)) + len(arxiv_dois),
-        "results": results,
-    }
+    reg = _InlineJob()
+    page_chunks = 0
+    if written_paths:
+        ingest_result = await _ingest(
+            kb_name=kb_name,
+            paths=written_paths,
+            app_state=mcp_state,
+            registry=reg,
+            job_id="mcp-url-ingest",
+            recursive=False,
+        )
+        page_chunks = int(ingest_result.get("added_chunks", 0))
+    read = sum(r["status"] == "ok" for r in results)
+    answer = {"added_chunks": page_chunks + arxiv_chunks, "files": read, "results": results}
+    error = reg.error if read else "No page was read. The reason for each one is in results."
+    return {**answer, "error": error} if error else answer
 
 
 @mcp.tool()
+@_with_success
 async def build_capsule(
     paper_id: str,
     kb_name: str,
@@ -4608,6 +4630,7 @@ async def build_capsule(
 
 
 @mcp.tool()
+@_with_success
 async def build_capsules_for_kb(
     kb_name: str,
     force: bool = False,
@@ -4656,10 +4679,14 @@ async def build_capsules_for_kb(
         except Exception as exc:
             counts["errored"] += 1
             per_paper.append({"paper_id": paper.id, "status": "errored", "error": str(exc)})
-    return {"total": len(rows), **counts, "per_paper": per_paper}
+    summary = {"total": len(rows), **counts, "per_paper": per_paper}
+    if rows and counts["errored"] == len(rows):
+        summary["error"] = "No capsule was built. The reason for each paper is in per_paper."
+    return summary
 
 
 @mcp.tool()
+@_with_success
 async def fetch_paper_resources(
     kb_name: str,
     paper_id: str,
@@ -4741,6 +4768,7 @@ async def fetch_paper_resources(
 
 
 @mcp.tool()
+@_with_success
 async def fetch_supplementary(
     kb_name: str,
     paper_id: str,
@@ -4824,6 +4852,7 @@ async def fetch_supplementary(
 
 
 @mcp.tool()
+@_with_success
 async def route_kbs(
     query: str,
     candidate_kbs: list[str] | None = None,
@@ -5240,6 +5269,7 @@ async def delete_knowledge_base(
 
 
 @mcp.tool()
+@_with_success
 async def enrich_kb_from_cite_graph_tool(
     kb_name: str,
     tool: str | None = None,
@@ -5685,6 +5715,7 @@ def _build_collection_tree(flat: list[dict], parent_key: str | None = None) -> l
 
 
 @mcp.tool()
+@_with_success
 async def zotero_list_collections(
     library_id: str | None = None,
     include_subcollections: bool = True,
@@ -5789,6 +5820,7 @@ def _decode_cursor(cursor: str) -> int:
 
 
 @mcp.tool()
+@_with_success
 async def zotero_get_collection_items(
     collection_id: str,
     library_id: str | None = None,
@@ -5930,6 +5962,7 @@ async def zotero_get_collection_items(
 
 
 @mcp.tool()
+@_with_success
 async def zotero_get_paper_resources(
     doi: str | None = None,
     zotero_key: str | None = None,
@@ -6046,6 +6079,7 @@ async def zotero_get_paper_resources(
 
 
 @mcp.tool()
+@_with_success
 async def zotero_get_attachment_bytes(
     attachment_key: str,
     library_id: str | None = None,
@@ -6158,6 +6192,7 @@ _zotero_ingest_tasks: set = set()
 
 
 @mcp.tool()
+@_with_success
 async def zotero_ingest_collection_to_kb(
     collection_id: str,
     kb_name: str | None = None,
@@ -6569,9 +6604,15 @@ async def search_by_passage(
     try:
         from perspicacite.retrieval.passage_search import search_passages
 
-        retriever = await _passage_retriever(state, list(kb_names) if kb_names else [kb_name])
+        names = list(kb_names) if kb_names else [kb_name]
+        retriever = await _passage_retriever(state, names)
         matches = await search_passages(
-            retriever, text=text, k=k, min_score=min_score, max_per_paper=max_per_paper
+            retriever,
+            text=text,
+            k=k,
+            min_score=min_score,
+            max_per_paper=max_per_paper,
+            kb_name=names[0] if len(names) == 1 else None,
         )
         results = [
             {
@@ -6703,6 +6744,7 @@ async def get_relevant_passages(
                 filters=filters,
                 # At least 2, so that the paper's text comes before its record.
                 max_per_paper=max(k, 2) if paper_doi else max_per_paper,
+                kb_name=names[0] if len(names) == 1 else None,
             )
 
         attempts: list[dict] = []
@@ -7367,6 +7409,8 @@ async def extract_claims_from_passages(
     quote_exact is present only when verified/repaired (never fabricated for an
     unverified quote). Returns
     {success, claims:[...], claims_valid: bool, validation_report?: str}.
+    ``claims_valid`` is null, with a warning, when the server lacks the package
+    that checks the claims.
     Use after retrieval (e.g. get_relevant_passages) to produce a machine-
     readable, standards-compliant claim set instead of prose.
 
@@ -7439,7 +7483,11 @@ async def extract_claims_from_passages(
 
     claims = anchor_claims(claims, norm_passages)
 
-    conforms, report = validate_claims(claims, domain_adapter=adapter) if claims else (True, "")
+    try:
+        conforms, report = validate_claims(claims, domain_adapter=adapter) if claims else (True, "")
+    except ImportError as exc:
+        note = f"Not checked against the standard, which needs indicium, a private package ({exc})."
+        return _json_ok({"claims": claims, "claims_valid": None, "warnings": [note]})
     out: dict = {"claims": claims, "claims_valid": conforms}
     if not conforms:
         out["validation_report"] = report

@@ -31,11 +31,16 @@ from perspicacite.logging import get_logger
 logger = get_logger("perspicacite.search.duckduckgo_playwright")
 
 _DDG_HTML_BASE = "https://html.duckduckgo.com/html/"
+_INSTALL_BROWSER = "`uv sync --extra browser`, then `uv run playwright install chromium`"
 
 # Sentinel returned on detected bot-challenge pages (DuckDuckGo's
 # anti-abuse interstitial). Lets the caller distinguish "blocked" from
 # "no hits".
 _BOT_CHALLENGE_SENTINEL: list[dict[str, str]] = []
+
+
+class WebSearchError(RuntimeError):
+    """The search did not run; the message says why."""
 
 
 def _build_search_url(
@@ -91,8 +96,8 @@ async def _render_and_extract_results(
 ) -> list[dict[str, str]]:
     """Launch Chromium, navigate to ``url``, return list of result dicts.
 
-    Each dict has keys: ``title``, ``url``, ``snippet``. Returns ``[]``
-    when Playwright isn't installed or on any error. Returns
+    Each dict has keys: ``title``, ``url``, ``snippet``. Raises
+    ``WebSearchError`` when Playwright isn't installed or on any error. Returns
     ``_BOT_CHALLENGE_SENTINEL`` when DuckDuckGo serves its anti-abuse
     interstitial.
 
@@ -104,9 +109,9 @@ async def _render_and_extract_results(
     except ImportError:
         logger.warning(
             "duckduckgo_playwright_missing",
-            hint="uv pip install -e '[browser]' && playwright install chromium",
+            hint=_INSTALL_BROWSER,
         )
-        return []
+        raise WebSearchError(f"it needs a browser on the server. Run {_INSTALL_BROWSER}") from None
 
     try:
         async with async_playwright() as pw:
@@ -152,7 +157,7 @@ async def _render_and_extract_results(
                     await browser.close()
     except Exception as exc:
         logger.warning("duckduckgo_render_failed", error=str(exc), url=url[:100])
-        return []
+        raise WebSearchError(f"the page of results could not be read: {exc}") from exc
 
 
 class DuckDuckGoPlaywrightProvider:
@@ -189,6 +194,7 @@ class DuckDuckGoPlaywrightProvider:
         self._delay = delay_seconds
         self._headless = headless
         self._user_agent = user_agent
+        self.problem: str | None = None  # why the last search did not run
 
     async def search(
         self,
@@ -205,18 +211,24 @@ class DuckDuckGoPlaywrightProvider:
         ``site:`` / ``-site:`` operators on DuckDuckGo's side (wildcards
         like ``*.github.io`` are supported by DDG natively).
         """
+        self.problem = None
         url = _build_search_url(
             query,
             site_filter=site_filter,
             exclude_domains=exclude_domains,
         )
-        results = await _render_and_extract_results(
-            url,
-            delay=self._delay,
-            headless=self._headless,
-            user_agent=self._user_agent,
-        )
+        try:
+            results = await _render_and_extract_results(
+                url,
+                delay=self._delay,
+                headless=self._headless,
+                user_agent=self._user_agent,
+            )
+        except WebSearchError as exc:
+            self.problem = str(exc)
+            return []
         if results is _BOT_CHALLENGE_SENTINEL:
+            self.problem = "DuckDuckGo refused the search and asked for a human"
             return []
         # Cap to max_results
         sliced = results[:max_results]

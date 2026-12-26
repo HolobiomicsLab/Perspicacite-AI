@@ -12,6 +12,7 @@ from perspicacite.config.schema import Config
 from perspicacite.llm.embeddings import SentenceTransformerEmbeddingProvider
 from perspicacite.mcp import server as mcp_server
 from perspicacite.models.documents import ChunkMetadata, DocumentChunk
+from perspicacite.models.rag import RAGRequest
 from perspicacite.models.search import RetrievedChunk, SearchFilters
 from perspicacite.rag import kb_compat
 from perspicacite.rag.dynamic_kb import DynamicKnowledgeBase, KnowledgeBaseConfig
@@ -282,8 +283,9 @@ async def test_a_report_uses_the_model_of_its_kb(state, monkeypatch):
 
 def test_the_agentic_mode_does_not_keep_the_model_of_another_kb():
     mode, first, second = AgenticRAGMode(Config()), _embedder(SMALL), _embedder()
+    request = RAGRequest(query="q")
     made = [
-        mode._get_orchestrator(MagicMock(), MagicMock(), provider, MagicMock())
+        mode._get_orchestrator(request, MagicMock(), MagicMock(), provider, MagicMock())
         for provider in (first, second, second)
     ]
 
