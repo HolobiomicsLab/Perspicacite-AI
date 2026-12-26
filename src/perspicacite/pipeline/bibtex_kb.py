@@ -149,12 +149,12 @@ def take_content(paper: Paper, found: PaperContent) -> bool:
 
 
 async def _missing_dois(papers: list[Paper], *, look: bool) -> tuple[list[Paper], dict[str, str]]:
-    """Give a DOI to the papers that have none, from their title. Return those found, with it."""
+    """Give a DOI to the papers that have none, from their title. Return also title → DOI found."""
     if not look:
         return papers, {}
     complete, _ = await backfill_missing_dois(papers, budget=len(papers))
     found = {
-        new.doi: new.title for old, new in zip(papers, complete, strict=True) if new.doi != old.doi
+        new.title: new.doi for old, new in zip(papers, complete, strict=True) if new.doi != old.doi
     }
     return complete, found
 

@@ -6,7 +6,9 @@ from typing import Any
 import httpx
 import pytest
 
+from perspicacite.cli import _say_what_dois_are_found
 from perspicacite.models.papers import Paper
+from perspicacite.pipeline import bibtex_kb
 from perspicacite.pipeline.download import rate_limit
 from perspicacite.pipeline.download.rate_limit import HostPolicy, host_key_for_url
 from perspicacite.pipeline.download.title_resolver import search_crossref
@@ -62,6 +64,7 @@ async def test_a_refused_search_is_asked_again() -> None:
         [_record("10.1/blog", "New: " + TITLE, type="posted-content", subtype="blog")],
         [_record("10.1/near", "Molecular networking in the GNPS environment: a survey")],
         [_record("10.1/close", TITLE + " and beyond")],
+        [_record("10.1/undated", "Another title", issued={"date-parts": [[]]})],
     ],
 )
 async def test_the_closest_work_is_chosen(others: list[dict[str, Any]]) -> None:
@@ -87,3 +90,25 @@ async def test_what_is_completed_in_time_is_kept(monkeypatch: pytest.MonkeyPatch
     assert (with_doi.abstract, with_doi.year) == ("Nets.", 2020)
     assert with_doi.enrichment_sources == ["crossref"]
     assert without_doi.doi is None
+
+
+async def test_each_doi_found_for_an_entry_is_shown(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    async def find(papers: list[Paper], *, budget: int) -> tuple[list[Paper], int]:
+        return [paper.model_copy(update={"doi": "10.1/same"}) for paper in papers], budget
+
+    monkeypatch.setattr(bibtex_kb, "backfill_missing_dois", find)
+    papers = [
+        Paper(id="1", title="One title"),
+        Paper(id="2", title="The same paper, badly copied"),
+        Paper(id="3", title="With a DOI", doi="10.1/same"),
+    ]
+
+    complete, found = await bibtex_kb._missing_dois(papers, look=True)
+    _say_what_dois_are_found(found)
+
+    assert [paper.doi for paper in complete] == ["10.1/same"] * 3
+    shown = capsys.readouterr().out
+    assert "One title" in shown and "badly copied" in shown and "With a DOI" not in shown
+    assert await bibtex_kb._missing_dois(papers, look=False) == (papers, {})

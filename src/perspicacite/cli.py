@@ -426,7 +426,7 @@ def create_kb(
 
 def _say_what_dois_are_found(found: dict[str, str]) -> None:
     """Show each DOI that a title gave, so that it can be checked."""
-    for doi, title in found.items():
+    for title, doi in found.items():
         click.echo(f"   DOI found from the title: {doi}  {title[:80]}")
 
 

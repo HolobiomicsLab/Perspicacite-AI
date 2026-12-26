@@ -37,6 +37,7 @@ tier here exists for non-agent server-side callers (batch ingest,
 from __future__ import annotations
 
 import re
+from itertools import chain
 from typing import Any
 
 from perspicacite.config.credentials import contact_email, openalex_params
@@ -271,7 +272,7 @@ async def search_crossref(
                 for a in (w.get("author") or [])
                 if a.get("family")
             ],
-            ((w.get("issued") or {}).get("date-parts") or [[None]])[0][0],
+            next(chain(*((w.get("issued") or {}).get("date-parts") or [])), None),
         )
         for w in items
         if w.get("subtype") != "blog"
@@ -301,7 +302,8 @@ async def _try_semantic_scholar(
     records = []
     for w in (r.json() or {}).get("data") or []:
         ids = w.get("externalIds") or {}
-        doi = ids.get("DOI") or (f"10.48550/arXiv.{ids['ArXiv']}" if ids.get("ArXiv") else "")
+        arxiv_id = (ids.get("ArXiv") or "").strip()
+        doi = ids.get("DOI") or (f"10.48550/arXiv.{arxiv_id}" if arxiv_id else "")
         authors = [a.get("name") or "" for a in (w.get("authors") or [])]
         records.append((doi.strip(), (w.get("title") or "").strip(), authors, w.get("year")))
     return _best_match(records, title, target_authors, year)
