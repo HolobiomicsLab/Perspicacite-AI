@@ -4,34 +4,27 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-import bibtexparser
 import httpx
+from bibtexparser.bibdatabase import UndefinedString
+from bibtexparser.bparser import BibTexParser
 
 from perspicacite.config.credentials import download_kwargs
+from perspicacite.llm.client import AsyncLLMClient
 from perspicacite.logging import get_logger
 from perspicacite.models.kb import ChunkConfig, KnowledgeBase, chroma_collection_name_for_kb
-from perspicacite.models.papers import Paper
+from perspicacite.models.papers import Author, Paper
 from perspicacite.pipeline.download import retrieve_paper_content
 from perspicacite.pipeline.download.article_xml import incomplete_texts
 from perspicacite.pipeline.parsers.pdf import PDFParser
-from perspicacite.rag.dynamic_kb import DynamicKnowledgeBase, KnowledgeBaseConfig
+from perspicacite.rag.dynamic_kb import open_for_adding
+from perspicacite.rag.kb_compat import provider_for_kb
+
+if TYPE_CHECKING:
+    from perspicacite.pipeline.download.base import PaperContent
 
 logger = get_logger("perspicacite.pipeline.bibtex_kb")
-
-ALLOWED_ENTRY_TYPES = frozenset(
-    {
-        "article",
-        "inproceedings",
-        "misc",
-        "book",
-        "inbook",
-        "phdthesis",
-        "mastersthesis",
-        "techreport",
-    }
-)
 
 
 def sanitize_kb_display_name(name: str) -> str:
@@ -45,15 +38,28 @@ def sanitize_kb_display_name(name: str) -> str:
 
 
 def normalize_bibtex_doi(doi: str | None) -> str | None:
-    if not doi:
-        return None
-    d = doi.strip().strip("{}")
-    for prefix in ("https://doi.org/", "http://doi.org/", "https://dx.doi.org/"):
-        if d.lower().startswith(prefix.lower()):
-            d = d[len(prefix) :].strip()
-    if d.lower().startswith("doi:"):
-        d = d[4:].strip()
-    return d or None
+    """Return a bare DOI from the ``doi`` field of an entry, which may hold an address or LaTeX."""
+    bare = re.sub(r"[{}\\\s]", "", doi or "")
+    bare = re.sub(r"^(?:https?://(?:dx\.)?doi\.org/|doi:)+", "", bare, flags=re.IGNORECASE)
+    return bare.rstrip(".,;") or None
+
+
+_ARXIV_NUMBER = r"(\d{4}\.\d{4,5}|[a-z-]+(?:\.[A-Z]{2})?/\d{7})"
+
+
+def doi_of_entry(entry: dict[str, Any]) -> str | None:
+    """Return the DOI of an entry: its own, that of its address, or that of its arXiv number."""
+    if doi := normalize_bibtex_doi(entry.get("doi")):
+        return doi
+    fields = ("url", "howpublished", "note", "journal")
+    places = " ".join(str(entry.get(field) or "") for field in fields)
+    if address := re.search(r"doi\.org/(10\.\d{4,9}/[^\s{}]+)", places):
+        return normalize_bibtex_doi(address[1].rstrip(")"))
+    eprint = str(entry.get("eprint") or "").strip()
+    number = re.match(rf"(?:arxiv:)?{_ARXIV_NUMBER}", eprint, re.IGNORECASE) or re.search(
+        rf"arxiv(?:\.org/(?:abs|pdf)/|:\s*){_ARXIV_NUMBER}", places, re.IGNORECASE
+    )
+    return f"10.48550/arXiv.{number[1]}" if number else None
 
 
 def bibtexparser_entry_to_paper_dict(entry: dict[str, Any]) -> dict[str, Any]:
@@ -68,77 +74,91 @@ def bibtexparser_entry_to_paper_dict(entry: dict[str, Any]) -> dict[str, Any]:
 
     if entry.get("ENTRYTYPE"):
         flat["entry_type"] = str(entry["ENTRYTYPE"]).lower()
-    if "journaltitle" in flat and "journal" not in flat:
-        flat["journal"] = flat["journaltitle"]
     if "date" in flat and "year" not in flat:
-        y = flat["date"][:4]
-        if y.isdigit():
-            flat["year"] = y
-    if doi := flat.get("doi"):
-        flat["doi"] = normalize_bibtex_doi(doi)
+        flat["year"] = flat["date"]
+    if doi := doi_of_entry(flat):
+        flat["doi"] = doi
     return flat
 
 
-def load_bibtex_entries(path: Path) -> list[dict[str, Any]]:
-    """Parse a .bib file and return raw bibtexparser entries."""
-    text = path.read_text(encoding="utf-8", errors="replace")
-    db = bibtexparser.loads(text)
-    return db.entries
+def read_entries(text: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Return the entries of a BibTeX text, of every type, and those that cannot be read.
 
-
-def entries_to_papers(entries: list[dict[str, Any]]) -> list[Paper]:
-    """Convert parsed BibTeX entries to Paper models (metadata only).
-
-    Backwards-compatible wrapper around :func:`entries_to_papers_with_diagnostics`
-    that drops the per-entry skip report. Callers wanting to surface dropped
-    entries should use the diagnostic variant instead.
+    bibtexparser says nothing of an entry that lacks a comma or a brace, and stops at a name
+    (``journal = JCIM``) that no ``@string`` defines. The first are reported, the second is text.
     """
-    papers, _ = entries_to_papers_with_diagnostics(entries)
-    return papers
-
-
-def entries_to_papers_with_diagnostics(
-    entries: list[dict[str, Any]],
-) -> tuple[list[Paper], list[dict[str, Any]]]:
-    """Like :func:`entries_to_papers` but also returns the list of dropped
-    entries with a per-entry reason. Each dropped entry is reported as
-    ``{"key": str | None, "title": str | None, "reason": str}``.
-    """
-    papers: list[Paper] = []
-    dropped: list[dict[str, Any]] = []
-    for e in entries:
-        et = (e.get("ENTRYTYPE") or "").lower()
-        if et not in ALLOWED_ENTRY_TYPES:
-            dropped.append({
-                "key": e.get("ID"),
-                "title": (e.get("title") or "").strip() or None,
-                "reason": f"unsupported entry type: {et or 'unknown'}",
-            })
-            continue
-        flat = bibtexparser_entry_to_paper_dict(e)
-        title = (flat.get("title") or "").strip()
-        if not title:
-            logger.warning("bibtex_skip_no_title", entry_key=e.get("ID"))
-            dropped.append({
-                "key": e.get("ID"),
-                "title": None,
-                "reason": "missing title",
-            })
-            continue
+    names: dict[str, str] = {}
+    while True:
+        parser = BibTexParser(ignore_nonstandard_types=False)
+        parser.bib_database.strings.update(names)
         try:
-            papers.append(Paper.from_bibtex(flat))
+            entries = parser.parse(text).entries
+            break
+        except UndefinedString as undefined:
+            name = undefined.args[0]
+            written = re.search(rf"\b{re.escape(name)}\b", text, re.IGNORECASE)
+            names[name] = written[0] if written else name
+    read = {entry["ID"] for entry in entries}
+    listed = re.findall(
+        r"^[ \t]*@(\w+)\s*[{(]\s*([^\s,{}()=]+)\s*(?:,|\s\w+\s*=)", text, re.MULTILINE
+    )
+    unread = [
+        {"key": key, "title": None, "reason": "not readable: a comma, quote or brace is missing"}
+        for kind, key in listed
+        if key not in read and kind.lower() not in ("comment", "string", "preamble")
+    ]
+    return entries, unread
+
+
+def read_bibtex_papers(text: str) -> tuple[list[Paper], list[dict[str, Any]]]:
+    """Return the papers of a BibTeX text (metadata only), and the entries that give none.
+
+    An entry that gives no paper is reported as ``{"key", "title", "reason"}``.
+    """
+    entries, left_out = read_entries(text)
+    papers: list[Paper] = []
+    for entry in entries:
+        flat = bibtexparser_entry_to_paper_dict(entry)
+        try:
+            paper = Paper.from_bibtex(flat)
+            reason = None if paper.title else "missing title"
         except Exception as ex:
-            logger.warning(
-                "bibtex_skip_entry",
-                entry_key=e.get("ID"),
-                error=str(ex),
+            reason = f"parse error: {ex}"
+        if reason:
+            logger.warning("bibtex_skip_entry", entry_key=entry.get("ID"), error=reason)
+            left_out.append(
+                {"key": entry.get("ID"), "title": flat.get("title") or None, "reason": reason}
             )
-            dropped.append({
-                "key": e.get("ID"),
-                "title": title or None,
-                "reason": f"parse error: {ex}",
-            })
-    return papers, dropped
+            continue
+        papers.append(paper)
+    return papers, left_out
+
+
+def take_content(paper: Paper, found: PaperContent) -> bool:
+    """Put into a paper what its retrieval found. Return whether its text is part of it."""
+    if not found.success:
+        return False
+    about = found.metadata or {}
+    paper.title = paper.title or about.get("title") or ""
+    paper.authors = paper.authors or [Author(name=name) for name in about.get("authors") or []]
+    paper.abstract = paper.abstract or found.abstract
+    paper.content_type = found.content_type
+    paper.full_text = found.full_text or paper.full_text
+    return bool(found.full_text)
+
+
+def without_content(papers: list[Paper]) -> list[dict[str, Any]]:
+    """Report the papers that a knowledge base cannot hold: no text and no abstract was found."""
+    return [
+        {
+            "key": paper.doi or paper.id,
+            "title": paper.title,
+            "reason": "no text and no abstract found"
+            + ("" if paper.doi else ": the entry has no DOI"),
+        }
+        for paper in papers
+        if not (paper.full_text or paper.abstract)
+    ]
 
 
 def _parse_local_file_field(file_value: str | None) -> Path | None:
@@ -256,11 +276,7 @@ async def enrich_papers_with_pdf(
                 pdf_cache_dir=pdf_cache_dir,
                 enable_landing_capture=enable_landing_capture,
             )
-            if result.success and result.full_text:
-                paper.full_text = result.full_text
-                stats["success"] += 1
-                continue
-            stats["failed"] += 1
+            stats["success" if take_content(paper, result) else "failed"] += 1
         except Exception as ex:
             logger.warning("bibtex_pdf_failed", doi=paper.doi, error=str(ex))
             stats["failed"] += 1
@@ -297,18 +313,17 @@ async def create_kb_from_bibtex(
 
     if await session_store.get_kb_metadata(safe_name):
         raise FileExistsError(
-            f"Knowledge base '{safe_name}' already exists. Delete it in the UI or DB first."
+            f"Knowledge base '{safe_name}' already exists. Add to it with 'perspicacite "
+            "add-to-kb', or remove it with 'perspicacite delete-kb'."
         )
 
-    entries = load_bibtex_entries(bib_path)
-    papers = entries_to_papers(entries)
+    papers, left_out = read_bibtex_papers(bib_path.read_text(encoding="utf-8", errors="replace"))
     if not papers:
-        raise ValueError(
-            f"No importable entries in {bib_path} (need title + supported @entry types)."
-        )
+        raise ValueError(f"No entry with a title in {bib_path}.")
 
+    # Without a local fallback: its shorter vectors would fill the new KB if the service failed.
     embedding_provider = create_embedding_provider(
-        model=config.knowledge_base.embedding_model,
+        model=config.knowledge_base.embedding_model, use_local_fallback=False
     )
     chroma_dir.mkdir(parents=True, exist_ok=True)
     session_db.parent.mkdir(parents=True, exist_ok=True)
@@ -345,19 +360,9 @@ async def create_kb_from_bibtex(
             abstract_only=(config.knowledge_base.ingest_mode == "abstract_only"),
         )
 
-    dkb_config = KnowledgeBaseConfig(
-        vector_size=embedding_provider.dimension,
-        chunk_size=config.knowledge_base.chunk_size,
-        chunk_overlap=config.knowledge_base.chunk_overlap,
-        chunking_method=config.knowledge_base.chunking_method,
+    dkb = open_for_adding(
+        vector_store, embedding_provider, collection_name, config, AsyncLLMClient(config.llm)
     )
-    dkb = DynamicKnowledgeBase(
-        vector_store,
-        embedding_provider,
-        config=dkb_config,
-    )
-    dkb.collection_name = collection_name
-    dkb._initialized = True
 
     try:
         chunks_added = await dkb.add_papers(papers, include_full_text=True)
@@ -374,15 +379,13 @@ async def create_kb_from_bibtex(
             await db.commit()
         raise
 
-    kb.paper_count = len(papers)
-    kb.chunk_count = chunks_added
-    await session_store.save_kb_metadata(kb)
+    await session_store.save_kb_counts(kb, vector_store)
 
     logger.info(
         "bibtex_kb_created",
         name=safe_name,
         collection=collection_name,
-        papers=len(papers),
+        papers=kb.paper_count,
         chunks=chunks_added,
         pdf=pdf_stats,
     )
@@ -390,7 +393,8 @@ async def create_kb_from_bibtex(
     return {
         "name": safe_name,
         "collection_name": collection_name,
-        "papers": len(papers),
+        "papers": kb.paper_count,
+        "left_out": [*left_out, *without_content(papers)],
         "incomplete_texts": incomplete_texts(papers),
         "chunks_added": chunks_added,
         "pdf_stats": pdf_stats,
@@ -430,10 +434,23 @@ async def add_bibtex_to_existing_kb(
     collection_name = kb.collection_name
 
     # Parse bibtex
-    entries = load_bibtex_entries(bib_path)
-    papers = entries_to_papers(entries)
-    if not papers:
-        return {"name": safe_name, "papers": 0, "chunks_added": 0, "skipped": 0, "pdf_stats": {}}
+    papers, left_out = read_bibtex_papers(bib_path.read_text(encoding="utf-8", errors="replace"))
+
+    # Connect to existing KB collection
+    served = create_embedding_provider(
+        model=config.knowledge_base.embedding_model, use_local_fallback=False
+    )
+    embedding_provider = provider_for_kb(kb, served, config)
+    vector_store = ChromaVectorStore(
+        persist_dir=str(chroma_dir),
+        embedding_provider=embedding_provider,
+    )
+    listed = len(papers)
+    abstract_only = config.knowledge_base.ingest_mode == "abstract_only"
+    # A paper known by its abstract alone is tried again: its text may have become available.
+    is_there = vector_store.paper_exists if abstract_only else vector_store.holds_text_of
+    papers = [p for p in papers if not await is_there(collection_name, p.id)]
+    held_before = (await vector_store.get_collection_stats(collection_name)).get("unique_papers", 0)
 
     logger.info("add_bibtex_start", kb=safe_name, bib=str(bib_path), entries=len(papers))
 
@@ -448,43 +465,21 @@ async def add_bibtex_to_existing_kb(
             http_client=http_client,
             pdf_parser=pdf_parser,
             **pdf_kwargs,
-            abstract_only=(config.knowledge_base.ingest_mode == "abstract_only"),
+            abstract_only=abstract_only,
         )
 
-    # Connect to existing KB collection
-    embedding_provider = create_embedding_provider(
-        model=config.knowledge_base.embedding_model,
+    dkb = open_for_adding(
+        vector_store, embedding_provider, collection_name, config, AsyncLLMClient(config.llm)
     )
-    vector_store = ChromaVectorStore(
-        persist_dir=str(chroma_dir),
-        embedding_provider=embedding_provider,
-    )
-
-    dkb_config = KnowledgeBaseConfig(
-        vector_size=embedding_provider.dimension,
-        chunk_size=config.knowledge_base.chunk_size,
-        chunk_overlap=config.knowledge_base.chunk_overlap,
-        chunking_method=config.knowledge_base.chunking_method,
-    )
-    dkb = DynamicKnowledgeBase(
-        vector_store,
-        embedding_provider,
-        config=dkb_config,
-    )
-    dkb.collection_name = collection_name
-    dkb._initialized = True
 
     chunks_added = await dkb.add_papers(papers, include_full_text=True)
 
-    # Update counts incrementally
-    kb.paper_count = (kb.paper_count or 0) + len(papers)
-    kb.chunk_count = (kb.chunk_count or 0) + chunks_added
-    await session_store.save_kb_metadata(kb)
+    await session_store.save_kb_counts(kb, vector_store)
 
     logger.info(
         "add_bibtex_done",
         kb=safe_name,
-        new_papers=len(papers),
+        new_papers=kb.paper_count - held_before,
         new_chunks=chunks_added,
         total_papers=kb.paper_count,
         total_chunks=kb.chunk_count,
@@ -492,7 +487,9 @@ async def add_bibtex_to_existing_kb(
 
     return {
         "name": safe_name,
-        "new_papers": len(papers),
+        "new_papers": kb.paper_count - held_before,
+        "skipped": listed - len(papers),
+        "left_out": [*left_out, *without_content(papers)],
         "chunks_added": chunks_added,
         "incomplete_texts": incomplete_texts(papers),
         "pdf_stats": pdf_stats,

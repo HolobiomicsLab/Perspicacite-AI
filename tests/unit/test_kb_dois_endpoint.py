@@ -33,7 +33,7 @@ def _make_fake_app_state(kb=None, paper_exists=False):
     session_store = AsyncMock()
     session_store.get_kb_metadata = AsyncMock(return_value=kb)
     if kb is not None:
-        session_store.save_kb_metadata = AsyncMock()
+        session_store.save_kb_counts = AsyncMock()
 
     vector_store = AsyncMock()
     vector_store.paper_exists = AsyncMock(return_value=paper_exists)
@@ -131,7 +131,7 @@ async def test_happy_path_adds_papers(monkeypatch):
     fake_kb = _make_fake_kb()
     fake_state = _make_fake_app_state(kb=fake_kb, paper_exists=False)
     fake_state.session_store.get_kb_metadata = AsyncMock(return_value=fake_kb)
-    fake_state.session_store.save_kb_metadata = AsyncMock()
+    fake_state.session_store.save_kb_counts = AsyncMock()
 
     fake_content = _make_paper_content(success=True, full_text="some text")
 
@@ -161,7 +161,7 @@ async def test_happy_path_adds_papers(monkeypatch):
     assert result["added_chunks"] == 3, result
     assert result["skipped_duplicates"] == 0, result
     assert result["kb"] == "default"
-    fake_state.session_store.save_kb_metadata.assert_called_once()
+    fake_state.session_store.save_kb_counts.assert_called_once()
 
 
 # ---------------------------------------------------------------------------
@@ -177,7 +177,7 @@ async def test_dedup_skips_existing_doi(monkeypatch):
     fake_kb = _make_fake_kb()
     fake_state = _make_fake_app_state(kb=fake_kb)
     fake_state.session_store.get_kb_metadata = AsyncMock(return_value=fake_kb)
-    fake_state.session_store.save_kb_metadata = AsyncMock()
+    fake_state.session_store.save_kb_counts = AsyncMock()
 
     call_count = {"n": 0}
 

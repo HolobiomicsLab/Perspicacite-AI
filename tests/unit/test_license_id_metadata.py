@@ -57,6 +57,9 @@ async def test_dynamic_kb_stamps_license_id_on_metadata_chunk():
         async def create_collection(self, name, embedding_dim=None):
             pass
 
+        async def peek_paper_metadata_row(self, *_):
+            return None
+
         async def add_documents(self, collection, chunks, **kwargs):
             captured_chunks.extend(chunks)
             return len(chunks)
@@ -106,6 +109,9 @@ async def test_dynamic_kb_body_chunks_also_carry_license_id():
     class _StubVectorStore:
         async def create_collection(self, name, embedding_dim=None):
             pass
+
+        async def peek_paper_metadata_row(self, *_):
+            return None
 
         async def add_documents(self, collection, chunks, **kwargs):
             captured_chunks.extend(chunks)
