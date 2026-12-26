@@ -268,6 +268,17 @@ def serve(
         )
 
 
+_RESOLVE_MISSING_DOIS = click.option(
+    "--resolve-missing-dois",
+    is_flag=True,
+    default=False,
+    help=(
+        "Look for the DOI of the entries that have none, from their title. Each match is checked "
+        "on the title, an author and the year, and shown. Up to a few seconds per entry."
+    ),
+)
+
+
 @cli.command()
 @click.argument("name")
 @click.option(
@@ -303,6 +314,7 @@ def serve(
         "'abstract_only' skips PDF download (~80% faster for large corpora)."
     ),
 )
+@_RESOLVE_MISSING_DOIS
 @click.pass_context
 def create_kb(
     ctx: click.Context,
@@ -312,6 +324,7 @@ def create_kb(
     session_db: Path | None,
     chroma_dir: Path | None,
     ingest_mode: str | None,
+    resolve_missing_dois: bool,
 ) -> None:
     """Create a new knowledge base (from BibTeX when --from-bibtex is set)."""
     config = ctx.obj["config"]
@@ -384,6 +397,7 @@ def create_kb(
                 description=description,
                 session_db=session_db,
                 chroma_dir=chroma_dir,
+                resolve_missing_dois=resolve_missing_dois,
             )
         )
     except FileExistsError as e:
@@ -406,7 +420,14 @@ def create_kb(
         f"   PDF download: attempted={st['attempted']} success={st['success']} "
         f"failed={st['failed']} no_doi={st['skipped_no_doi']}"
     )
+    _say_what_dois_are_found(result["dois_found"])
     _say_what_is_left_out(result["left_out"])
+
+
+def _say_what_dois_are_found(found: dict[str, str]) -> None:
+    """Show each DOI that a title gave, so that it can be checked."""
+    for doi, title in found.items():
+        click.echo(f"   DOI found from the title: {doi}  {title[:80]}")
 
 
 def _say_what_is_left_out(entries: list[dict[str, Any]]) -> None:
@@ -448,6 +469,7 @@ def _say_what_is_left_out(entries: list[dict[str, Any]]) -> None:
         "'abstract_only' skips PDF download (~80% faster for large corpora)."
     ),
 )
+@_RESOLVE_MISSING_DOIS
 @click.pass_context
 def add_to_kb(
     ctx: click.Context,
@@ -456,6 +478,7 @@ def add_to_kb(
     session_db: Path | None,
     chroma_dir: Path | None,
     ingest_mode: str | None,
+    resolve_missing_dois: bool,
 ) -> None:
     """Add papers from a BibTeX file to an existing knowledge base."""
     config = ctx.obj["config"]
@@ -475,6 +498,7 @@ def add_to_kb(
                 bib_path=from_bibtex,
                 session_db=session_db,
                 chroma_dir=chroma_dir,
+                resolve_missing_dois=resolve_missing_dois,
             )
         )
     except FileNotFoundError as e:
@@ -495,6 +519,7 @@ def add_to_kb(
         f"failed={st['failed']} no_doi={st['skipped_no_doi']}"
     )
     click.echo(f"  KB total: {result['total_papers']} papers, {result['total_chunks']} chunks")
+    _say_what_dois_are_found(result["dois_found"])
     _say_what_is_left_out(result["left_out"])
 
 
@@ -706,6 +731,7 @@ async def _create_kb_from_bibtex(
     description: str | None,
     session_db: Path,
     chroma_dir: Path,
+    resolve_missing_dois: bool = False,
 ) -> dict[str, Any]:
     from perspicacite.pipeline.bibtex_kb import create_kb_from_bibtex
 
@@ -716,6 +742,7 @@ async def _create_kb_from_bibtex(
         description=description,
         session_db=session_db,
         chroma_dir=chroma_dir,
+        resolve_missing_dois=resolve_missing_dois,
     )
 
 
@@ -726,6 +753,7 @@ async def _add_bibtex_to_existing_kb(
     bib_path: Path,
     session_db: Path,
     chroma_dir: Path,
+    resolve_missing_dois: bool = False,
 ) -> dict[str, Any]:
     from perspicacite.pipeline.bibtex_kb import add_bibtex_to_existing_kb
 
@@ -735,6 +763,7 @@ async def _add_bibtex_to_existing_kb(
         bib_path=bib_path,
         session_db=session_db,
         chroma_dir=chroma_dir,
+        resolve_missing_dois=resolve_missing_dois,
     )
 
 

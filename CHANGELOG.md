@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `create-kb` and `add-to-kb` take `--resolve-missing-dois`. BibTeX entries without a DOI, as Google
+  Scholar writes them, get the one of their title, author and year. The command shows each one.
+
 ### Fixed
 
 - Papers, files and web pages added to a knowledge base get the vectors of the embedding model it
@@ -60,6 +65,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An author whose name came as `Lopez, R.` is one author. Such names were joined with commas, and
   exports made two authors of each. New papers hold `R. Lopez`; older ones are read correctly.
 - `export-kb --with-supplementary` copies the files. It looked for them in a folder that never exists.
+- The DOI of a reference is looked up from its title at the pace that Crossref asks for. One search
+  in three was refused, and the reference stayed without a DOI.
+- A DOI found from a title is that of the same work. The rule was loose enough to accept another
+  paper with an author of the same name, or the response of the authors to the reviewers. Well-known
+  papers were missed, because the supporting files of others filled the first answers.
+- `search_literature` keeps the abstracts and DOIs that Crossref gave within its ten seconds. When
+  the time ran out, it dropped them all.
 
 ## [2.2.0] - 2026-12-26
 

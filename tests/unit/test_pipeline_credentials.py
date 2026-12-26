@@ -255,24 +255,26 @@ async def test_unpaywall_without_contact_makes_no_request():
 
 @pytest.mark.asyncio
 async def test_crossref_enrich_uses_registry_contact(monkeypatch):
-    from perspicacite.pipeline.download import crossref
     from perspicacite.pipeline.enrichment import crossref_enrich
 
     credentials.set_active_config({"pdf_download": {"unpaywall_email": CONTACT}})
-    seen: list[str | None] = []
+    seen: list[str] = []
 
-    async def fake_enrich(doi, *, http_client, base_metadata, mailto):
-        seen.append(mailto)
-        return {}
+    def answer(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.params.get("mailto") or request.headers["user-agent"])
+        works = [{"DOI": "10.1/found", "title": ["Seven bridges over quiet rivers"]}]
+        message = {"items": works} if request.url.path == "/works" else {}
+        return httpx.Response(200, json={"message": message})
 
-    async def fake_backfill(candidates, http, *, sem, mailto, throttle):
-        seen.append(mailto)
+    client = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx, "AsyncClient", lambda **_: client(transport=httpx.MockTransport(answer))
+    )
+    candidates = [{"title": "Seven bridges over quiet rivers"}, {"doi": "10.1/c"}]
+    await crossref_enrich.canonicalize_candidates(candidates)
 
-    monkeypatch.setattr(crossref, "enrich_from_crossref", fake_enrich)
-    monkeypatch.setattr(crossref_enrich, "backfill_dois", fake_backfill)
-    await crossref_enrich.canonicalize_candidates([{"doi": "10.1/c"}])
-
-    assert seen == [CONTACT, CONTACT]
+    assert candidates[0]["doi"] == "10.1/found"
+    assert len(seen) == 3 and all(CONTACT in sent for sent in seen)
 
 
 # ---------------------------------------------------------------------------

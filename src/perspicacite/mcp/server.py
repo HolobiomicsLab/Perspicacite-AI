@@ -702,12 +702,7 @@ async def search_literature(
             from perspicacite.pipeline.enrichment.crossref_enrich import enrich_papers
 
             try:
-                papers = await asyncio.wait_for(enrich_papers(papers), timeout=10.0)
-            except asyncio.TimeoutError:
-                logger.warning(
-                    "mcp_search_literature_enrich_timeout", n_papers=len(papers)
-                )
-                # papers unchanged — proceed without enrichment
+                papers = await enrich_papers(papers, timeout_s=10.0)
             except Exception as _ee:
                 logger.warning("mcp_search_literature_enrich_failed", error=str(_ee))
 

@@ -1,116 +1,47 @@
 """Crossref-based metadata enrichment helpers.
 
-Provides three public entry points:
-
 - ``canonicalize_candidates``  : patches a list of *dict candidates* in
-  place using Crossref (title/authors/year/journal/abstract). Used by
-  the basic mode's web fallback pipeline.
-- ``backfill_dois``            : for candidates with no DOI but a title,
-  resolves the DOI via Crossref title search with a word-overlap safety
-  check. Same dict-shape contract as ``canonicalize_candidates``.
+  place using Crossref (DOI from the title, then title/authors/year/
+  journal/abstract). Used by the basic mode's web fallback pipeline.
 - ``enrich_papers``            : the *Paper*-object façade. Converts
-  each ``Paper`` to a dict, runs the two passes above, and writes
-  results back to the Paper. Used by agentic / literature_survey /
-  the new ``web_search`` MCP tool.
+  each ``Paper`` to a dict, runs the pass above, and writes results
+  back to the Paper. Used by agentic / literature_survey / the MCP
+  search tools.
 
-All three use the registry's contact e-mail (:func:`contact_email`: env
+Both send the registry's contact e-mail (:func:`contact_email`: env
 ``PERSPICACITE_CONTACT_EMAIL``, ``UNPAYWALL_EMAIL``, ``OPENALEX_MAILTO``,
-``CROSSREF_MAILTO``…, then ``keys.contact_email``) for the Crossref polite
-pool — when set, concurrency rises from 2 to 6 and the per-request 250 ms
-spacing is dropped.
+``CROSSREF_MAILTO``…, then ``keys.contact_email``) for the Crossref polite pool.
 """
 from __future__ import annotations
 
 import asyncio
-import re
-import urllib.parse
 from typing import Any
 
 import httpx
 
 from perspicacite.config.credentials import contact_email
 from perspicacite.logging import get_logger
+from perspicacite.pipeline.download.crossref import enrich_from_crossref
+from perspicacite.pipeline.download.title_resolver import search_crossref
 
 logger = get_logger("perspicacite.pipeline.enrichment.crossref")
 
 
-async def backfill_dois(
-    candidates: list[dict[str, Any]],
-    http: httpx.AsyncClient,
-    *,
-    sem: asyncio.Semaphore,
-    mailto: str | None,
-    throttle: Any = None,
-) -> int:
-    """Resolve missing DOIs by title-searching Crossref.
-
-    For each candidate with a title but no DOI, issues one Crossref
-    ``GET /works?query.title=...&rows=1`` and copies the best-match
-    DOI into the candidate when title token overlap passes >= 0.5.
-    Mutates ``candidates`` in place. Returns the number of resolved
-    DOIs for logging.
-    """
-    targets = [
-        c for c in candidates
-        if not c.get("doi") and (c.get("title") or "").strip()
-    ]
-    if not targets:
-        return 0
-
-    def _title_tokens(s: str) -> set[str]:
-        return {t for t in re.findall(r"[a-z0-9]+", s.lower()) if len(t) > 2}
-
-    headers = {"User-Agent": f"perspicacite/2 (mailto:{mailto})"} if mailto else {}
-    resolved = 0
-
-    async def _one(c: dict[str, Any]) -> None:
-        nonlocal resolved
-        title = c["title"]
-        async with sem:
-            if throttle is not None:
-                try:
-                    await throttle()
-                except Exception:
-                    pass
-            try:
-                q = urllib.parse.quote(title[:200])
-                url = f"https://api.crossref.org/works?query.title={q}&rows=1"
-                resp = await http.get(url, headers=headers, timeout=15.0)
-                resp.raise_for_status()
-                data = resp.json()
-            except Exception as e:
-                logger.debug(
-                    "crossref_title_lookup_failed",
-                    title=title[:60], error=str(e),
-                )
-                return
-        items = (data.get("message") or {}).get("items") or []
-        if not items:
+async def _complete(candidate: dict[str, Any], http: httpx.AsyncClient) -> None:
+    """Fill the empty fields of one candidate, its DOI first."""
+    if not candidate.get("doi"):
+        candidate["doi"] = await search_crossref(
+            candidate["title"], candidate.get("authors"), candidate.get("year"), http_client=http
+        )
+        if not candidate["doi"]:
             return
-        match = items[0]
-        match_title = (match.get("title") or [""])[0]
-        a, b = _title_tokens(title), _title_tokens(match_title)
-        if not a or not b:
-            return
-        overlap = len(a & b) / max(len(a), len(b))
-        if overlap < 0.5:
-            logger.debug(
-                "crossref_title_lookup_low_overlap",
-                title=title[:60], match=match_title[:60],
-                overlap=round(overlap, 2),
-            )
-            return
-        doi = match.get("DOI")
-        if doi:
-            c["doi"] = doi
-            resolved += 1
-
-    await asyncio.gather(*(_one(c) for c in targets), return_exceptions=True)
-    logger.info(
-        "crossref_doi_backfill",
-        attempted=len(targets), resolved=resolved,
+    patch = await enrich_from_crossref(
+        candidate["doi"], http_client=http, base_metadata=candidate, mailto=contact_email()
     )
-    return resolved
+    found = {k: patch[k] for k in ("title", "authors", "year", "journal", "abstract") if k in patch}
+    if found:
+        candidate |= found
+        candidate.setdefault("enrichment_sources", []).append("crossref")
 
 
 async def canonicalize_candidates(
@@ -120,101 +51,35 @@ async def canonicalize_candidates(
 ) -> None:
     """Enrich each candidate dict via Crossref in place.
 
-    Rate-limit-safe: Semaphore(2) without mailto, Semaphore(6) with.
-    Spacing throttle (250 ms) is dropped when a contact e-mail is set.
-    First runs a DOI-backfill pass for candidates that have a title but
-    no DOI, then a canonicalization pass that fills title/authors/year/
-    journal/abstract whenever Crossref has a value and the candidate's
-    field is empty.
+    A candidate without a DOI gets the one that its title gives, once validated, as in
+    :mod:`~perspicacite.pipeline.download.title_resolver`. Then title, authors, year, journal and
+    abstract are filled when they are empty. ``polite_get`` keeps the pace that Crossref asks for.
 
     Sets ``c["enrichment_sources"] = ["crossref"]`` on every patched
     candidate so the UI can render a "+Crossref" chip.
 
     Args:
-        concurrency: Optional override for the Semaphore concurrency limit.
-            When None, defaults to 2 (no mailto) or 6 (with mailto).
-            Bounded to [1, 10] by the ``RAGRequest.crossref_concurrency``
-            field validator when coming from a per-call override.
+        concurrency: Most candidates completed at the same time, 6 by default. Bounded to [1, 10]
+            by the ``RAGRequest.crossref_concurrency`` field validator when coming from a request.
     """
-    from perspicacite.pipeline.download.crossref import enrich_from_crossref
+    sem = asyncio.Semaphore(concurrency or 6)
 
-    targets = [c for c in candidates if c.get("doi")]
-    mailto = contact_email()
+    async def one(candidate: dict[str, Any]) -> None:
+        async with sem:
+            await _complete(candidate, http)
 
-    _default_concurrency = 2 if not mailto else 6
-    sem = asyncio.Semaphore(concurrency if concurrency is not None else _default_concurrency)
-    _spacing_lock = asyncio.Lock()
-    _last_call_t = {"t": 0.0}
-    _min_spacing = 0.25 if not mailto else 0.0
-
-    async def _throttle() -> None:
-        if _min_spacing <= 0:
-            return
-        async with _spacing_lock:
-            import time as _t
-            now = _t.monotonic()
-            gap = now - _last_call_t["t"]
-            if gap < _min_spacing:
-                await asyncio.sleep(_min_spacing - gap)
-            _last_call_t["t"] = _t.monotonic()
-
+    targets = [c for c in candidates if c.get("doi") or (c.get("title") or "").strip()]
+    targets.sort(key=lambda c: not c.get("doi"))  # searches by title are the slow ones
     async with httpx.AsyncClient(timeout=15.0) as http:
-        try:
-            await backfill_dois(
-                candidates, http, sem=sem, mailto=mailto, throttle=_throttle,
-            )
-        except Exception as e:
-            logger.debug("crossref_doi_backfill_skipped", error=str(e))
-
-        targets[:] = [c for c in candidates if c.get("doi")]
-
-        async def _one(c: dict[str, Any]) -> None:
-            async with sem:
-                await _throttle()
-                patch: dict[str, Any] = {}
-                for attempt in range(2):
-                    try:
-                        patch = await enrich_from_crossref(
-                            c["doi"], http_client=http,
-                            base_metadata={}, mailto=mailto,
-                        )
-                        break
-                    except Exception as e:
-                        msg = str(e)
-                        if "429" in msg and attempt == 0:
-                            await asyncio.sleep(1.5)
-                            await _throttle()
-                            continue
-                        logger.debug(
-                            "crossref_one_failed",
-                            doi=c.get("doi"), error=msg,
-                        )
-                        return
-            if not patch:
-                return
-
-            def _empty(v: Any) -> bool:
-                return v is None or v == "" or v == []
-
-            for k in ("title", "authors", "year", "journal", "abstract"):
-                if patch.get(k) and _empty(c.get(k)):
-                    c[k] = patch[k]
-            enrichers = c.setdefault("enrichment_sources", [])
-            if "crossref" not in enrichers:
-                enrichers.append("crossref")
-
-        await asyncio.gather(
-            *[_one(c) for c in targets], return_exceptions=True,
-        )
-
-    logger.info(
-        "crossref_canonicalized",
-        attempted=len(targets), candidates=len(candidates),
-        mailto_polite_pool=bool(mailto),
-    )
+        done = await asyncio.gather(*map(one, targets), return_exceptions=True)
+    for error in filter(None, done):
+        logger.debug("crossref_one_failed", error=str(error))
+    logger.info("crossref_canonicalized", attempted=len(targets), candidates=len(candidates))
 
 
-async def enrich_papers(papers: list, *, concurrency: int | None = None) -> list:
+async def enrich_papers(
+    papers: list, *, concurrency: int | None = None, timeout_s: float | None = None
+) -> list:
     """Crossref-enrich a list of Paper objects in place.
 
     Converts each Paper to a dict candidate (carrying only the fields
@@ -230,6 +95,7 @@ async def enrich_papers(papers: list, *, concurrency: int | None = None) -> list
     Args:
         concurrency: Optional override forwarded to ``canonicalize_candidates``.
             Typically sourced from ``RAGRequest.crossref_concurrency``.
+        timeout_s: Longest wait. What was completed by then is kept.
     """
     if not papers:
         return papers
@@ -253,7 +119,11 @@ async def enrich_papers(papers: list, *, concurrency: int | None = None) -> list
             "abstract": p.abstract or "",
         })
 
-    await canonicalize_candidates(candidates, concurrency=concurrency)
+    try:
+        async with asyncio.timeout(timeout_s):
+            await canonicalize_candidates(candidates, concurrency=concurrency)
+    except TimeoutError:
+        logger.warning("crossref_enrich_timeout", papers=len(papers), timeout_s=timeout_s)
 
     for c in candidates:
         p = c["_paper_ref"]

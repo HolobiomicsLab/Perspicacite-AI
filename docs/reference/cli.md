@@ -67,6 +67,7 @@ Add papers from a BibTeX file to an existing knowledge base.
 | `--session-db` | path | — | SQLite DB for KB metadata (default: config database.path, else data/perspicacite.db) |
 | `--chroma-dir` | path | — | Chroma persist directory (default: from config database.chroma_path) |
 | `--ingest-mode` | auto or full_text or abstract_only | — | Override knowledge_base.ingest_mode for this run. 'abstract_only' skips PDF download (~80% faster for large corpora). |
+| `--resolve-missing-dois` | flag | `false` | Look for the DOI of the entries that have none, from their title. Each match is checked on the title, an author and the year, and shown. Up to a few seconds per entry. |
 
 ## `build-capsule`
 
@@ -132,6 +133,7 @@ Create a new knowledge base (from BibTeX when --from-bibtex is set).
 | `--session-db` | path | — | SQLite DB for KB metadata (default: config database.path, else data/perspicacite.db) |
 | `--chroma-dir` | path | — | Chroma persist directory (default: from config database.chroma_path) |
 | `--ingest-mode` | auto or full_text or abstract_only | — | Override knowledge_base.ingest_mode for this run. 'abstract_only' skips PDF download (~80% faster for large corpora). |
+| `--resolve-missing-dois` | flag | `false` | Look for the DOI of the entries that have none, from their title. Each match is checked on the title, an author and the year, and shown. Up to a few seconds per entry. |
 
 ## `delete-kb`
 

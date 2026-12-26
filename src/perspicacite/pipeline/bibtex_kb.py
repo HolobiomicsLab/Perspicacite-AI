@@ -15,6 +15,7 @@ from perspicacite.llm.client import AsyncLLMClient
 from perspicacite.logging import get_logger
 from perspicacite.models.kb import ChunkConfig, KnowledgeBase, chroma_collection_name_for_kb
 from perspicacite.models.papers import Author, Paper
+from perspicacite.pipeline.doi_backfill import backfill_missing_dois
 from perspicacite.pipeline.download import retrieve_paper_content
 from perspicacite.pipeline.download.article_xml import incomplete_texts
 from perspicacite.pipeline.parsers.pdf import PDFParser
@@ -145,6 +146,17 @@ def take_content(paper: Paper, found: PaperContent) -> bool:
     paper.content_type = found.content_type
     paper.full_text = found.full_text or paper.full_text
     return bool(found.full_text)
+
+
+async def _missing_dois(papers: list[Paper], *, look: bool) -> tuple[list[Paper], dict[str, str]]:
+    """Give a DOI to the papers that have none, from their title. Return those found, with it."""
+    if not look:
+        return papers, {}
+    complete, _ = await backfill_missing_dois(papers, budget=len(papers))
+    found = {
+        new.doi: new.title for old, new in zip(papers, complete, strict=True) if new.doi != old.doi
+    }
+    return complete, found
 
 
 def without_content(papers: list[Paper]) -> list[dict[str, Any]]:
@@ -291,6 +303,7 @@ async def create_kb_from_bibtex(
     description: str | None,
     session_db: Path,
     chroma_dir: Path,
+    resolve_missing_dois: bool = False,
 ) -> dict[str, Any]:
     """
     Create a new KB, parse BibTeX, download PDFs, chunk+embed into Chroma, save metadata.
@@ -320,6 +333,7 @@ async def create_kb_from_bibtex(
     papers, left_out = read_bibtex_papers(bib_path.read_text(encoding="utf-8", errors="replace"))
     if not papers:
         raise ValueError(f"No entry with a title in {bib_path}.")
+    papers, dois_found = await _missing_dois(papers, look=resolve_missing_dois)
 
     # Without a local fallback: its shorter vectors would fill the new KB if the service failed.
     embedding_provider = create_embedding_provider(
@@ -394,6 +408,7 @@ async def create_kb_from_bibtex(
         "name": safe_name,
         "collection_name": collection_name,
         "papers": kb.paper_count,
+        "dois_found": dois_found,
         "left_out": [*left_out, *without_content(papers)],
         "incomplete_texts": incomplete_texts(papers),
         "chunks_added": chunks_added,
@@ -409,6 +424,7 @@ async def add_bibtex_to_existing_kb(
     bib_path: Path,
     session_db: Path,
     chroma_dir: Path,
+    resolve_missing_dois: bool = False,
 ) -> dict[str, Any]:
     """Add papers from a BibTeX file to an existing knowledge base.
 
@@ -435,6 +451,7 @@ async def add_bibtex_to_existing_kb(
 
     # Parse bibtex
     papers, left_out = read_bibtex_papers(bib_path.read_text(encoding="utf-8", errors="replace"))
+    papers, dois_found = await _missing_dois(papers, look=resolve_missing_dois)
 
     # Connect to existing KB collection
     served = create_embedding_provider(
@@ -489,6 +506,7 @@ async def add_bibtex_to_existing_kb(
         "name": safe_name,
         "new_papers": kb.paper_count - held_before,
         "skipped": listed - len(papers),
+        "dois_found": dois_found,
         "left_out": [*left_out, *without_content(papers)],
         "chunks_added": chunks_added,
         "incomplete_texts": incomplete_texts(papers),
