@@ -53,6 +53,15 @@ _TOOL_ENTRIES: list[dict] = [
         "key_knobs": ["databases", "max_results", "optimize_query", "enrich"],
     },
     {
+        "name": "general_web_search",
+        "purpose": "Search the general web, not the academic databases.",
+        "when_to_use": (
+            "Find software documentation, a repository or a vendor page. Needs the "
+            "[browser] extra on the server."
+        ),
+        "key_knobs": ["site_filter", "exclude_domains", "max_results"],
+    },
+    {
         "name": "get_paper_content",
         "purpose": (
             "Full text, structured content or abstract of a DOI; read from a "
@@ -285,6 +294,18 @@ _TOOL_ENTRIES: list[dict] = [
         "key_knobs": ["source (required)", "kb_name", "ingest_linked_papers"],
     },
     {
+        "name": "ingest_urls_to_kb",
+        "purpose": "Add web pages, GitHub READMEs and YouTube transcripts to a KB.",
+        "when_to_use": "Make pages without a DOI searchable with the papers.",
+        "key_knobs": ["kb_name (required)", "urls (required)", "youtube_correct"],
+    },
+    {
+        "name": "ingest_url",
+        "purpose": "Create a Zotero item from a web page, with a snapshot of it.",
+        "when_to_use": "Keep in Zotero a page that has no DOI.",
+        "key_knobs": ["push_to_zotero_collection", "library_id", "attach_html"],
+    },
+    {
         "name": "build_kb_from_search",
         "purpose": "Build a KB directly from a literature search.",
         "when_to_use": (
@@ -370,6 +391,12 @@ _TOOL_ENTRIES: list[dict] = [
         "purpose": "List items in a Zotero collection.",
         "when_to_use": "Inspect a Zotero collection's papers.",
         "key_knobs": [],
+    },
+    {
+        "name": "zotero_get_attachment_bytes",
+        "purpose": "Download a Zotero attachment as base64.",
+        "when_to_use": "Read the PDF or the page behind an attachment_key of a collection item.",
+        "key_knobs": ["attachment_key (required)", "library_id"],
     },
     {
         "name": "zotero_get_paper_resources",

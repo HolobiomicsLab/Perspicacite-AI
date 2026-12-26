@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `perspicacite://info` and `get_usage_guide` list the 55 tools of the server and not 51. They left
+  out `general_web_search`, `ingest_url`, `ingest_urls_to_kb` and `zotero_get_attachment_bytes`.
+- Without `pyoxigraph`, the claim graph tools say that it is missing. They stopped on an unexplained
+  error.
+
 ## [2.2.0] - 2026-12-26
 
 The question modes and the passage tools read what answers the question, wherever it stands in a
