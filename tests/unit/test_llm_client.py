@@ -3,7 +3,6 @@
 from types import SimpleNamespace
 
 import pytest
-import structlog
 
 from perspicacite.config.schema import LLMConfig, LLMProviderConfig
 from perspicacite.llm.client import AsyncLLMClient
@@ -397,11 +396,13 @@ class TestModelsThatThinkFirst:
         assert self._limits(model) == [(800, None), (4896, "high"), (800, "high")]
 
     @pytest.mark.asyncio
-    async def test_a_stream_sent_again_counts_both_attempts(self, client, model):
-        with structlog.testing.capture_logs() as logs:
-            assert await self._ask(client, streamed=True, max_tokens=800) == "Answer"
-        (done,) = [log for log in logs if log["event"] == "llm_stream_complete"]
-        assert (done["prompt_tokens"], done["completion_tokens"]) == (20, 800 + 302)
+    async def test_a_stream_sent_again_counts_both_attempts(self, client, model, monkeypatch):
+        calls = []
+        collector = SimpleNamespace(add_llm_call=lambda **call: calls.append(call))
+        monkeypatch.setattr("perspicacite.provenance.context.get_collector", lambda: collector)
+        assert await self._ask(client, streamed=True, max_tokens=800) == "Answer"
+        (call,) = calls
+        assert (call["prompt_tokens"], call["completion_tokens"]) == (20, 800 + 302)
 
     @pytest.mark.asyncio
     async def test_the_empty_answer_counts_in_the_budget(self, client, model, monkeypatch):
