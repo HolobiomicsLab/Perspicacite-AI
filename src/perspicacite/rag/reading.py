@@ -233,18 +233,21 @@ def text_to_read(paper: dict[str, Any], max_chars: int) -> str:
         for begin, end in list(_not_kept(span, kept)):
             stop = min(end, begin + left)
             if stop < end:
-                stop = _last_stop(full_text, begin, stop)
+                stop = _last_stop(full_text, (begin, end), stop)
             if begin < stop:
                 kept.append((begin, stop))
                 left -= stop - begin + len(_CUT)
     return _join(full_text, sorted(kept))
 
 
-def _last_stop(text: str, begin: int, limit: int) -> int:
-    """Return where the last whole sentence or table row ends, or the last whole word.
+def _last_stop(text: str, span: Span, limit: int) -> int:
+    """Return where the last whole sentence or table row ends, or else the last whole word.
 
     Cut at any character, "42.7" would be read as "42".
     """
+    begin, end = span
+    if text.find(" ", begin, end) < 0:  # a language written without spaces
+        return limit
     stops = [found.end() for found in _STOP.finditer(text, begin, limit)]
     return stops[-1] if stops else max(begin, text.rfind(" ", begin, limit))
 

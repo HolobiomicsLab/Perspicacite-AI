@@ -50,17 +50,18 @@ def find_tables(text: str) -> list[Table]:
     between them. Nothing tells a heading from a value: see :func:`_holds_headings`.
     """
     tables: list[Table] = []
-    begin = heading_rows = 0
+    headings: list[str] = []
+    begin = 0
     for mark in _ROW_END.finditer(text):
         row, end = text[begin : mark.start()], mark.end()
         caption = _caption(row)
         if not tables or caption is not None or _is_long(_cells(row)[0]):
             opening = _opening_words(row) if caption is None else caption
             tables.append(Table((begin + opening, end), []))
-            heading_rows = 1
-        elif not tables[-1].rows and heading_rows < HEADING_ROWS and _holds_headings(row):
+            headings = [row[opening:]]
+        elif not tables[-1].rows and _holds_headings(row, headings):
             tables[-1] = Table((tables[-1].head[0], end), [])
-            heading_rows += 1
+            headings.append(row)
         else:
             tables[-1].rows.append((begin, end))
         begin = end
@@ -133,11 +134,16 @@ def _opening_words(row: str) -> int:
     return start + (sentences[-1] if sentences else 0)
 
 
-def _holds_headings(row: str) -> bool:
-    """Tell whether a row under the first one still names columns.
+def _holds_headings(row: str, above: list[str]) -> bool:
+    """Tell whether a row under the headings ``above`` still names columns.
 
-    It is short. Its first cell is covered by the one above, or no cell begins with a number.
+    It is short and has several cells. Either none of them begins with a number, or the first
+    column has no name yet, or the cell above covers its first one.
     """
     cells = _cells(row)
-    named = not cells[0].strip() or not any(_VALUE.match(cell) for cell in cells)
-    return named and not _is_long(row)
+    if len(above) >= HEADING_ROWS or len(cells) == 1 or _is_long(row):
+        return False
+    # The first heading comes right after the caption, and nothing marks their border.
+    first_heading = _cells(above[-1])[0].rstrip()
+    unnamed = not cells[0].strip() or not first_heading or first_heading.endswith((".", "!", "?"))
+    return unnamed or not any(_VALUE.match(cell) for cell in cells)
