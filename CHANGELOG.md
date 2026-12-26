@@ -9,6 +9,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The commands work on the configuration given with `-c`. Only `serve`, `ingest-local` and the
+  BibTeX commands did. The others read the `config.yml` of the current folder or of the data home:
+  `perspicacite -c other.yml delete-kb x` deleted the knowledge base `x` of another store.
+- `query` asks the model of the configuration. It asked Anthropic unless told otherwise, with the
+  model name of the configured provider, and stopped on an error.
+- Only `query` needs the key of a language model. `list-kb`, `delete-kb`, `export-kb`,
+  `ingest-local` and the others refused to start without one, and first loaded a reranking model of
+  90 MB that they do not use.
+- `ingest-local` ends with an error when the knowledge base does not exist or a file cannot be
+  read. `build-capsule` and `fetch-resources` find a paper whether its id starts with `doi:` or not.
+- A command no longer makes a `logs` folder with a new file where it is run, and a server writes
+  each line of its log once on the screen. The log of the start no longer comes before the result
+  of the short commands: `-v` shows it.
+
+### Removed
+
+- `screen-papers --method llm`, which always ended with an error. The MCP tool `screen_papers`
+  offers it.
+
 ## [2.2.0] - 2026-12-26
 
 The question modes and the passage tools read what answers the question, wherever it stands in a
