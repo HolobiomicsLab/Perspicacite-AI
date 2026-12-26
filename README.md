@@ -168,7 +168,7 @@ Development setup, tests and architecture: [`docs/development/`](docs/developmen
 Cite the software with [`CITATION.cff`](CITATION.cff) (GitHub's "Cite this repository" button).
 Each release is archived on Zenodo. The concept DOI
 [10.5281/zenodo.24627158](https://doi.org/10.5281/zenodo.24627158) always resolves to the latest
-version; version 2.1.0 is [10.5281/zenodo.24627159](https://doi.org/10.5281/zenodo.24627159).
+version; version 2.2.0 is [10.5281/zenodo.25656702](https://doi.org/10.5281/zenodo.25656702).
 
 Cite the paper too:
 

@@ -16,6 +16,9 @@ identifiers:
   - type: doi
     value: 10.5281/zenodo.24627158
     description: "Concept DOI: all versions, resolves to the latest release"
+  - type: doi
+    value: 10.5281/zenodo.25656702
+    description: "Version 2.2.0"
 repository-code: "https://github.com/HolobiomicsLab/Perspicacite-AI"
 keywords:
   - scientific literature
