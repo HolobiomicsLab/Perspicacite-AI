@@ -151,7 +151,8 @@ def _validate_match(
       ``MIN_TITLE_SIMILARITY``, and four shared words when no usable target
       author exists. At 0.4, a paper of the same field with an author of the
       same name passed. On 160 known references, Crossref gave the DOI of
-      something else for 5 at 0.4 and for none at 0.7 (measured 2026-12).
+      something else for 6 at 0.4 and for one at 0.7, a foreword of the
+      same title and authors (measured 2026-12).
     """
     if not candidate_title:
         return False
