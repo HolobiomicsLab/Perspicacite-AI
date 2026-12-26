@@ -169,7 +169,6 @@ class BudgetTracker:
             return
         if None not in lookup_pricing(provider, model, self.pricing_overrides):
             return
-        self.has_unknown_costs = True
         message = (
             f"The price of {provider}/{model} is not known, so a limit in dollars cannot count it. "
             f"Write its price in llm.pricing_overrides, or limit the tokens"

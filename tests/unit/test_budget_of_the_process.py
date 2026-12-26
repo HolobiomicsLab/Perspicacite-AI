@@ -98,6 +98,7 @@ async def test_a_limit_in_dollars_refuses_a_model_without_a_price(provider: _Lit
     with pytest.raises(BudgetExceededError, match="price of anthropic/claude-unheard-of"):
         await client.complete(messages=QUESTION)
     assert provider.calls == 0
+    assert budget.get_budget_tracker().summary()["has_unknown_costs"] is False  # nothing was paid
 
 
 async def test_an_answer_stopped_halfway_counts(provider: _LiteLLM) -> None:

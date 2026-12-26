@@ -486,8 +486,8 @@ class BudgetConfig(BaseModel):
     """Limits on what language models may use, over the life of a server or of a command.
 
     All requests share the count, which starts from zero with the process. Embeddings are not
-    counted. The answer that goes over a limit is given, since it is paid. The next calls are
-    refused with the reason.
+    counted. The answers in progress when a limit is reached are given, since they are paid. The
+    next calls are refused with the reason.
     """
 
     enabled: bool = Field(default=False, description="Master on/off switch.")
