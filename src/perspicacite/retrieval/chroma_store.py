@@ -965,6 +965,13 @@ class ChromaVectorStore:
             )
             return []
 
+    async def update_metadata(self, collection: str, chunks: list[DocumentChunk]) -> None:
+        """Write the metadata of chunks that a collection holds. Text and vectors stay."""
+        self.client.get_collection(name=collection).update(
+            ids=[chunk.id for chunk in chunks],
+            metadatas=[_chunk_to_metadata(chunk.metadata) for chunk in chunks],
+        )
+
     async def delete_documents(self, collection: str, ids: list[str]) -> int:
         """Delete documents by ID."""
         try:

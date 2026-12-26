@@ -5,11 +5,10 @@ import json
 from pathlib import Path
 from typing import Any
 
-from perspicacite.llm.embeddings import embed_to_store
 from perspicacite.logging import get_logger
 from perspicacite.models.documents import ChunkMetadata
 from perspicacite.models.papers import Author, Paper, PaperSource
-from perspicacite.pipeline.chunking_dispatch import chunk_document
+from perspicacite.pipeline.chunking_dispatch import chunk_document, number_chunks
 
 logger = get_logger("perspicacite.capsule_reader")
 
@@ -197,15 +196,14 @@ async def ingest_capsule(
 
     total = 0
     if all_chunks:
-        texts = [c.text for c in all_chunks]
         from perspicacite.rag.kb_compat import provider_for_kb
 
-        embedding = provider_for_kb(kb, app_state.embedding_provider, app_state.config)
-        embeds = await embed_to_store(embedding, texts)
-        for c, e in zip(all_chunks, embeds, strict=True):
-            c.embedding = e
-        await app_state.vector_store.add_documents(kb.collection_name, all_chunks)
-        total = len(all_chunks)
+        total = await app_state.vector_store.add_documents(
+            kb.collection_name,
+            number_chunks(all_chunks, paper.id),
+            embedding_provider=provider_for_kb(kb, app_state.embedding_provider, app_state.config),
+            replace=True,
+        )
 
     await app_state.session_store.save_kb_counts(kb, app_state.vector_store)
 

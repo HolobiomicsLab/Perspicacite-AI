@@ -254,7 +254,7 @@ async def _bibtex_ingest_worker(
             for p in papers_to_add:
                 try:
                     await build_capsule(
-                        paper=p, pdf_path=None, kb_name=name,
+                        paper=p, kb_name=name,
                         app_state=app_state, ingest_chunks=False,
                     )
                 except Exception as exc:
@@ -404,7 +404,7 @@ async def _dois_ingest_worker(
             for p in papers_to_add:
                 try:
                     await build_capsule(
-                        paper=p, pdf_path=None, kb_name=name,
+                        paper=p, kb_name=name,
                         app_state=app_state, ingest_chunks=False,
                     )
                 except Exception as exc:
@@ -1884,15 +1884,13 @@ async def build_capsules_for_kb_async(name: str, force: bool = False) -> dict:
     async def _runner():
         from perspicacite.pipeline.capsule_builder import (
             build_capsule,
-            locate_cached_pdf,
             resolve_paper_from_metadata,
         )
         for i, row in enumerate(rows):
             paper = resolve_paper_from_metadata(row)
-            pdf_path = locate_cached_pdf(row)
             try:
                 res = await build_capsule(
-                    paper=paper, pdf_path=pdf_path,
+                    paper=paper,
                     kb_name=name, app_state=app_state, force=force,
                 )
                 await app_state.job_registry.publish(job_id, {

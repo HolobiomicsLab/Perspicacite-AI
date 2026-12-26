@@ -278,7 +278,7 @@ cite_graph:
 
 ```yaml
 capsule:
-  build_on_add: false      # auto-build capsule when adding a paper
+  auto_build_on_ingest: true  # build the capsule of each paper added
 ```
 
 ---

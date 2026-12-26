@@ -117,7 +117,7 @@ app at `http://localhost:3000` (streaming chat, KB management, database picker).
   Perspicacité, checks the evidence and writes the answer. The [`perspicacite-mcp` skill](.claude/skills/perspicacite-mcp/SKILL.md)
   holds the [recipe](.claude/skills/perspicacite-mcp/references/deep-research.md), and so does the server.
 - **Knowledge bases you keep.** BibTeX, DOIs, Zotero collections, local PDFs, GitHub repositories;
-  citation-graph expansion; per-paper capsules (figures, references, code, supplementary files);
+  citation-graph expansion; per-paper capsules (figures, cited code and data, supplementary files);
   export to BibTeX, Obsidian or back to Zotero.
 - **Any LLM.** Anthropic, OpenAI, DeepSeek, Gemini, OpenRouter, Ollama (local), or an agent CLI
   (Claude Code, Codex) as the model; ready-made presets in [`configs/`](configs/README.md).

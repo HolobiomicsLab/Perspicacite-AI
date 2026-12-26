@@ -41,6 +41,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   exported, and its papers could not be found by title, without an error.
 - The chunks of local files and of code are embedded with their title and their section, as those of
   papers and as the documentation says.
+- `build_capsule` and `build-capsules` work for a paper whose PDF was downloaded. They stopped on an
+  error of the store as soon as the text had two paragraphs. They no longer add the text a second
+  time: the chunks of the knowledge base that mention a figure or a cited resource are marked.
+- The capsules built at each import hold the text, the cited repositories and datasets, and the
+  figures of the PDF. They were empty, because neither the text nor the PDF was given to them.
+  `build-capsules` completes the empty ones.
+- A capsule of several sections can be added with `ingest-local`. It failed for the same reason.
 
 ## [2.2.0] - 2026-12-26
 

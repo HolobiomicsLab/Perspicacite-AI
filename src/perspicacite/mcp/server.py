@@ -4541,7 +4541,6 @@ async def build_capsule(
         build_capsule as _build,
     )
     from perspicacite.pipeline.capsule_builder import (
-        locate_cached_pdf,
         resolve_paper_from_metadata,
         row_of_paper,
     )
@@ -4554,10 +4553,8 @@ async def build_capsule(
     if row is None:
         return {"error": f"paper '{paper_id}' not found in KB '{kb_name}'"}
     paper = resolve_paper_from_metadata(row)
-    pdf_path = locate_cached_pdf(row)
     return await _build(
         paper=paper,
-        pdf_path=pdf_path,
         kb_name=kb_name,
         app_state=mcp_state,
         force=force,
@@ -4579,7 +4576,6 @@ async def build_capsules_for_kb(
         build_capsule as _build,
     )
     from perspicacite.pipeline.capsule_builder import (
-        locate_cached_pdf,
         resolve_paper_from_metadata,
     )
 
@@ -4598,11 +4594,9 @@ async def build_capsules_for_kb(
     counts = {"built": 0, "skipped": 0, "errored": 0}
     for row in rows:
         paper = resolve_paper_from_metadata(row)
-        pdf_path = locate_cached_pdf(row)
         try:
             res = await _build(
                 paper=paper,
-                pdf_path=pdf_path,
                 kb_name=kb_name,
                 app_state=mcp_state,
                 force=force,
