@@ -6,8 +6,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from perspicacite.config.credentials import LLM_PROVIDER_CREDENTIALS, mask_config_dict
 from perspicacite.config.credentials import REGISTRY as _CREDENTIALS
-from perspicacite.config.credentials import mask_config_dict
 
 
 class ServerConfig(BaseModel):
@@ -737,6 +737,21 @@ class LLMConfig(BaseModel):
             "summarize_threshold": 20,
         }
     )
+
+    @model_validator(mode="after")
+    def _read_known_names(self) -> "LLMConfig":
+        """Read ``Mistral`` as ``mistral``, unless ``providers`` has an entry with this name."""
+
+        def usual(name: str) -> str:
+            known = name.lower() in LLM_PROVIDER_CREDENTIALS and name not in self.providers
+            return name.lower() if known else name
+
+        if usual(self.default_provider) != self.default_provider:
+            self.default_provider = usual(self.default_provider)
+        for stage, names in self.providers_per_stage.items():
+            one = isinstance(names, str)
+            self.providers_per_stage[stage] = usual(names) if one else [usual(n) for n in names]
+        return self
 
 
 class RAGModeSettings(BaseModel):

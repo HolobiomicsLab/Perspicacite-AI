@@ -58,6 +58,19 @@ class TestAsyncLLMClient:
         client = AsyncLLMClient(LLMConfig(default_provider="mistral", default_timeout_s=300))
         assert client._effective_timeout("mistral") == 300
 
+    def test_a_capital_does_not_hide_the_entry_of_a_provider(self):
+        entry = LLMProviderConfig(timeout=120, max_retries=1)
+        config = LLMConfig(
+            default_provider="Anthropic",
+            providers={"anthropic": entry, "Local": LLMProviderConfig()},
+            providers_per_stage={"routing": "MiniMax", "screening": ["Anthropic", "Local"]},
+        )
+        assert AsyncLLMClient(config)._get_provider_config(config.default_provider) is entry
+        assert config.providers_per_stage == {
+            "routing": "minimax",
+            "screening": ["anthropic", "Local"],
+        }
+
     @pytest.mark.parametrize(
         ("provider", "sent"),
         [("google", "gemini/a"), ("Mistral", "mistral/a"), ("openai", "openai/a")],
