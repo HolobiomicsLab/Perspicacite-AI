@@ -1,6 +1,7 @@
 """Async LLM client using LiteLLM."""
 
 import asyncio
+import math
 import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
@@ -13,7 +14,7 @@ from tenacity import (
     wait_exponential,
 )
 
-from perspicacite.config.credentials import get_credential
+from perspicacite.config.credentials import LLM_PROVIDER_CREDENTIALS, get_credential
 from perspicacite.config.schema import LLMConfig, LLMProviderConfig
 from perspicacite.llm.cache import LLMResponseCache, build_cache_key
 from perspicacite.logging import get_logger, install_redaction_filter
@@ -224,6 +225,17 @@ def _is_deterministic_fail(exc: BaseException) -> bool:
 def _should_retry_llm(exc: BaseException) -> bool:
     """Retry transient provider errors, never task cancellation."""
     return isinstance(exc, Exception) and not _is_deterministic_fail(exc)
+
+
+# Models that set their temperature themselves, learned from their refusal. LiteLLM does
+# not know all of them. Kept for the process, since the LLM proxy makes a client per request.
+_SET_THEIR_TEMPERATURE: set[str] = set()
+
+
+def _refuses_temperature(exc: BaseException) -> bool:
+    """Tell whether a provider refused the request because of its temperature."""
+    refused = type(exc).__name__ in ("BadRequestError", "UnsupportedParamsError")
+    return refused and "temperature" in str(exc).lower()
 
 
 def _stop_after_configured_attempts(retry_state: Any) -> bool:
@@ -605,17 +617,49 @@ class AsyncLLMClient:
             install_redaction_filter()
         return self._litellm
 
+    async def _acompletion(self, **request: Any) -> Any:
+        """Call LiteLLM with the key of the provider, and without a temperature if it refuses one.
+
+        A usual temperature refused, from 0 to 1, means that the model sets it itself. A
+        higher one can be a mistake of the caller, who gets the error.
+        """
+        litellm, model = self._get_litellm(), request["model"]
+        credential = LLM_PROVIDER_CREDENTIALS.get(model.split("/")[0])
+        if credential and not request.get("api_key"):
+            request["api_key"] = get_credential(credential)
+        if model in _SET_THEIR_TEMPERATURE:
+            request.pop("temperature", None)
+        temperature = request.get("temperature")
+        try:
+            return await litellm.acompletion(**request)
+        except Exception as exc:
+            if temperature is None or not 0 <= temperature <= 1 or not _refuses_temperature(exc):
+                raise
+        logger.info("llm_temperature_refused", model=model, temperature=temperature)
+        request.pop("temperature")
+        response = await litellm.acompletion(**request)
+        if temperature > 0:  # some models refuse only 0
+            _SET_THEIR_TEMPERATURE.add(model)
+        return response
+
     def _get_provider_config(self, provider: str) -> LLMProviderConfig:
-        """Get configuration for a provider."""
-        if provider not in self.config.providers:
-            raise ValueError(f"Unknown provider: {provider}")
-        return self.config.providers[provider]
+        """Get configuration for a provider.
+
+        A provider whose key the configuration knows (``keys.mistral``) needs no entry
+        under ``llm.providers``: LiteLLM has its address.
+        """
+        if provider in self.config.providers:
+            return self.config.providers[provider]
+        if provider.lower() in LLM_PROVIDER_CREDENTIALS:
+            return LLMProviderConfig(timeout=math.ceil(self.config.default_timeout_s))
+        raise ValueError(f"Unknown provider: {provider}")
 
     def _build_model_string(self, provider: str, model: str) -> str:
         """Build the model string for LiteLLM (e.g., 'anthropic/claude-3-5-sonnet')."""
         # LiteLLM format: provider/model
         # For Minimax, the actual API call uses minimax/{model} format directly
-        return f"{provider}/{model}"
+        # LiteLLM names a provider as its key is named: "google" is "gemini".
+        return f"{LLM_PROVIDER_CREDENTIALS.get(provider.lower(), provider)}/{model}"
 
     def _provider_extra_params(self, provider: str) -> dict[str, Any]:
         """Provider-specific kwargs merged into the LiteLLM completion call.
@@ -900,7 +944,7 @@ class AsyncLLMClient:
             completion_kwargs.update(kwargs)
 
             t0 = time.monotonic()
-            response = await litellm.acompletion(**completion_kwargs)
+            response = await self._acompletion(**completion_kwargs)
             latency_ms = (time.monotonic() - t0) * 1000.0
 
             content = response.choices[0].message.content
@@ -1114,7 +1158,7 @@ class AsyncLLMClient:
             completion_kwargs.update(kwargs)
 
             t0 = time.monotonic()
-            response = await litellm.acompletion(**completion_kwargs)
+            response = await self._acompletion(**completion_kwargs)
 
             accum2: list[str] = []
             stream_usage: dict[str, int] = {"prompt_tokens": 0, "completion_tokens": 0}

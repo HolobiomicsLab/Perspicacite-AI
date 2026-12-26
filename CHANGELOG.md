@@ -160,6 +160,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ignored.
 - `get_relevant_passages` and `search_by_passage` failed on every call that named several knowledge
   bases.
+- A key is enough to use Mistral, Gemini, OpenRouter or Hugging Face as `llm.default_provider`, and
+  `llm.default_timeout_s` applies to them. The server started, then every question failed with
+  "Unknown provider".
+- A model that sets its temperature itself, such as Mistral 5, is asked again without one, then
+  always without one. Every question failed with an error 400.
 - A knowledge base made with another embedding model than the server's can be read again: these two
   tools, `search_fused_passages`, `search_knowledge_base` over several knowledge bases, and the
   reports of every mode embed the question with the model of the knowledge base. They failed with a
