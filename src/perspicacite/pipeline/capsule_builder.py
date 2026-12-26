@@ -364,14 +364,14 @@ def _is_complete(cap: Path, min_version: str) -> bool:
     try:
         version = json.loads((cap / "metadata.json").read_text()).get("capsule_version", "0.0")
         return version >= min_version and blocks.stat().st_size > 0
-    except (OSError, ValueError):
+    except (OSError, ValueError, AttributeError, TypeError):  # absent, damaged or of another shape
         return False
 
 
 def _pdf_of(paper: Paper, chunks: list[DocumentChunk], config: Any) -> Path | None:
     """Return the PDF of a paper: the local file it was added from, or its cached download."""
     files = (Path(chunk.metadata.source_file_path or "") for chunk in chunks)
-    local = next((file for file in files if file.suffix.lower() == ".pdf"), None)
+    local = next((file for file in files if file.suffix.lower() == ".pdf" and file.exists()), None)
     if local or not paper.doi:
         return local
     return cached_pdf_path(paper.doi, config.pdf_download.cache_dir)
@@ -408,28 +408,26 @@ async def _link_to_kb(paper: Paper, cap: Path, kb_name: str, app_state: Any) -> 
         )
     figures = _read_list(cap / "figures" / "index.json")
     resources = _read_list(cap / "resources.json")
-    marked = []
+    changed = []
     for chunk in chunks:
-        marks = {
-            "figure_refs": _figures_mentioned(chunk.text, figures),
-            "resource_refs": resolve_resource_refs(chunk.text, resources),
-        }
-        if any(marks.values()):
-            chunk.metadata = chunk.metadata.model_copy(update=marks)
-            marked.append(chunk)
-    if marked:
+        former = chunk.metadata
+        chunk.metadata = former.model_copy(
+            update={
+                "figure_refs": _figures_mentioned(chunk.text, figures),
+                "resource_refs": resolve_resource_refs(chunk.text, resources),
+            }
+        )
+        if chunk.metadata != former:
+            changed.append(chunk)
+    if changed:
         kb = await app_state.session_store.get_kb_metadata(kb_name)
-        await app_state.vector_store.update_metadata(kb.collection_name, marked)
-    return len(marked)
+        await app_state.vector_store.update_metadata(kb.collection_name, changed)
+    return sum(bool(c.metadata.figure_refs or c.metadata.resource_refs) for c in chunks)
 
 
 def _read_list(path: Path) -> list[dict]:
-    """Return the records of a file of the capsule, or none when it cannot be read."""
-    try:
-        records = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return []
-    return records if isinstance(records, list) else []
+    """Return the records of a file of the capsule, which may be absent."""
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
 
 
 async def _write_supplementary_manifest(cap: Path, *, paper: Paper) -> int:

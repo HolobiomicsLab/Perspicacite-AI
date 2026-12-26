@@ -158,6 +158,29 @@ async def test_an_empty_capsule_is_built_again_and_a_full_one_is_kept(app: Any) 
     assert (third["status"], third["chunks"]) == ("skipped", 1)
 
 
+async def test_a_capsule_built_again_takes_away_the_marks_that_no_longer_hold(
+    app: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _add(app, full_text=TEXT)
+    paper = Paper(id=DOI, doi=DOI, title="T")
+    store_pdf(DOI, b"%PDF-1.4" + b"0" * 20_000, app.config.pdf_download.cache_dir, source="test")
+    await build_capsule(paper=paper, kb_name="kb", app_state=app)
+    monkeypatch.setattr(capsule_builder, "extract_figures", lambda path: [])
+    await build_capsule(paper=paper, kb_name="kb", app_state=app, force=True)
+    (text,) = [chunk for chunk in await _chunks(app) if chunk.id.endswith("_chunk_0")]
+    assert (text.metadata.figure_refs, text.metadata.resource_refs) == ([], ["github:lab/code"])
+
+
+async def test_a_damaged_capsule_is_built_again(app: Any) -> None:
+    capsule = app.config.capsule.root / "10.1__x"
+    (capsule / "text").mkdir(parents=True)
+    (capsule / "text" / "blocks.jsonl").write_text("{}")
+    paper = Paper(id=DOI, doi=DOI, title="T", full_text=TEXT)
+    for damaged in ("[]", '{"capsule_version": null}', "not json"):
+        (capsule / "metadata.json").write_text(damaged)
+        assert (await build_capsule(paper=paper, kb_name="kb", app_state=app))["status"] == "built"
+
+
 async def test_the_local_file_of_a_paper_is_its_pdf(
     app: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

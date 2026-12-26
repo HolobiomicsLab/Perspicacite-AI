@@ -967,9 +967,11 @@ class ChromaVectorStore:
 
     async def update_metadata(self, collection: str, chunks: list[DocumentChunk]) -> None:
         """Write the metadata of chunks that a collection holds. Text and vectors stay."""
+        # Chroma keeps a key that is not given: an empty list has to be written.
+        empty = {f"{field}_json": "[]" for field in _LIST_FIELDS}
         self.client.get_collection(name=collection).update(
             ids=[chunk.id for chunk in chunks],
-            metadatas=[_chunk_to_metadata(chunk.metadata) for chunk in chunks],
+            metadatas=[{**empty, **_chunk_to_metadata(chunk.metadata)} for chunk in chunks],
         )
 
     async def delete_documents(self, collection: str, ids: list[str]) -> int:
@@ -1097,6 +1099,9 @@ def _compose_embedding_text(
     return "\n\n".join(blocks)
 
 
+_LIST_FIELDS = ("heading_path", "figure_refs", "table_refs", "resource_refs", "imports")
+
+
 def _chunk_to_metadata(metadata: ChunkMetadata) -> dict[str, Any]:
     """Convert ChunkMetadata to Chroma metadata dict.
 
@@ -1136,7 +1141,7 @@ def _chunk_to_metadata(metadata: ChunkMetadata) -> dict[str, Any]:
 
     # List fields -> JSON string ("[]" omitted)
     import json as _json
-    for field in ("heading_path", "figure_refs", "table_refs", "resource_refs", "imports"):
+    for field in _LIST_FIELDS:
         val = getattr(metadata, field, None)
         if val:
             result[f"{field}_json"] = _json.dumps(list(val))
