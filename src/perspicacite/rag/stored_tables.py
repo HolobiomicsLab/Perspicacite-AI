@@ -20,6 +20,8 @@ HEADING_ROWS = 3
 CAPTION_CHARS = 1500
 # A longer text before the first cell of a row is a paragraph: another table begins.
 SHORT_WORDS = 40
+# How far the brackets of a formula are looked for, on each side of "||".
+FORMULA_CHARS = 200
 
 _ROW_END = re.compile(r"(?<!\S)\|\|(?!\S)")
 _CELL_END = re.compile(r"(?<!\S)\|(?!\S)")
@@ -31,6 +33,8 @@ _LABEL = re.compile(
 )
 _MENTION = re.compile(r"\b(?:and|as|by|from|in|of|on|see|the|to|with) $", re.IGNORECASE)
 _SENTENCE_END = re.compile(r"[.!?] ")
+# "p ( i | j )" holds a bar that separates no cells.
+_BRACKETS = re.compile(r"\([^()]*\)|\[[^\[\]]*\]")
 # A number, with a sign or a bound before it (the last three are a minus, a dash and a hyphen).
 _VALUE = re.compile(r"\s*[<>≤≥~±+\u2212\u2013-]?\s*\d")
 
@@ -52,10 +56,12 @@ def find_tables(text: str) -> list[Table]:
 
     A row belongs to the table of the row before, unless a caption or a paragraph comes
     between them. Nothing tells a heading from a value: see :func:`_holds_headings`.
+    A formula can hold the same marks, as in "KL ( p || q )". It is no table: the mark
+    stands inside brackets, or no row below the headings has two cells.
     """
     tables: list[Table] = []
     headings: list[str] = []
-    marks = [*_ROW_END.finditer(text)]
+    marks = [mark for mark in _ROW_END.finditer(text) if not _in_brackets(text, *mark.span())]
     begins = [0, *(mark.end() for mark in marks)]
     rows = [text[begin : mark.start()] for begin, mark in zip(begins, marks, strict=False)]
     for begin, end, row, below in zip(begins, begins[1:], rows, [*rows[1:], ""], strict=False):
@@ -69,7 +75,12 @@ def find_tables(text: str) -> list[Table]:
             headings.append(row)
         else:
             tables[-1].rows.append((begin, end))
-    return [table for table in tables if table.rows]
+    return [
+        table
+        for table in tables
+        if any(_CELL_END.search(_BRACKETS.sub(" ", text[slice(*row)])) for row in table.rows)
+        or (table.rows and _caption(text[slice(*table.head)]) is not None)
+    ]
 
 
 def table_at(position: int, tables: list[Table]) -> Table | None:
@@ -104,6 +115,31 @@ def context_of(begin: int, text: str, tables: list[Table]) -> list[Span]:
     for covered in range(column):
         groups += [row for row in above if covered in _filled(text, row)][-1:]
     return [table.head, *sorted(set(groups))]
+
+
+def _in_brackets(text: str, begin: int, end: int) -> bool:
+    """Tell whether a bracket opens before a part of the text and closes after it.
+
+    A bracket left open in a cell does not hide the end of its row: no bar comes between
+    the bracket of a formula and its "||", except inside other brackets.
+    """
+    before, after = text[max(0, begin - FORMULA_CHARS) : begin], text[end : end + FORMULA_CHARS]
+    return _alone("([{", ")]}", before[::-1]) and _alone(")]}", "([{", after)
+
+
+def _alone(brackets: str, others: str, text: str) -> bool:
+    """Tell whether one of the ``brackets`` is met before the one of ``others`` that pairs it."""
+    waiting = 0
+    for char in text:
+        if char in others:
+            waiting += 1
+        elif char in brackets:
+            if not waiting:
+                return True
+            waiting -= 1
+        elif char == "|" and not waiting:
+            return False
+    return False
 
 
 def _cells(row: str) -> list[str]:

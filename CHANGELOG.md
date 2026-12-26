@@ -156,6 +156,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   knowledge bases that are searched.
 - With several knowledge bases, `basic` reads a paper in the one that holds most of its text. It
   could read the abstract kept in one and miss the full text kept in another.
+- A formula such as `KL ( p || q )` or `[ a || b ]` is no longer read as the rows of a table. Less of
+  the paper was read around it.
 - `get_relevant_passages(paper_doi=...)` searches that paper only. The argument was accepted and
   ignored.
 - `get_relevant_passages` and `search_by_passage` failed on every call that named several knowledge
