@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The local embedding models read each chunk whole. They read its first 256 tokens only, about a
+  fifth of it, so what a paper says further on did not help to find it. A knowledge base made with
+  such a model must be created again to benefit.
+- With a local model, a text without words no longer shifts the vectors of the texts that follow.
+- `knowledge_base.embedding_timeout_s` holds for each batch of a local model, so a long document is
+  no longer refused.
+
 ## [2.2.0] - 2026-12-26
 
 The question modes and the passage tools read what answers the question, wherever it stands in a
