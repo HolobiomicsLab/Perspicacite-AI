@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The text of PDFs is read with PDFium, in 0.1 s instead of 2.8 s for a typical paper. The server
+  answers other requests in the meantime. Papers already in a knowledge base keep their text: create
+  it again to read them anew.
+
 ### Fixed
 
 - Papers, files and web pages added to a knowledge base get the vectors of the embedding model it
@@ -48,6 +54,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   figures of the PDF. They were empty, because neither the text nor the PDF was given to them.
   `build-capsules` completes the empty ones.
 - A capsule of several sections can be added with `ingest-local`. It failed for the same reason.
+- The text of PDFs is closer to what the pages show. Words cut at the end of a line are joined,
+  names such as PubChem stay whole, accented letters are kept and line numbers are left out. A sign
+  that cannot be read shows as `�`.
+- A PDF whose fonts do not say which characters they draw no longer gives a paper made of random
+  letters. The abstract is used instead.
+- A web page that a publisher served in place of a PDF no longer stays in the cache as the PDF of
+  the paper, and a damaged PDF no longer hides the abstract.
 
 ## [2.2.0] - 2026-12-26
 
