@@ -1,103 +1,112 @@
-"""Collect ``FigureRef`` records from retrieved chunks.
+"""The figures shown with an answer: their label, their legend and where their image is.
 
-Sub-project C (2026-05-15 design). Walks the retrieved chunks, harvests
-the ``figure_refs`` ids from each chunk's metadata, dedups by figure id,
-and (best-effort) loads captions / labels from the originating paper's
-capsule ``figures/index.json`` when available.
-
-Image thumbnails (``thumbnail_b64``) are NOT loaded here — that's a heavier
-operation; v1 only surfaces the references. The web UI uses the existing
-capsule resource path to render thumbnails on demand.
+They come from the capsules of the papers. Which ones a text mentions is known from its words ("Fig.
+2a"), so this also serves the papers of a knowledge base built before their capsules.
 """
-from __future__ import annotations
 
 import base64
-import json
-from collections.abc import Iterable
+import re
+from collections.abc import Iterable, Iterator
 from pathlib import Path
+from typing import Any
+from urllib.parse import quote
 
-from perspicacite.logging import get_logger
 from perspicacite.models.documents import DocumentChunk
-from perspicacite.models.rag import FigureRef
-
-logger = get_logger("perspicacite.rag.figure_refs")
+from perspicacite.models.rag import FigureRef, StreamEvent
+from perspicacite.pipeline.parsers.figures import figure_label, figure_labels_in
+from perspicacite.rag.multimodal import (
+    capsule_dir_for_paper_id,
+    figure_id_for,
+    load_capsule_figures,
+)
+from perspicacite.rag.reading import text_to_read
 
 _THUMBNAIL_MAX_BYTES = 200_000
+_WORD = re.compile(r"[^\W\d_]{4,}")
 
 
-def _load_thumbnail_b64(capsule_root, paper_id: str, fig_id: str):
-    """Return base64-encoded PNG bytes from ``<capsule_root>/<paper_id>/figures/<fig_id>.png``, or None."""
-    if not capsule_root or not paper_id or not fig_id:
-        return None
-    candidate = Path(capsule_root) / paper_id / "figures" / f"{fig_id}.png"
-    try:
-        if not candidate.exists():
-            return None
-        data = candidate.read_bytes()
-    except OSError:
-        return None
-    if len(data) > _THUMBNAIL_MAX_BYTES:
-        return None
-    return base64.b64encode(data).decode("ascii")
+def _figure_ref(paper_id: str, record: dict[str, Any]) -> FigureRef:
+    figure_id, caption = figure_id_for(record), record.get("caption") or ""
+    number = record.get("figure_number")
+    return FigureRef(
+        id=figure_id,
+        paper_id=paper_id,
+        label=figure_label(caption) or (f"Figure {number}" if number else None),
+        caption=caption or None,
+        page=record.get("page"),
+        image_url=f"/api/capsule/{quote(paper_id, safe='')}/figure/{figure_id}",
+    )
 
 
-def _capsule_dir_for_paper_id(paper_id: str, *, capsule_root: Path) -> Path:
-    safe = paper_id.replace(":", "_").replace("/", "__")
-    return capsule_root / safe
-
-
-def _load_caption_for_figure(
-    paper_id: str, figure_id: str, *, capsule_root: Path
-) -> tuple[str | None, str | None]:
-    """Best-effort caption + label lookup. Returns (label, caption); both
-    may be None when the capsule index isn't reachable."""
-    cap_dir = _capsule_dir_for_paper_id(paper_id, capsule_root=capsule_root)
-    index_path = cap_dir / "figures" / "index.json"
-    if not index_path.exists():
-        return (None, None)
-    try:
-        records = json.loads(index_path.read_text("utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return (None, None)
-    if not isinstance(records, list):
-        return (None, None)
-    for rec in records:
-        page = rec.get("page", 0)
-        idx = rec.get("index", 0)
-        rec_id = f"pdf_p{page}_i{idx}"
-        if rec_id != figure_id:
-            continue
-        fn = rec.get("figure_number") or ""
-        sub = rec.get("subcomponent_label") or ""
-        label = f"Figure {fn}{sub}".strip() if fn else None
-        caption = rec.get("caption")
-        return (label, caption)
-    return (None, None)
-
-
-def collect_figure_refs(
-    chunks: Iterable[DocumentChunk],
-    *,
-    capsule_root: Path,
+def figures_to_show(
+    question: str, papers: list[dict[str, Any]], *, max_chars: int, capsule_root: Path, limit: int
 ) -> list[FigureRef]:
-    """Project figure_refs across chunks into a deduped FigureRef list."""
-    seen: set[str] = set()
-    out: list[FigureRef] = []
-    for c in chunks:
-        md = c.metadata
-        fids = getattr(md, "figure_refs", None) or []
-        for fid in fids:
-            if fid in seen:
+    """Return the figures mentioned in the texts that an answer was written from.
+
+    ``papers`` are the results of a search, best first, and ``max_chars`` what was read of each. The
+    figures whose legends share most words with the question come first.
+    """
+    figures = []
+    for paper in papers:
+        paper_id = paper.get("paper_id") or ""
+        records = load_capsule_figures(
+            capsule_dir_for_paper_id(paper_id, capsule_root=capsule_root)
+        )
+        known = {ref.label: ref for ref in (_figure_ref(paper_id, record) for record in records)}
+        if known:
+            mentioned = figure_labels_in(text_to_read(paper, max_chars))
+            title = paper.get("title")
+            figures += [
+                known[label].model_copy(update={"paper_title": title})
+                for label in mentioned
+                if label in known
+            ]
+    asked = set(_WORD.findall(question.lower()))
+    figures.sort(key=lambda ref: -len(asked & set(_WORD.findall((ref.caption or "").lower()))))
+    return figures[:limit]
+
+
+def figure_events(
+    question: str, papers: list[dict[str, Any]], *, max_chars: int, config: Any
+) -> Iterator[StreamEvent]:
+    """Yield the events that show the figures of an answer, unless ``multimodal`` is off."""
+    options = getattr(config, "multimodal", None)
+    if options is None or not options.enabled or options.mode == "off":
+        return
+    for ref in figures_to_show(
+        question,
+        papers,
+        max_chars=max_chars,
+        capsule_root=Path(config.capsule.root),
+        limit=options.max_images,
+    ):
+        yield StreamEvent.figure_ref(ref.model_dump(exclude_none=True))
+
+
+def _load_thumbnail_b64(image: Path) -> str | None:
+    if not image.is_file() or image.stat().st_size > _THUMBNAIL_MAX_BYTES:
+        return None
+    return base64.b64encode(image.read_bytes()).decode("ascii")
+
+
+def collect_figure_refs(chunks: Iterable[DocumentChunk], *, capsule_root: Path) -> list[FigureRef]:
+    """Return the figures that the chunks are marked with, each once, with their image."""
+    found: dict[tuple[str, str], FigureRef] = {}
+    for chunk in chunks:
+        paper_id = chunk.metadata.paper_id
+        for figure_id in chunk.metadata.figure_refs:
+            if (paper_id, figure_id) in found:
                 continue
-            seen.add(fid)
-            label, caption = _load_caption_for_figure(
-                md.paper_id, fid, capsule_root=capsule_root,
+            capsule = capsule_dir_for_paper_id(paper_id, capsule_root=capsule_root)
+            records = {figure_id_for(record): record for record in load_capsule_figures(capsule)}
+            record = records.get(figure_id, {})
+            ref = (
+                _figure_ref(paper_id, record)
+                if record
+                else FigureRef(id=figure_id, paper_id=paper_id)
             )
-            out.append(FigureRef(
-                id=fid,
-                paper_id=md.paper_id,
-                label=label,
-                caption=caption,
-                thumbnail_b64=_load_thumbnail_b64(capsule_root, md.paper_id, fid),
-            ))
-    return out
+            image = capsule / "figures" / (record.get("filename") or f"{figure_id}.png")
+            found[paper_id, figure_id] = ref.model_copy(
+                update={"thumbnail_b64": _load_thumbnail_b64(image)}
+            )
+    return list(found.values())

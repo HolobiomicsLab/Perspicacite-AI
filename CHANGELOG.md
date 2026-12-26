@@ -11,12 +11,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The figures of a PDF are cut out of its pages whole, with their axes, panels and legend. PyMuPDF,
+  which was never installed, is no longer needed. In the web page, the simple and advanced modes
+  show under the answer the figures that the passages read mention.
 - The text of PDFs is read with PDFium, in 0.1 s instead of 2.8 s for a typical paper. The server
   answers other requests in the meantime. Papers already in a knowledge base keep their text: create
   it again to read them anew.
 
 ### Fixed
 
+- A passage is linked to the figure it mentions when it names a panel ("Fig. 2a"), several figures
+  ("Figs. 3 and 4"), a supplementary figure or a scheme. "Supplementary Fig. 2" was linked to
+  Figure 2 of the paper.
+- The addresses of the figures of a capsule (`/api/capsule/…/figures` and `/figure/…`) work. The
+  server answered with an error 500.
+- `multimodal.vision_allowlist` is obeyed. The list was fixed in the code.
 - Papers, files and web pages added to a knowledge base get the vectors of the embedding model it
   was indexed with. They got those of the server's current model. When the sizes differed the
   addition failed; when they were equal, as for `all-MiniLM-L6-v2` and `all-MiniLM-L12-v2`, the two

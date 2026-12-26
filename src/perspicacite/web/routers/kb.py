@@ -29,6 +29,7 @@ from perspicacite.models.kb import (
     chroma_collection_name_for_kb,
 )
 from perspicacite.rag.kb_compat import open_kb_to_add
+from perspicacite.rag.multimodal import capsule_dir_for_paper_id, figure_id_for
 from perspicacite.web.state import app_state
 
 logger = logging.getLogger(__name__)
@@ -2053,44 +2054,33 @@ async def fetch_paper_resources_async(name: str, paper_id: str, body: dict | Non
 # ---------------------------------------------------------------------------
 
 
-@router.get("/api/capsule/{paper_id:path}/figures")
-async def list_capsule_figures(paper_id: str, request: Request):
-    """Return the parsed figures/index.json for the matching capsule."""
-    cfg = request.app.state.app_state.config
-    safe = paper_id.replace(":", "_").replace("/", "__")
-    idx = cfg.capsule.root / safe / "figures" / "index.json"
-    if not idx.is_file():
+def _capsule_figures(paper_id: str) -> tuple[Path, list[dict[str, Any]]]:
+    """Return the folder of the figures of a paper, and what ``index.json`` says of them."""
+    capsule = capsule_dir_for_paper_id(paper_id, capsule_root=app_state.config.capsule.root)
+    folder = capsule / "figures"
+    index = folder / "index.json"
+    if not index.is_file():
         raise HTTPException(status_code=404, detail="capsule not found")
     try:
-        return JSONResponse(json.loads(idx.read_text(encoding="utf-8")))
+        return folder, json.loads(index.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@router.get("/api/capsule/{paper_id:path}/figures")
+async def list_capsule_figures(paper_id: str):
+    """Return the parsed figures/index.json for the matching capsule."""
+    return JSONResponse(_capsule_figures(paper_id)[1])
 
 
 @router.get("/api/capsule/{paper_id:path}/figure/{fig_id}")
-async def get_capsule_figure(paper_id: str, fig_id: str, request: Request):
+async def get_capsule_figure(paper_id: str, fig_id: str):
     """Serve PNG bytes for a single figure inside a capsule."""
-    cfg = request.app.state.app_state.config
-    safe = paper_id.replace(":", "_").replace("/", "__")
-    cap = cfg.capsule.root / safe
-    idx = cap / "figures" / "index.json"
-    if not idx.is_file():
-        raise HTTPException(status_code=404, detail="capsule not found")
-    try:
-        records = json.loads(idx.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
-    match = next(
-        (
-            r
-            for r in records
-            if f"pdf_p{r.get('page', 0)}_i{r.get('index', 0)}" == fig_id
-        ),
-        None,
-    )
+    folder, records = _capsule_figures(paper_id)
+    match = next((record for record in records if figure_id_for(record) == fig_id), None)
     if not match:
         raise HTTPException(status_code=404, detail="figure not found")
-    path = cap / "figures" / match["filename"]
+    path = folder / match["filename"]
     if not path.is_file():
         raise HTTPException(status_code=404, detail="figure file missing")
     return FileResponse(path, media_type="image/png")

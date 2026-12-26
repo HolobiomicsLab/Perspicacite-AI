@@ -29,7 +29,7 @@ Every setting Perspicacité reads from `config.yml`, generated from the pydantic
 | `local_docs` | section | — | Server-side local-document ingestion configuration. See [`local_docs`](#local_docs). |
 | `capsule` | section | — | Per-paper capsule storage and build behaviour. See [`capsule`](#capsule). |
 | `retraction_watch` | section | — | Warning on retracted sources, from a local copy of the public Retraction Watch list. See [`retraction_watch`](#retraction_watch). |
-| `multimodal` | section | — | Multimodal RAG: figures-in-prompt + inline thumbnails in answers. See [`multimodal`](#multimodal). |
+| `multimodal` | section | — | Figures shown with the answers, and sent to the models that read images. See [`multimodal`](#multimodal). |
 | `external_resources` | section | — | V1 mining + V2 fetch-on-demand for paper-referenced external resources. See [`external_resources`](#external_resources). |
 | `copyright_filter` | section | — | Runtime check on synthesis output to catch verbatim copies of source-paper text. Defense-in-depth on top of the safeguard prompt that already nudges the LLM to paraphrase. See [`copyright_filter`](#copyright_filter). |
 | `search` | section | — | Search provider routing configuration. See [`search`](#search). |
@@ -106,7 +106,7 @@ Knowledge base defaults.
 | `orcid_cache_path` | path | `"data/orcid_cache.db"` | SQLite cache for name→ORCID resolutions. Covered by the data/*.db .gitignore rule. |
 | `orcid_cache_ttl_days` | int (≥ 0) | `30` | Days before a cached resolution expires. 0 = forever. |
 | `orcid_confidence_threshold` | float (≥ 0.0, ≤ 1.0) | `0.2` | Minimum (top1 - top2) / top1 spread between the best and second-best OpenAlex candidates. Below this, resolution returns None (ambiguous). |
-| `visual_extraction_enabled` | bool | `false` | When True, run MultimodalPDFExtractor on each ingested PDF to produce figure / table / formula chunks. Default off. |
+| `visual_extraction_enabled` | bool | `false` | Reserved for the reading of page images by a model (MultimodalPDFExtractor). No import runs it yet. |
 | `visual_extraction_model` | str | `"claude-sonnet-4-5"` | Vision-capable model used for extraction. |
 | `visual_extraction_provider` | str | `"anthropic"` | Provider for the extraction model. Must support image content blocks (anthropic, openai, gemini, ...). |
 | `visual_extraction_dpi` | int (≥ 72, ≤ 300) | `150` | Page render DPI. Higher = clearer image, more tokens. 150 is a good default for typical scientific PDFs. |
@@ -494,7 +494,7 @@ Warning on retracted sources, from a local copy of the public Retraction Watch l
 
 ## `multimodal`
 
-Multimodal RAG: figures-in-prompt + inline thumbnails in answers.
+Figures shown with the answers, and sent to the models that read images.
 
 | Field | Type | Default | Description |
 |---|---|---|---|

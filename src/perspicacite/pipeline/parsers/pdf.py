@@ -22,7 +22,7 @@ if TYPE_CHECKING:
 logger = get_logger("perspicacite.pipeline.parsers.pdf")
 
 # PDFium must not be called from two threads at the same time.
-_PDFIUM = threading.Lock()
+PDFIUM = threading.Lock()
 
 # PDFium writes this character in place of the hyphen and the line break that cut a word.
 _CUT = "\ufffe"
@@ -149,7 +149,7 @@ def _read_pages(source: str | Path | bytes) -> list[str]:
     """Return the text of each page of a PDF, given as a path or as its bytes."""
     import pypdfium2
 
-    with _PDFIUM:
+    with PDFIUM:
         pdf = pypdfium2.PdfDocument(source)
         try:
             return [_page_text(page) for page in pdf]
@@ -157,14 +157,18 @@ def _read_pages(source: str | Path | bytes) -> list[str]:
             pdf.close()
 
 
+def with_readable_signs(text: str) -> str:
+    """Translate the codes of the Symbol font. Other codes show as such: "�0.5", not "0.5"."""
+    return _UNKNOWN_SIGN.sub("\ufffd", text.translate(_SYMBOLS))
+
+
 def _page_text(page: Any) -> str:
-    """Return the text of a page. A sign that cannot be read shows as such: "�0.5", not "0.5"."""
     reader = page.get_textpage()
     try:
         text = reader.get_text_range()
     finally:
         reader.close()
-    return _UNKNOWN_SIGN.sub("\ufffd", text.replace("\r\n", "\n").translate(_SYMBOLS)).strip()
+    return with_readable_signs(text.replace("\r\n", "\n")).strip()
 
 
 @dataclass
@@ -190,7 +194,7 @@ class PDFParser:
     def _page_count(self, source: str | Path | bytes) -> int:
         import pypdfium2
 
-        with _PDFIUM:
+        with PDFIUM:
             pdf = pypdfium2.PdfDocument(source)
             try:
                 return len(pdf)

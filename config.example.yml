@@ -474,12 +474,12 @@ capsule:
   min_version: "0.1"
 
 # =============================================================================
-# Multimodal RAG (Cycle B): figures-in-prompt + inline thumbnails in answers
+# Figures with the answers
 # =============================================================================
 multimodal:
-  enabled: true              # Pull figure_refs from retrieved chunks into the LLM call
-  max_images: 6              # Cap on images sent per LLM call
-  vision_allowlist:          # Prefix-match against the model string (provider/model)
+  enabled: true              # Show the figures that the passages mention
+  max_images: 6              # Most figures for one answer
+  vision_allowlist:          # Models that also receive the images, by the start of their name
     - "anthropic/claude-"
     - "claude-"
     - "openai/gpt-4o"

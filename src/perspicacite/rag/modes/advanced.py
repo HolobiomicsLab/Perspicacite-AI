@@ -26,7 +26,7 @@ from perspicacite.provenance.context import get_collector
 from perspicacite.rag.citation_links import CitationLinks
 from perspicacite.rag.code_excerpts import collect_code_excerpts
 from perspicacite.rag.conversation_helpers import compute_retrieval_query, format_conversation_block
-from perspicacite.rag.figure_refs import collect_figure_refs
+from perspicacite.rag.figure_refs import collect_figure_refs, figure_events
 from perspicacite.rag.modes.base import BaseRAGMode
 from perspicacite.rag.telemetry import emit_phase
 from perspicacite.rag.multimodal import wrap_messages_for_chunks
@@ -994,6 +994,10 @@ Sources:
         if sources:
             references = format_references(sources)
             yield StreamEvent.content("\n\n" + references)
+        for event in figure_events(
+            request.query, paper_results, max_chars=ANSWER_PAPER_CONTEXT_CHARS, config=self.config
+        ):
+            yield event
 
         emit_phase(_phase_sink, phase="synthesize", state="done")
         yield StreamEvent.metadata(truncated=answer_truncated)
