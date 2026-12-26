@@ -52,7 +52,7 @@ from perspicacite.pipeline.asb.collection_ingest import (
     ingest_asb_skill_collection,
 )
 from perspicacite.pipeline.asb.edam_filter import edam_pre_filter
-from perspicacite.rag.kb_compat import provider_for_kb
+from perspicacite.rag.kb_compat import open_kb_to_add, provider_for_kb
 from perspicacite.rag.paper_metadata_codec import decode_paper_metadata_json
 
 logger = get_logger("perspicacite.mcp.server")
@@ -2067,11 +2067,8 @@ async def add_papers_to_kb(
     try:
         import hashlib
 
-        from perspicacite.models.kb import chroma_collection_name_for_kb
         from perspicacite.models.papers import Author, Paper, PaperSource
-        from perspicacite.rag.dynamic_kb import DynamicKnowledgeBase, KnowledgeBaseConfig
 
-        collection_name = chroma_collection_name_for_kb(kb_name)
         kb_meta = await state.session_store.get_kb_metadata(kb_name)
         if not kb_meta:
             return _json_error(f"Knowledge base '{kb_name}' not found")
@@ -2184,16 +2181,7 @@ async def add_papers_to_kb(
                         pdf_stats["failed"] += 1
 
         # Add to vector store
-        embedding = provider_for_kb(kb_meta, state.embedding_provider, state.config)
-        dkb_config = KnowledgeBaseConfig(
-            vector_size=embedding.dimension,
-            chunk_size=state.config.knowledge_base.chunk_size,
-            chunk_overlap=state.config.knowledge_base.chunk_overlap,
-            chunking_method=state.config.knowledge_base.chunking_method,
-        )
-        dkb = DynamicKnowledgeBase(state.vector_store, embedding, config=dkb_config)
-        dkb.collection_name = collection_name
-        dkb._initialized = True
+        dkb = open_kb_to_add(state, kb_meta)
 
         chunks_added = await dkb.add_papers(paper_models, include_full_text=True)
 
@@ -3100,7 +3088,6 @@ async def add_dois_to_kb(
         from perspicacite.models.papers import Author, Paper, PaperSource
         from perspicacite.pipeline.download import retrieve_paper_content
         from perspicacite.pipeline.download.article_xml import incomplete_texts
-        from perspicacite.rag.dynamic_kb import DynamicKnowledgeBase
 
         kb_meta = await state.session_store.get_kb_metadata(kb_name)
         if not kb_meta:
@@ -3214,12 +3201,7 @@ async def add_dois_to_kb(
                 }
             )
 
-        dkb = DynamicKnowledgeBase(
-            state.vector_store,
-            provider_for_kb(kb_meta, state.embedding_provider, state.config),
-        )
-        dkb.collection_name = collection_name
-        dkb._initialized = True
+        dkb = open_kb_to_add(state, kb_meta)
 
         chunks_added = await dkb.add_papers(papers_to_add, include_full_text=True)
 
@@ -4222,7 +4204,6 @@ async def add_local_papers_to_kb(
         validate_local_path,
     )
     from perspicacite.models.papers import Author, Paper, PaperSource
-    from perspicacite.rag.dynamic_kb import DynamicKnowledgeBase, KnowledgeBaseConfig
 
     state = _require_state()
     if isinstance(state, str):
@@ -4233,19 +4214,7 @@ async def add_local_papers_to_kb(
     if not kb_meta:
         return _json_error(f"Knowledge base '{kb_name}' not found")
 
-    from perspicacite.models.kb import chroma_collection_name_for_kb
-
-    collection_name = chroma_collection_name_for_kb(kb_name)
-    embedding = provider_for_kb(kb_meta, state.embedding_provider, state.config)
-    dkb_config = KnowledgeBaseConfig(
-        vector_size=embedding.dimension,
-        chunk_size=state.config.knowledge_base.chunk_size,
-        chunk_overlap=state.config.knowledge_base.chunk_overlap,
-        chunking_method=state.config.knowledge_base.chunking_method,
-    )
-    dkb = DynamicKnowledgeBase(state.vector_store, embedding, config=dkb_config)
-    dkb.collection_name = collection_name
-    dkb._initialized = True
+    dkb = open_kb_to_add(state, kb_meta)
 
     results: list[dict] = []
     total_chunks = 0
@@ -4474,16 +4443,10 @@ async def ingest_urls_to_kb(
     if arxiv_dois:
         from perspicacite.models.papers import Author, Paper, PaperSource
         from perspicacite.pipeline.download import retrieve_paper_content
-        from perspicacite.rag.dynamic_kb import DynamicKnowledgeBase
 
         kb_meta = await state.session_store.get_kb_metadata(kb_name)
         if kb_meta is not None:
-            dkb = DynamicKnowledgeBase(
-                vector_store=state.vector_store,
-                embedding_service=provider_for_kb(kb_meta, state.embedding_provider, state.config),
-            )
-            dkb.collection_name = kb_meta.collection_name
-            dkb._initialized = True
+            dkb = open_kb_to_add(state, kb_meta)
             arxiv_papers: list[Paper] = []
             for original_url, doi in arxiv_dois:
                 try:

@@ -37,6 +37,22 @@ def provider_for_kb(kb_meta: Any, default: Any, config: Any = None) -> Any:
     return provider
 
 
+def open_kb_to_add(app: Any, kb_meta: Any) -> Any:
+    """Open a KB to add papers, with its own model and the settings of ``config.yml``.
+
+    ``app`` is the state of the web server or of the MCP server.
+    """
+    from perspicacite.rag.dynamic_kb import open_for_adding
+
+    return open_for_adding(
+        app.vector_store,
+        provider_for_kb(kb_meta, app.embedding_provider, app.config),
+        kb_meta.collection_name,
+        app.config,
+        getattr(app, "llm_client", None),
+    )
+
+
 def apply_embedding_bounds(provider: Any, config: Any) -> None:
     """Give a provider the configured time limit and number of retries."""
     from perspicacite.llm.embeddings import configure_embedding_bounds
