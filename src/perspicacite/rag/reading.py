@@ -227,28 +227,37 @@ def text_to_read(paper: dict[str, Any], max_chars: int) -> str:
     best = paper.get("best_passages")
     if len(full_text) <= max_chars or not best:
         return full_text[:max_chars]
+    tables = find_tables(full_text)
     kept: list[Span] = []
     left = max_chars
     for span in [*_opening(paper), *best]:
         for begin, end in list(_not_kept(span, kept)):
-            stop = min(end, begin + left)
+            # A mark says that the text goes on elsewhere, or that it does not start here.
+            room = left - (len(_CUT) if begin > 1 and not kept else 0)
+            stop, table = min(end, begin + max(room, 0)), None
             if stop < end:
-                stop = _last_stop(full_text, (begin, end), stop)
+                table = table_at(stop, tables)
+                stop = _last_stop(full_text, (begin, end), stop, table)
             if begin < stop:
                 kept.append((begin, stop))
-                left -= stop - begin + len(_CUT)
+                left = room - (stop - begin) - len(_CUT)
+            if table and kept:  # the rows that come next would be read without their headings
+                return _join(full_text, sorted(kept))
     return _join(full_text, sorted(kept))
 
 
-def _last_stop(text: str, span: Span, limit: int) -> int:
+def _last_stop(text: str, span: Span, limit: int, table: Table | None = None) -> int:
     """Return where the last whole sentence or table row ends, or else the last whole word.
 
-    Cut at any character, "42.7" would be read as "42".
+    Cut at any character, "42.7" would be read as "42". Inside a table only a whole row counts.
     """
     begin, end = span
     if text.find(" ", begin, end) < 0:  # a language written without spaces
         return limit
     stops = [found.end() for found in _STOP.finditer(text, begin, limit)]
+    if table:
+        whole = [stop for stop in stops if stop <= table.head[0] or text.endswith(ROW_END, 0, stop)]
+        return whole[-1] if whole else begin
     return stops[-1] if stops else max(begin, text.rfind(" ", begin, limit))
 
 

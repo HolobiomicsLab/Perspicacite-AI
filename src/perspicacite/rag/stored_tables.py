@@ -23,8 +23,12 @@ SHORT_WORDS = 40
 
 _ROW_END = re.compile(r"(?<!\S)\|\|(?!\S)")
 _CELL_END = re.compile(r"(?<!\S)\|(?!\S)")
-# "Table 2" that opens a caption, and not the mention of a table in a sentence.
-_LABEL = re.compile(r"(?<!\S)((?:Table|TABLE|Tableau) [A-Z]{0,2}\d+)[.:]? (?=[^a-z.,;)])")
+# "Table 2", "Table S-1" or "Tab. IV" that opens a caption, and not the mention of a table in a
+# sentence: a capital, a digit or a word like "mRNA" comes next.
+_LABEL = re.compile(
+    r"(?<!\S)((?:Table|TABLE|Tableau|Tab\.)\s?(?:[A-Z]{0,2}[.-]?\d+|[IVX]+)|KEY RESOURCES TABLE)"
+    r"[.:]?\s(?=[^a-z.,;)]|[a-z]{1,2}[A-Z/])"
+)
 _MENTION = re.compile(r"\b(?:and|as|by|from|in|of|on|see|the|to|with) $", re.IGNORECASE)
 _SENTENCE_END = re.compile(r"[.!?] ")
 # A number, with a sign or a bound before it (the last three are a minus, a dash and a hyphen).
@@ -51,20 +55,20 @@ def find_tables(text: str) -> list[Table]:
     """
     tables: list[Table] = []
     headings: list[str] = []
-    begin = 0
-    for mark in _ROW_END.finditer(text):
-        row, end = text[begin : mark.start()], mark.end()
+    marks = [*_ROW_END.finditer(text)]
+    begins = [0, *(mark.end() for mark in marks)]
+    rows = [text[begin : mark.start()] for begin, mark in zip(begins, marks, strict=False)]
+    for begin, end, row, below in zip(begins, begins[1:], rows, [*rows[1:], ""], strict=False):
         caption = _caption(row)
         if not tables or caption is not None or _is_long(_cells(row)[0]):
             opening = _opening_words(row) if caption is None else caption
             tables.append(Table((begin + opening, end), []))
             headings = [row[opening:]]
-        elif not tables[-1].rows and _holds_headings(row, headings):
+        elif not tables[-1].rows and _holds_headings(row, headings, below):
             tables[-1] = Table((tables[-1].head[0], end), [])
             headings.append(row)
         else:
             tables[-1].rows.append((begin, end))
-        begin = end
     return [table for table in tables if table.rows]
 
 
@@ -88,16 +92,17 @@ def context_of(begin: int, text: str, tables: list[Table]) -> list[Span]:
     """Return what must be read before a part of the text that begins inside a table.
 
     This is the head of the table, then the rows above that name a group: the last one of a
-    single cell, and the last one with a name when a cell covers several rows.
+    single cell, and for each empty cell that opens the row, the last one that fills its column.
     """
     table = table_at(begin, tables)
     if table is None or begin <= table.head[0]:
         return []
     above = [row for row in table.rows if row[1] <= begin]
     here = next(row for row in table.rows if row[1] > begin)
-    groups = [row for row in above if len(_cells(text[slice(*row)])) == 1][-1:]
-    if not _name(text, here):
-        groups += [row for row in above if _name(text, row)][-1:]
+    groups = [row for row in above if len(_filled(text, row)) == 1][-1:]
+    column = min(_filled(text, here), default=0)
+    for covered in range(column):
+        groups += [row for row in above if covered in _filled(text, row)][-1:]
     return [table.head, *sorted(set(groups))]
 
 
@@ -105,9 +110,9 @@ def _cells(row: str) -> list[str]:
     return _CELL_END.split(row.removesuffix(ROW_END))
 
 
-def _name(text: str, row: Span) -> str:
-    """Return the first cell of a row, empty when the cell above covers it."""
-    return _cells(text[slice(*row)])[0].strip()
+def _filled(text: str, row: Span) -> list[int]:
+    """Return the columns where a row holds something. The cell above may cover the others."""
+    return [column for column, cell in enumerate(_cells(text[slice(*row)])) if cell.strip()]
 
 
 def _is_long(text: str) -> bool:
@@ -134,16 +139,22 @@ def _opening_words(row: str) -> int:
     return start + (sentences[-1] if sentences else 0)
 
 
-def _holds_headings(row: str, above: list[str]) -> bool:
+def _holds_headings(row: str, above: list[str], below: str) -> bool:
     """Tell whether a row under the headings ``above`` still names columns.
 
-    It is short and has several cells. Either none of them begins with a number, or the first
-    column has no name yet, or the cell above covers its first one.
+    It is short. Either none of its cells begins with a number, or the first column has no
+    name yet, or the cell above covers its first one, or the row above, wider headings, has
+    fewer cells. A row of a single name is that of a group, when the row ``below`` has a name.
     """
     cells = _cells(row)
-    if len(above) >= HEADING_ROWS or len(cells) == 1 or _is_long(row):
+    if len(above) >= HEADING_ROWS or _is_long(" ".join(cells)):
+        return False
+    alone = sum(bool(cell.strip()) for cell in cells) == 1
+    if alone and (cells[0].strip() or _cells(below)[0].strip()):
         return False
     # The first heading comes right after the caption, and nothing marks their border.
     first_heading = _cells(above[-1])[0].rstrip()
     unnamed = not cells[0].strip() or not first_heading or first_heading.endswith((".", "!", "?"))
-    return unnamed or not any(_VALUE.match(cell) for cell in cells)
+    # A row of values often has one cell more than its headings: the names have none.
+    wider = len(_cells(above[-1])) + 1 < len(cells)
+    return unnamed or wider or not any(_VALUE.match(cell) for cell in cells)

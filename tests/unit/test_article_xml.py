@@ -73,6 +73,18 @@ def test_a_row_loses_its_empty_end_but_no_bar_of_its_own():
     assert _grid("<tr><td>1</td><td>|x - 1|</td><td/></tr><tr><td/><td/></tr>") == "1 | |x - 1| ||"
 
 
+def test_the_notes_of_a_table_come_after_its_values():
+    table = (
+        "<table><thead><tr><th>Sample</th><th>Yield</th></tr></thead>"
+        "<tfoot><tr><td>a mean of three wells</td></tr></tfoot>"
+        "<tbody><tr><td>A</td><td>12</td></tr></tbody></table>"
+    )
+
+    assert article_xml.render(ElementTree.fromstring(table)) == (
+        "Sample | Yield ||\nA | 12 ||\na mean of three wells ||"
+    )
+
+
 def test_a_cell_goes_to_the_column_it_names():
     grid = (
         '<tgroup><colspec colname="a"/><colspec colname="b"/><colspec colname="c"/><tbody>'
