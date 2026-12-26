@@ -310,3 +310,14 @@ async def test_generate_report_omits_extras_when_no_telemetry() -> None:
     assert "usage" not in payload
     assert "attempts" not in payload
     assert "query_rephrasings" not in payload
+
+
+@pytest.mark.asyncio
+async def test_generate_report_refuses_a_mode_that_does_not_exist() -> None:
+    """It ran the advanced mode and gave back the unknown name."""
+    import json as _json
+
+    with patch.object(mcp_server, "mcp_state", _make_state()):
+        payload = _json.loads(await generate_report(query="x", kb_name="kb", mode="quick"))
+    assert payload["success"] is False
+    assert "Unknown mode 'quick'. Use one of: basic, advanced," in payload["error"]

@@ -217,7 +217,7 @@ With the service running, the [stdio bridge](harnesses/other.md) finds it and co
 | The key is in `~/.zshrc` but the server does not see it | Non-interactive shells (agents, `nohup`, systemd, CI) do not read `~/.zshrc`. | Put the key in `.env` in the repository root. |
 | `/api/health` does not answer for a minute | First start loads the embedding model. | Wait. Logs are in `logs/web_app_*.log`. |
 | `Address already in use` on port 8000 | Another process holds the port. | `lsof -nP -i :8000` to find it, or start with `--port 8001` and use that port everywhere. |
-| `refusing to serve on '0.0.0.0' without an API token` | A non-loopback `server.host` or `mcp.host` with no token. | Keep `127.0.0.1`, or set `PERSPICACITE_AUTH_TOKEN`. The token protects `/api/*` only, not `/mcp`. |
+| `refusing to serve on '0.0.0.0' without an API token` | A non-loopback `server.host` or `mcp.host` with no token. | Keep `127.0.0.1`, or set `PERSPICACITE_AUTH_TOKEN`. The token protects `/api/*` and `/mcp`. |
 | `pdf_cookies_missing` warning | No institutional cookies. | Harmless. See [institutional PDF access](../guides/institutional-pdf-access.md) if you need paywalled PDFs. |
 | Searches return little from Semantic Scholar or OpenAlex | SciLEx extra missing, or free quotas. | `uv sync --extra scilex`; read the `warnings` list; see [Search backends](../reference/search-backends.md). |
 

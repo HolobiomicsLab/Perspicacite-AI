@@ -27,6 +27,7 @@ Tools exposed:
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import re
 import uuid
@@ -204,6 +205,18 @@ def _json_error(message: str, **extra: Any) -> str:
 
     payload = _redact_value({"success": False, "ok": False, "error": message, **extra})
     return redact(json.dumps(payload, default=lambda o: redact(str(o))))
+
+
+def _with_success(tool: Any) -> Any:
+    """Add ``success`` and ``ok`` to the dict a tool returns, as the other tools have them."""
+
+    @functools.wraps(tool)
+    async def answer(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        result = await tool(*args, **kwargs)
+        done = not result.get("error")
+        return {"success": done, "ok": done, **result}
+
+    return answer
 
 
 def _llm_error(message: str, exc: BaseException, **extra: Any) -> str:
@@ -944,9 +957,9 @@ async def general_web_search(
     dicts. Optional LLM-judged relevance filtering via ``relevance_method``
     + ``min_relevance`` mirrors ``search_literature``.
 
-    **Requires** the ``[browser]`` extra (``uv pip install -e '.[browser]'``
-    + ``playwright install chromium``). When the extra is missing, returns
-    an empty result list with a clear warning in the logs.
+    **Requires** the ``browser`` extra on the server (``uv sync --extra browser``,
+    then ``uv run playwright install chromium``). Without it, or when DuckDuckGo
+    refuses the search, the answer is an error that says so.
 
     Args:
         query: Free-text web search query.
@@ -997,6 +1010,8 @@ async def general_web_search(
         logger.error("mcp_general_web_search_error", error=str(e), query=query[:80])
         return _json_error(f"General web search failed: {e}")
 
+    if provider.problem:
+        return _json_error(f"General web search did not run: {provider.problem}")
     if not raw_results:
         return _json_ok({"results": [], "count": 0, "method": "none"})
 
@@ -1285,7 +1300,8 @@ async def get_paper_content(
             lengths.
 
     Returns:
-        JSON with title, authors (ten at most), year, journal, content_type,
+        JSON with title, authors (a list of ten at most, or one text when the paper
+        is read from a knowledge base), year, journal, content_type,
         source, attempts, and either ``full_text`` with
         an ``outline`` of its sections, or the ``sections`` asked for. Titles
         that match nothing are in ``sections_not_found``. ``text_gaps`` lists
@@ -2475,7 +2491,8 @@ async def generate_report(
             "literature_survey": RAGMode.LITERATURE_SURVEY,
             "contradiction": RAGMode.CONTRADICTION,
         }
-        rag_mode = mode_map.get(mode, RAGMode.ADVANCED)
+        if (rag_mode := mode_map.get(mode)) is None:
+            return _json_error(f"Unknown mode '{mode}'. Use one of: {', '.join(mode_map)}")
 
         # Resolve provider/model from server-side config so MCP respects
         # llm.default_provider / llm.default_model rather than the
@@ -2905,7 +2922,7 @@ async def generate_report(
 
 @mcp.tool()
 async def screen_papers(
-    candidates: list[str] | list[dict],
+    candidates: list[str | dict],
     query: str,
     method: str = "bm25",
     threshold: float = 0.3,
@@ -4039,6 +4056,7 @@ async def ingest_url(
 
 
 @mcp.tool()
+@_with_success
 async def build_kbs_from_zotero(
     top_level_collection_keys: list[str] | None = None,
     include_unfiled: bool = True,
@@ -4132,6 +4150,7 @@ async def build_kbs_from_zotero(
 
 
 @mcp.tool()
+@_with_success
 async def ingest_local_documents(
     kb_name: str,
     paths: list[str],
@@ -4338,6 +4357,7 @@ async def add_local_papers_to_kb(
 
 
 @mcp.tool()
+@_with_success
 async def ingest_urls_to_kb(
     kb_name: str,
     urls: list[str],
@@ -4568,6 +4588,7 @@ async def ingest_urls_to_kb(
 
 
 @mcp.tool()
+@_with_success
 async def build_capsule(
     paper_id: str,
     kb_name: str,
@@ -4608,6 +4629,7 @@ async def build_capsule(
 
 
 @mcp.tool()
+@_with_success
 async def build_capsules_for_kb(
     kb_name: str,
     force: bool = False,
@@ -4660,6 +4682,7 @@ async def build_capsules_for_kb(
 
 
 @mcp.tool()
+@_with_success
 async def fetch_paper_resources(
     kb_name: str,
     paper_id: str,
@@ -4741,6 +4764,7 @@ async def fetch_paper_resources(
 
 
 @mcp.tool()
+@_with_success
 async def fetch_supplementary(
     kb_name: str,
     paper_id: str,
@@ -4824,6 +4848,7 @@ async def fetch_supplementary(
 
 
 @mcp.tool()
+@_with_success
 async def route_kbs(
     query: str,
     candidate_kbs: list[str] | None = None,
@@ -5240,6 +5265,7 @@ async def delete_knowledge_base(
 
 
 @mcp.tool()
+@_with_success
 async def enrich_kb_from_cite_graph_tool(
     kb_name: str,
     tool: str | None = None,
@@ -5685,6 +5711,7 @@ def _build_collection_tree(flat: list[dict], parent_key: str | None = None) -> l
 
 
 @mcp.tool()
+@_with_success
 async def zotero_list_collections(
     library_id: str | None = None,
     include_subcollections: bool = True,
@@ -5789,6 +5816,7 @@ def _decode_cursor(cursor: str) -> int:
 
 
 @mcp.tool()
+@_with_success
 async def zotero_get_collection_items(
     collection_id: str,
     library_id: str | None = None,
@@ -5930,6 +5958,7 @@ async def zotero_get_collection_items(
 
 
 @mcp.tool()
+@_with_success
 async def zotero_get_paper_resources(
     doi: str | None = None,
     zotero_key: str | None = None,
@@ -6046,6 +6075,7 @@ async def zotero_get_paper_resources(
 
 
 @mcp.tool()
+@_with_success
 async def zotero_get_attachment_bytes(
     attachment_key: str,
     library_id: str | None = None,
@@ -6158,6 +6188,7 @@ _zotero_ingest_tasks: set = set()
 
 
 @mcp.tool()
+@_with_success
 async def zotero_ingest_collection_to_kb(
     collection_id: str,
     kb_name: str | None = None,
@@ -6569,9 +6600,15 @@ async def search_by_passage(
     try:
         from perspicacite.retrieval.passage_search import search_passages
 
-        retriever = await _passage_retriever(state, list(kb_names) if kb_names else [kb_name])
+        names = list(kb_names) if kb_names else [kb_name]
+        retriever = await _passage_retriever(state, names)
         matches = await search_passages(
-            retriever, text=text, k=k, min_score=min_score, max_per_paper=max_per_paper
+            retriever,
+            text=text,
+            k=k,
+            min_score=min_score,
+            max_per_paper=max_per_paper,
+            kb_name=names[0],
         )
         results = [
             {
@@ -6703,6 +6740,7 @@ async def get_relevant_passages(
                 filters=filters,
                 # At least 2, so that the paper's text comes before its record.
                 max_per_paper=max(k, 2) if paper_doi else max_per_paper,
+                kb_name=names[0],
             )
 
         attempts: list[dict] = []

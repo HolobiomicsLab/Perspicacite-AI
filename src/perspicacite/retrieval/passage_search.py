@@ -127,10 +127,10 @@ def _coerce_metadata(raw: Any) -> dict[str, Any]:
     return {}
 
 
-def _to_match(raw: dict[str, Any]) -> PassageMatch:
+def _to_match(raw: dict[str, Any], kb_name: str | None = None) -> PassageMatch:
     meta = _coerce_metadata(raw.get("metadata"))
     paper_id = raw.get("paper_id") or meta.get("paper_id") or meta.get("doi") or ""
-    kb = raw.get("kb_name") or meta.get("kb_name")
+    kb = raw.get("kb_name") or meta.get("kb_name") or kb_name
     text_hash = hashlib.blake2b(
         (raw.get("text") or "").encode("utf-8"), digest_size=8
     ).hexdigest()
@@ -161,12 +161,16 @@ async def search_passages(
     min_score: float | None = None,
     filters: Any | None = None,
     max_per_paper: int | None = None,
+    kb_name: str | None = None,
 ) -> list[PassageMatch]:
     """Run a passage-level search against an already-constructed retriever.
 
     The retriever knows which KB(s) to query and how. This function only
     handles input validation, k-clamping, response normalisation, and the
     optional min_score filter.
+
+    ``kb_name`` names the KB of the results when the retriever reads only one
+    and leaves it out.
 
     Note: when ``min_score`` is supplied, the returned list may contain
     fewer than ``k`` entries (or be empty) because the filter is applied
@@ -179,7 +183,7 @@ async def search_passages(
     raw_results = await retriever.search(
         text, top_k=capped_k, filters=filters, max_per_paper=max_per_paper
     )
-    matches = [_to_match(r) for r in raw_results]
+    matches = [_to_match(r, kb_name) for r in raw_results]
     if min_score is not None:
         matches = [m for m in matches if m.score >= min_score]
     return matches
