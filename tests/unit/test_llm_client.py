@@ -44,6 +44,14 @@ class TestAsyncLLMClient:
         assert config.timeout == 60
         assert config.max_retries == 3
 
+    @pytest.mark.parametrize("provider", ["mistral", "gemini", "openrouter"])
+    def test_a_provider_with_a_key_needs_no_declaration(self, client, provider):
+        """The configuration accepts its key, and the start of the server checks it."""
+        assert provider not in client.config.providers
+        config = client._get_provider_config(provider)
+        assert config.base_url == ""  # LiteLLM knows the address
+        assert client._effective_timeout(provider) > 0
+
     def test_get_provider_config_unknown(self, client):
         """Test getting unknown provider config."""
         with pytest.raises(ValueError, match="Unknown provider"):

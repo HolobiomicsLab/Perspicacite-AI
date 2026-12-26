@@ -13,7 +13,7 @@ from tenacity import (
     wait_exponential,
 )
 
-from perspicacite.config.credentials import get_credential
+from perspicacite.config.credentials import LLM_PROVIDER_CREDENTIALS, get_credential
 from perspicacite.config.schema import LLMConfig, LLMProviderConfig
 from perspicacite.llm.cache import LLMResponseCache, build_cache_key
 from perspicacite.logging import get_logger, install_redaction_filter
@@ -606,10 +606,16 @@ class AsyncLLMClient:
         return self._litellm
 
     def _get_provider_config(self, provider: str) -> LLMProviderConfig:
-        """Get configuration for a provider."""
-        if provider not in self.config.providers:
-            raise ValueError(f"Unknown provider: {provider}")
-        return self.config.providers[provider]
+        """Get configuration for a provider.
+
+        A provider whose key the configuration knows (``keys.mistral``) needs no entry
+        under ``llm.providers``: LiteLLM has its address.
+        """
+        if provider in self.config.providers:
+            return self.config.providers[provider]
+        if provider in LLM_PROVIDER_CREDENTIALS:
+            return LLMProviderConfig()
+        raise ValueError(f"Unknown provider: {provider}")
 
     def _build_model_string(self, provider: str, model: str) -> str:
         """Build the model string for LiteLLM (e.g., 'anthropic/claude-3-5-sonnet')."""
