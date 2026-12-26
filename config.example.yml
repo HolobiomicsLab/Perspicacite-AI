@@ -180,7 +180,7 @@ knowledge_base:
   chunk_size: 1000
   chunk_overlap: 200
   # Advanced: extract structured tables + figures with docling, IN ADDITION to
-  # the always-on fast fitz text extraction. Requires `uv sync --extra docling`.
+  # the text, which is always read. Requires `uv sync --extra docling`.
   # docling is CPU-only here and slow (~minutes/page), so this is off by default
   # — turn it on for high-value PDFs where tables/figures matter.
   docling_extract_tables_figures: false

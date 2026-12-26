@@ -1,13 +1,17 @@
-"""PDF text extraction parser.
+"""Text of PDF documents, read with PDFium.
 
-Prefers PyMuPDF (fitz) for better two-column handling via sorted
-text-block extraction.  Falls back to pdfplumber when fitz is
-unavailable.
+PDFium follows the order of the content, so the columns of a page come one after the other. It
+marks the words cut at the end of a line, which :func:`join_cut_words` puts together.
 """
 
+import asyncio
 import re
+import threading
+from collections import Counter
 from dataclasses import dataclass, field
+from itertools import pairwise
 from pathlib import Path
+from statistics import median
 from typing import TYPE_CHECKING, Any
 
 from perspicacite.logging import get_logger
@@ -16,6 +20,36 @@ if TYPE_CHECKING:
     from perspicacite.pipeline.parsers.docling_pdf import DoclingFigure, DoclingTable
 
 logger = get_logger("perspicacite.pipeline.parsers.pdf")
+
+# PDFium must not be called from two threads at the same time.
+_PDFIUM = threading.Lock()
+
+# PDFium writes this character in place of the hyphen and the line break that cut a word.
+_CUT = "\ufffe"
+_CUT_WORD = re.compile(rf"([^\W\d_]{{2,}})(?:{_CUT}|-\n)([^\W\d_]+)")
+_WORD = re.compile(r"[^\W\d_]+(?:-[^\W\d_]+)*")
+_SHORT_WORD = 3
+
+# Codes of the Symbol font, kept as they are by PDFium: a dose reads "31.2 \uf06dg" without this.
+_SYMBOLS = {0xF000 + ord(sign): sign for sign in "0123456789 +=<>()%.,"} | {
+    0xF000 + ord(code): sign
+    for code, sign in zip(
+        "abcdefghiklmnopqrstuwxyzCDFGLPQSWXY-\xa3\xb3\xb1\xb0\xb4\xae\xb9\xbb\xb7",
+        "αβχδεφγηικλμνοπθρστυωξψζΧΔΦΓΛΠΘΣΩΞΨ−≤≥±°×→≠≈•",  # noqa: RUF001
+        strict=True,
+    )
+}
+# Signs that a font does not name: a minus sign or a bracket of an equation, for instance.
+_UNKNOWN_SIGN = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ue000-\uf8ff]")
+
+_LINE_NUMBER = re.compile(r"\s*(\d{1,4})(?=\s|$)")
+# Share of the lines of a page that continue the numbering, in a manuscript with numbered lines.
+_NUMBERED_PAGE = 1 / 3
+
+# Shares below which the characters of a PDF are not those that it shows (fonts without a table of
+# characters). On 546 PDFs of papers: letters, 0.62 or more; vowels among a-z, 0.31 or more.
+_MIN_LETTERS = 0.4
+_MIN_VOWELS = 0.25
 
 
 def _docling_importable() -> bool:
@@ -43,14 +77,84 @@ def _clean_text(text: str, threshold: float = 0.05) -> str:
     return text
 
 
-def _fix_fused_words(text: str) -> str:
-    """Insert a space where a lowercase letter is immediately followed
-    by an uppercase letter and another lowercase — a common artifact
-    when PDF columns are merged without proper layout analysis.
+def join_cut_words(text: str) -> str:
+    """Join the words cut at the end of a line, and keep the hyphen of compound words.
+
+    The document tells them apart, whatever its language: it has ``hydrogen`` or ``tumor-normal``
+    elsewhere, or both ``tumor`` and ``normal``. Capitals tell as well (``RNA-seq``). Otherwise the
+    word is joined.
     """
-    if not text:
-        return text
-    return re.sub(r"([a-z])([A-Z][a-z])", r"\1 \2", text)
+    seen = Counter(_WORD.findall(_CUT_WORD.sub(" ", text).lower()))
+
+    def join(cut: re.Match[str]) -> str:
+        start, end = cut[1], cut[2]
+        whole, compound = (start + end).lower(), f"{start}-{end}".lower()
+        two_words = min(len(start), len(end)) > _SHORT_WORD and all(
+            seen[part.lower()] for part in (start, end)
+        )
+        looks_compound = start.isupper() or end[0].isupper() or two_words
+        is_compound = seen[compound] > seen[whole] or (looks_compound and not seen[whole])
+        return f"{start}-{end}" if is_compound else start + end
+
+    return _CUT_WORD.sub(join, text).replace(_CUT, "-")
+
+
+def _numbering(lines: list[str]) -> set[int]:
+    """Return the positions of the lines whose first number continues that of the line before."""
+    numbers = ((i, _LINE_NUMBER.match(line)) for i, line in enumerate(lines))
+    numbered = [(i, int(number[1])) for i, number in numbers if number]
+    follow = [(a, b) for (a, n), (b, m) in pairwise(numbered) if m == n + 1]
+    return {position for pair in follow for position in pair}
+
+
+def without_line_numbers(pages: list[str]) -> list[str]:
+    """Remove the number that a manuscript prints in front of each line."""
+    split = [page.split("\n") for page in pages]
+    numbered = [_numbering(lines) for lines in split]
+    shares = [len(found) / len(lines) for found, lines in zip(numbered, split, strict=True)]
+    if not shares or median(shares) < _NUMBERED_PAGE:
+        return pages
+    return [
+        "\n".join(
+            text
+            for i, line in enumerate(lines)
+            if (text := _LINE_NUMBER.sub("", line, count=1).strip() if i in found else line)
+        )
+        for found, lines in zip(numbered, split, strict=True)
+    ]
+
+
+def is_readable(text: str) -> bool:
+    """Tell a text from the codes of a font that does not say which characters it draws."""
+    signs = [sign for sign in text.lower() if not sign.isspace()]
+    letters = sum(sign.isalpha() for sign in signs)
+    latin = [sign for sign in signs if "a" <= sign <= "z"]
+    if not signs or letters / len(signs) < _MIN_LETTERS:
+        return False
+    mostly_latin = len(latin) > letters / 2
+    return not mostly_latin or sum(sign in "aeiouy" for sign in latin) / len(latin) >= _MIN_VOWELS
+
+
+def _read_pages(source: str | Path | bytes) -> list[str]:
+    """Return the text of each page of a PDF, given as a path or as its bytes."""
+    import pypdfium2
+
+    with _PDFIUM:
+        pdf = pypdfium2.PdfDocument(source)
+        try:
+            return [_page_text(page) for page in pdf]
+        finally:
+            pdf.close()
+
+
+def _page_text(page: Any) -> str:
+    """Return the text of a page. A sign that cannot be read shows as such: "�0.5", not "0.5"."""
+    reader = page.get_textpage()
+    try:
+        text = reader.get_text_range()
+    finally:
+        reader.close()
+    return _UNKNOWN_SIGN.sub("\ufffd", text.replace("\r\n", "\n").translate(_SYMBOLS)).strip()
 
 
 @dataclass
@@ -61,147 +165,27 @@ class ParsedContent:
     title: str | None = None
     sections: dict[str, str] | None = None
     metadata: dict[str, Any] | None = None
-    # R2 (docling): empty on the fitz path; populated when docling is used.
+    # Filled by docling only.
     tables: list["DoclingTable"] = field(default_factory=list)
     figures: list["DoclingFigure"] = field(default_factory=list)
 
 
 class PDFParser:
-    """Parser for PDF documents.
-
-    Uses PyMuPDF (fitz) by default for superior two-column layout
-    handling.  Falls back to pdfplumber if fitz is not installed.
-    """
-
-    def __init__(self):
-        self._fitz = None
-        self._pdfplumber = None
-
-    # ------------------------------------------------------------------
-    # Lazy imports
-    # ------------------------------------------------------------------
-
-    def _get_fitz(self) -> Any:
-        if self._fitz is None:
-            try:
-                import fitz
-
-                self._fitz = fitz
-            except ImportError:
-                pass
-        return self._fitz
-
-    def _get_pdfplumber(self) -> Any:
-        if self._pdfplumber is None:
-            try:
-                import pdfplumber
-
-                self._pdfplumber = pdfplumber
-            except ImportError:
-                raise ImportError(
-                    "Neither PyMuPDF nor pdfplumber is installed. "
-                    "Install one with: pip install pymupdf  (recommended) "
-                    "or: pip install pdfplumber"
-                )
-        return self._pdfplumber
-
-    # ------------------------------------------------------------------
-    # Extraction backends
-    # ------------------------------------------------------------------
-
-    def _extract_with_fitz(self, source: str | Path | bytes) -> tuple[str, dict[str, str], int] | None:
-        """Extract text using PyMuPDF sorted-block mode.
-
-        Returns (full_text, sections_dict, page_count) or None on failure.
-        """
-        fitz = self._get_fitz()
-        if fitz is None:
-            return None
-
-        try:
-            if isinstance(source, (str, Path)):
-                doc = fitz.open(str(source))
-            else:
-                doc = fitz.open(stream=source, filetype="pdf")
-
-            all_text = []
-            sections = {}
-
-            for i, page in enumerate(doc):
-                # get_text("blocks", sort=True) groups text into spatial
-                # blocks and sorts them top-to-bottom, left-to-right,
-                # which naturally respects column boundaries.
-                blocks = page.get_text("blocks", sort=True)
-                page_texts = [
-                    b[4].strip()
-                    for b in blocks
-                    if b[6] == 0  # text blocks only (skip images)
-                ]
-                text = "\n".join(page_texts)
-                if text:
-                    all_text.append(text)
-                    sections[f"page_{i + 1}"] = text
-
-            page_count = len(doc)
-            doc.close()
-
-            return "\n\n".join(all_text), sections, page_count
-
-        except Exception as e:
-            logger.warning("fitz_extraction_failed", error=str(e))
-            return None
-
-    def _extract_with_pdfplumber(self, source: str | Path | bytes) -> tuple[str, dict[str, str], int]:
-        """Extract text using pdfplumber (fallback).
-
-        Returns (full_text, sections_dict, page_count).
-        """
-        import io
-
-        pdfplumber = self._get_pdfplumber()
-
-        if isinstance(source, (str, Path)):
-            pdf = pdfplumber.open(str(source))
-        else:
-            pdf = pdfplumber.open(io.BytesIO(source))
-
-        all_text = []
-        sections = {}
-
-        for i, page in enumerate(pdf.pages):
-            text = page.extract_text(
-                x_tolerance=1.5,
-                y_tolerance=1.5,
-                use_text_flow=True,
-            )
-            if text:
-                all_text.append(text)
-                sections[f"page_{i + 1}"] = text
-
-        page_count = len(pdf.pages)
-        pdf.close()
-
-        return "\n\n".join(all_text), sections, page_count
+    """Reads the text of PDF documents, and their tables with docling when it is enabled."""
 
     # ------------------------------------------------------------------
     # docling extras pass: guards + worker runner (R2 docling)
     # ------------------------------------------------------------------
 
-    def _page_count(self, source) -> int:
-        fitz = self._get_fitz()
-        if fitz is None:
-            return 0
-        try:
-            doc = (
-                fitz.open(str(source))
-                if isinstance(source, (str, Path))
-                else fitz.open(stream=source, filetype="pdf")
-            )
-            n = doc.page_count
-            doc.close()
-            return n
-        except Exception:
-            return 0
+    def _page_count(self, source: str | Path | bytes) -> int:
+        import pypdfium2
+
+        with _PDFIUM:
+            pdf = pypdfium2.PdfDocument(source)
+            try:
+                return len(pdf)
+            finally:
+                pdf.close()
 
     def _should_run_docling_extras(self, page_count: int, config) -> bool:
         """True when docling tables/figures extraction should run: the advanced
@@ -215,7 +199,7 @@ class PDFParser:
 
     def _run_docling_with_timeout(self, source, timeout_s: int):
         """Run docling in a worker process; return ParsedContent or None on
-        timeout/error (caller falls back to fitz)."""
+        timeout/error (the caller keeps the text)."""
         from concurrent.futures import ProcessPoolExecutor
         from concurrent.futures import TimeoutError as FTimeout
         try:
@@ -243,30 +227,17 @@ class PDFParser:
         Returns:
             Parsed content with text and metadata
         """
-        # Try PyMuPDF first (better column handling)
-        result = self._extract_with_fitz(source)
+        pages = without_line_numbers(await asyncio.to_thread(_read_pages, source))
+        full_text = _clean_text(join_cut_words("\n\n".join(filter(None, pages))))
+        if full_text and not is_readable(full_text):
+            logger.warning("pdf_unreadable_fonts", pages=len(pages), start=full_text[:60])
+            full_text = ""
 
-        if result is None:
-            # Fallback to pdfplumber
-            raw_text, sections, page_count = self._extract_with_pdfplumber(source)
-            backend = "pdfplumber"
-        else:
-            raw_text, sections, page_count = result
-            backend = "fitz"
-
-        full_text = _fix_fused_words(_clean_text(raw_text))
-
-        logger.info(
-            "pdf_parsed",
-            pages=page_count,
-            text_length=len(full_text),
-            backend=backend,
-        )
+        logger.info("pdf_parsed", pages=len(pages), text_length=len(full_text))
 
         return ParsedContent(
             text=full_text,
-            sections=sections,
-            metadata={"pages": page_count, "backend": backend},
+            metadata={"pages": len(pages)},
         )
 
     async def parse_file(self, path: Path) -> ParsedContent:

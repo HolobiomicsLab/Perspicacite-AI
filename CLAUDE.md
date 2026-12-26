@@ -111,7 +111,7 @@ The Elsevier and Wiley APIs are tried only for their own papers (`pipeline/downl
 
 ### PDF extraction backends
 
-PDF **text** is always extracted with PyMuPDF (`fitz`) → `pdfplumber` fallback (`pipeline/parsers/pdf.py`) — fast, default, on every ingest. **Structured tables + figures** are an opt-in advanced layer via **docling**, off by default (`knowledge_base.docling_extract_tables_figures`, guarded by `docling_max_pages` / `docling_timeout_s`; needs `uv sync --extra docling`). When enabled on the local-file ingest path, docling adds `content_type="table"` chunks on top of the fitz text; if docling is absent / oversized / times out, the text is unaffected. docling is CPU-bound (~min/page) and the MPS/GPU path is unusable on Apple Silicon. Full details: [docs/guides/pdf-extraction.md](docs/guides/pdf-extraction.md).
+PDF **text** is always read with PDFium (`pypdfium2`, `pipeline/parsers/pdf.py`), one document at a time and outside the event loop. Words cut at line ends are joined and line numbers are left out. **Structured tables + figures** are an opt-in advanced layer via **docling**, off by default (`knowledge_base.docling_extract_tables_figures`, guarded by `docling_max_pages` / `docling_timeout_s`; needs `uv sync --extra docling`). When enabled on the local-file ingest path, docling adds `content_type="table"` chunks on top of the text; if docling is absent / oversized / times out, the text is unaffected. docling is CPU-bound (~min/page) and the MPS/GPU path is unusable on Apple Silicon. Full details: [docs/guides/pdf-extraction.md](docs/guides/pdf-extraction.md).
 
 ### Retrieval
 

@@ -111,8 +111,8 @@ class KnowledgeBaseConfig(BaseModel):
         default=False,
         description=(
             "Advanced: when True, run docling (CPU, slow ~min/page) to extract "
-            "structured tables + figures from PDFs IN ADDITION to the always-on "
-            "fitz text extraction. Off by default."
+            "structured tables + figures from PDFs IN ADDITION to the text, "
+            "which is always read. Off by default."
         ),
     )
     docling_max_pages: int = Field(

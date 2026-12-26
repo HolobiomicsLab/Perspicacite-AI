@@ -42,6 +42,7 @@ from typing import Any
 from perspicacite.logging import get_logger
 
 from .base import MIN_PLAUSIBLE_PDF_BYTES
+from .interstitial import PDF_MAGIC
 
 logger = get_logger("perspicacite.pipeline.download.pdf_cache")
 
@@ -62,22 +63,23 @@ def _paths(doi: str, cache_dir: Path) -> tuple[Path, Path]:
     return cache_dir / f"{key}.pdf", cache_dir / f"{key}.meta.json"
 
 
+def _is_pdf(content: bytes) -> bool:
+    return len(content) >= MIN_PLAUSIBLE_PDF_BYTES and content.startswith(PDF_MAGIC)
+
+
 def get_cached_pdf(doi: str, cache_dir: str | Path) -> bytes | None:
     """Return cached bytes for ``doi`` or ``None`` when absent.
 
-    Cheap path: stat → open → read. Doesn't validate that the bytes
-    still start with ``%PDF`` — if the cache file is corrupted, the
-    PDF parser downstream will reject it the same way it rejects a
-    bad live download. The size floor is the downloader's, so a body
-    the downloader would reject can never be re-served as a cache hit.
+    A file that the downloader would refuse is no hit, so the paper is
+    looked for again: too small, or a web page. Earlier versions stored
+    the login pages that publishers serve in place of a PDF.
     """
     cache_dir = Path(cache_dir).expanduser()
     if not cache_dir.exists():
         return None
     pdf_path, _ = _paths(doi, cache_dir)
     try:
-        if pdf_path.exists() and pdf_path.stat().st_size >= MIN_PLAUSIBLE_PDF_BYTES:
-            data = pdf_path.read_bytes()
+        if pdf_path.exists() and _is_pdf(data := pdf_path.read_bytes()):
             logger.info(
                 "pdf_cache_hit", doi=doi, size_bytes=len(data),
                 path=str(pdf_path),
@@ -96,14 +98,14 @@ def store_pdf(
     source: str | None = None,
 ) -> Path | None:
     """Write ``content`` to the cache. Returns the PDF path, or ``None``
-    on filesystem failure.
+    when it is not a PDF and on filesystem failure.
 
     ``source`` is the label from the unified-pipeline priority race
     (``publisher_oa_pdf`` / ``wiley_pdf`` / ``arxiv_pdf`` / etc.) and
     is preserved in the sidecar so callers can later report "this PDF
     came from Unpaywall in 2026-05".
     """
-    if not content or len(content) < MIN_PLAUSIBLE_PDF_BYTES:
+    if not _is_pdf(content):
         return None
     cache_dir = Path(cache_dir).expanduser()
     try:
@@ -143,9 +145,7 @@ def cached_pdf_path(doi: str, cache_dir: str | Path) -> Path | None:
     that need the actual file rather than the bytes.
     """
     pdf_path, _ = _paths(doi, Path(cache_dir).expanduser())
-    if pdf_path.exists() and pdf_path.stat().st_size >= MIN_PLAUSIBLE_PDF_BYTES:
-        return pdf_path
-    return None
+    return pdf_path if pdf_path.exists() and _is_pdf(pdf_path.read_bytes()) else None
 
 
 def read_cache_meta(doi: str, cache_dir: str | Path) -> dict[str, Any] | None:

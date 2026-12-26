@@ -82,7 +82,7 @@ Knowledge base defaults.
 | `embedding_max_retries` | int (≥ 0, ≤ 10) | `2` | Provider retries allowed inside the embedding-operation budget. |
 | `chunk_size` | int (≥ 100, ≤ 10000) | `1000` |  |
 | `chunk_overlap` | int (≥ 0, ≤ 1000) | `200` |  |
-| `docling_extract_tables_figures` | bool | `false` | Advanced: when True, run docling (CPU, slow ~min/page) to extract structured tables + figures from PDFs IN ADDITION to the always-on fitz text extraction. Off by default. |
+| `docling_extract_tables_figures` | bool | `false` | Advanced: when True, run docling (CPU, slow ~min/page) to extract structured tables + figures from PDFs IN ADDITION to the text, which is always read. Off by default. |
 | `docling_max_pages` | int (≥ 1) | `40` | Skip the docling extras pass for PDFs with more pages than this. |
 | `docling_timeout_s` | int (≥ 1) | `600` | Per-document wall-clock cap for the docling extras pass; on timeout, skip extras. |
 | `chunking_method` | "token" or "semantic" or "agentic" | `"token"` |  |
