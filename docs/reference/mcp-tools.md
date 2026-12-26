@@ -576,7 +576,7 @@ Extract structured *failure modes* (symptoms, likely causes, and mitigations) fr
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
-| `passages` | array[object] | required | List of {text, source_doi, license_id?, source_url?} dicts — the shape returned by the passage-search tools. Passages with no ``text`` are skipped. |
+| `passages` | array[object] | required | List of {text, source_doi, license_id?, source_url?} dicts — the shape returned by the passage-search tools. Passages with no ``text`` are skipped. Send about a dozen at a time: what is not read within 80 s is reported in ``warnings``, the rest is returned. |
 | `context` | string or null | `null` | Optional domain/skill hint to focus extraction (default None). |
 | `model` | string or null | `null` | Optional LiteLLM-style "provider/model" override (default None uses the server's configured default model). |
 
@@ -586,7 +586,7 @@ Extract structured *numeric* parameters (thresholds, concentrations, ranges, tem
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
-| `passages` | array[object] | required | List of {text, source_doi, license_id?, source_url?} dicts — the shape returned by the passage-search tools. Passages with no ``text`` are skipped. |
+| `passages` | array[object] | required | List of {text, source_doi, license_id?, source_url?} dicts — the shape returned by the passage-search tools. Passages with no ``text`` are skipped. Send about a dozen at a time: what is not read within 80 s is reported in ``warnings``, the rest is returned. |
 | `context` | string or null | `null` | Optional domain/skill hint to focus extraction (default None). |
 | `parameter_families` | array[string] or null | `null` | Optional list of family names to bias the LLM toward (default None), e.g. ["threshold","concentration","pH", "temperature"]. |
 | `model` | string or null | `null` | Optional LiteLLM-style "provider/model" override (default None uses the server's configured default model). |

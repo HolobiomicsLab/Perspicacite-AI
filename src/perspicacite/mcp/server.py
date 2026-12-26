@@ -7087,7 +7087,8 @@ async def extract_parameters_from_passages(
     Args:
         passages: List of {text, source_doi, license_id?, source_url?} dicts —
             the shape returned by the passage-search tools. Passages with no
-            ``text`` are skipped.
+            ``text`` are skipped. Send about a dozen at a time: what is not read
+            within 80 s is reported in ``warnings``, the rest is returned.
         context: Optional domain/skill hint to focus extraction (default None).
         parameter_families: Optional list of family names to bias the LLM
             toward (default None), e.g. ["threshold","concentration","pH",
@@ -7140,31 +7141,17 @@ async def extract_parameters_from_passages(
             _resolve_mcp_model(state, model) if model is not None else (None, None)
         )
 
-        # Hard cap: entire extraction (all batches) must finish within 80s.
-        try:
-            async with asyncio.timeout(80.0):
-                records = await extract_structured(
-                    llm_client=state.llm_client,
-                    passages=passage_objs,
-                    prompt_template=prompt,
-                    schema={},
-                    what="parameters",
-                    context=context,
-                    dedup_key=lambda r: (r.get("name"), r.get("units")),
-                    model=resolved_model,
-                    provider=provider,
-                )
-        except TimeoutError:
-            logger.warning(
-                "mcp_extract_parameters_timeout",
-                n_passages=len(passage_objs),
-                timeout_s=80.0,
-            )
-            return _llm_error(
-                "LLM extraction failed",
-                TimeoutError(),
-                parameters=[],
-            )
+        records = await extract_structured(
+            llm_client=state.llm_client,
+            passages=passage_objs,
+            prompt_template=prompt,
+            schema={},
+            what="parameters",
+            context=context,
+            dedup_key=lambda r: (r.get("name"), r.get("units")),
+            model=resolved_model,
+            provider=provider,
+        )
 
         failures = list(getattr(records, "failures", []))
         if failures and len(failures) == getattr(records, "batch_count", 0):
@@ -7243,7 +7230,8 @@ async def extract_failure_modes_from_passages(
     Args:
         passages: List of {text, source_doi, license_id?, source_url?} dicts —
             the shape returned by the passage-search tools. Passages with no
-            ``text`` are skipped.
+            ``text`` are skipped. Send about a dozen at a time: what is not read
+            within 80 s is reported in ``warnings``, the rest is returned.
         context: Optional domain/skill hint to focus extraction (default None).
         model: Optional LiteLLM-style "provider/model" override (default None
             uses the server's configured default model).
@@ -7284,33 +7272,17 @@ async def extract_failure_modes_from_passages(
             _resolve_mcp_model(state, model) if model is not None else (None, None)
         )
 
-        # Hard cap: entire extraction (all batches) must finish within 80s.
-        # Per-batch asyncio.wait_for(50s) doesn't help when LiteLLM/tenacity
-        # retries eat CancelledError — the outer timeout is the real guard.
-        try:
-            async with asyncio.timeout(80.0):
-                records = await extract_structured(
-                    llm_client=state.llm_client,
-                    passages=passage_objs,
-                    prompt_template=prompt,
-                    schema={},
-                    what="failure_modes",
-                    context=context,
-                    dedup_key=lambda r: (str(r.get("symptom", "")).strip().lower(),),
-                    model=resolved_model,
-                    provider=provider,
-                )
-        except TimeoutError:
-            logger.warning(
-                "mcp_extract_failure_modes_timeout",
-                n_passages=len(passage_objs),
-                timeout_s=80.0,
-            )
-            return _llm_error(
-                "LLM extraction failed",
-                TimeoutError(),
-                failure_modes=[],
-            )
+        records = await extract_structured(
+            llm_client=state.llm_client,
+            passages=passage_objs,
+            prompt_template=prompt,
+            schema={},
+            what="failure_modes",
+            context=context,
+            dedup_key=lambda r: (str(r.get("symptom", "")).strip().lower(),),
+            model=resolved_model,
+            provider=provider,
+        )
 
         failures = list(getattr(records, "failures", []))
         if failures and len(failures) == getattr(records, "batch_count", 0):

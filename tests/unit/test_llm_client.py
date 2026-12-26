@@ -3,6 +3,7 @@
 from types import SimpleNamespace
 
 import pytest
+import structlog
 
 from perspicacite.config.schema import LLMConfig, LLMProviderConfig
 from perspicacite.llm.client import AsyncLLMClient
@@ -377,7 +378,30 @@ class TestModelsThatThinkFirst:
         model.thoughts, model.longest = 50, 2000
         for _ in range(2):
             assert await self._ask(client, max_tokens=800) == "Answer"
-        assert self._limits(model) == [(800, None), (4896, "low"), (800, None)]
+        assert self._limits(model) == [(800, None), (4896, "low"), (800, "low")]
+
+    @pytest.mark.asyncio
+    async def test_a_cut_answer_without_place_for_more_is_asked_with_few_thoughts(
+        self, client, model
+    ):
+        """The same request again would be cut at the same place."""
+        model.longest = 4000
+        assert await self._ask(client, max_tokens=800) == "Answer"
+        assert self._limits(model) == [(800, None), (4896, "low"), (800, "low")]
+
+    @pytest.mark.asyncio
+    async def test_a_chosen_effort_is_kept_when_there_is_no_place_for_more(self, client, model):
+        model.thoughts, model.longest = 50, 2000
+        for _ in range(2):
+            await self._ask(client, max_tokens=800, reasoning_effort="high")
+        assert self._limits(model) == [(800, None), (4896, "high"), (800, "high")]
+
+    @pytest.mark.asyncio
+    async def test_a_stream_sent_again_counts_both_attempts(self, client, model):
+        with structlog.testing.capture_logs() as logs:
+            assert await self._ask(client, streamed=True, max_tokens=800) == "Answer"
+        (done,) = [log for log in logs if log["event"] == "llm_stream_complete"]
+        assert (done["prompt_tokens"], done["completion_tokens"]) == (20, 800 + 302)
 
     @pytest.mark.asyncio
     async def test_the_empty_answer_counts_in_the_budget(self, client, model, monkeypatch):

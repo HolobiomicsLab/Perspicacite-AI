@@ -32,6 +32,8 @@ _TIER_B_VERBATIM_MAX_CHARS = 300
 _BATCH_SIZE = 3
 _BATCH_ANSWER_TOKENS = 3000
 _BATCHES_AT_ONCE = 4
+# Agents often stop waiting for a tool after 90 to 120 s.
+_TIME_LIMIT_S = 80.0
 
 
 def classify_license_tier(license_id: str | None) -> str:
@@ -150,16 +152,18 @@ async def extract_structured(
     context: str | None = None,
     model: str | None = None,
     provider: str | None = None,
+    time_limit_s: float = _TIME_LIMIT_S,
 ) -> ExtractionResult:
     """Run LLM extraction across batches of passages with JSON salvage + dedup.
 
     The list-compatible result records failed batches for caller reporting.
+    ``time_limit_s`` holds for all the batches together. Those that are not read
+    by then count as failed, and the records of the others are kept.
     """
     if not passages:
         return ExtractionResult()
 
-    # A model that thinks first can write 7,000 tokens, about 45 s. The outer
-    # asyncio.timeout(80s) in the MCP tool caps the total time across all batches.
+    # A model that thinks first can write 7,000 tokens, about 45 s.
     kwargs: dict[str, Any] = {
         "temperature": 0.1,
         "max_tokens": _BATCH_ANSWER_TOKENS,
@@ -171,14 +175,14 @@ async def extract_structured(
     if provider:
         kwargs["provider"] = provider
     gate = asyncio.Semaphore(_BATCHES_AT_ONCE)
+    deadline = asyncio.get_running_loop().time() + time_limit_s
 
     async def read(start: int) -> list[dict] | Exception:
         prompt = _build_prompt(prompt_template, passages[start : start + _BATCH_SIZE], context)
         try:
-            async with gate:
-                raw = await asyncio.wait_for(
-                    llm_client.complete(messages=[{"role": "user", "content": prompt}], **kwargs),
-                    timeout=70.0,
+            async with asyncio.timeout_at(deadline), gate:
+                raw = await llm_client.complete(
+                    messages=[{"role": "user", "content": prompt}], **kwargs
                 )
             if (records := _try_parse_json(raw)) is None:
                 raise UnreadableAnswerError("the answer of the model holds no JSON list")

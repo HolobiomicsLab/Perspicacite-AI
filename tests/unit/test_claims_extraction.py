@@ -79,7 +79,7 @@ async def test_the_claims_before_a_cut_are_kept():
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("answer", ["", "No claim here.", "[1, 2]"])
+@pytest.mark.parametrize("answer", ["", "No claim here.", "[1, 2]", "{}"])
 async def test_an_unreadable_answer_is_an_error_when_asked(answer):
     llm = AsyncMock()
     llm.complete = AsyncMock(return_value=answer)

@@ -108,7 +108,7 @@ async def extract_claims(
     # don't silently return zero claims.
     raw = _strip_markdown_fence(raw)
     try:
-        found = json.loads(raw).get("claims", [])
+        found = json.loads(raw).get("claims")
     except (json.JSONDecodeError, TypeError, AttributeError):
         found = salvage_truncated_array(raw or "", "claims")
     if found is None:

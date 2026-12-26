@@ -118,18 +118,13 @@ async def test_extract_parameters_all_batches_failed_is_error(
 
 
 @pytest.mark.asyncio
-async def test_extract_parameters_outer_timeout_is_llm_error(
+async def test_extract_parameters_past_the_time_limit_is_llm_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import perspicacite.mcp.server as server
 
-    state = SimpleNamespace(initialized=True, llm_client=MagicMock())
-    monkeypatch.setattr(server, "mcp_state", state)
-    monkeypatch.setattr(
-        server.asyncio,
-        "wait_for",
-        AsyncMock(side_effect=TimeoutError),
-    )
+    llm = SimpleNamespace(complete=AsyncMock(side_effect=TimeoutError))
+    monkeypatch.setattr(server, "mcp_state", SimpleNamespace(initialized=True, llm_client=llm))
 
     payload = json.loads(
         await server.extract_parameters_from_passages(

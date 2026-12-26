@@ -1,6 +1,7 @@
 """Tests for src/perspicacite/pipeline/extraction.py."""
 from __future__ import annotations
 
+import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -159,7 +160,21 @@ async def test_passages_are_read_in_small_groups_and_a_failed_group_hides_no_oth
     assert (out.batch_count, out.successful_batches, len(out.failures)) == (3, 2, 1)
 
 
-async def _extract(llm, n_passages):
+async def test_what_is_read_before_the_time_limit_is_kept():
+    """A fifth group waits for the first four. The limit ended all of them, with their records."""
+
+    async def complete(messages, **options):
+        slow = "passage 0" not in messages[0]["content"]
+        await asyncio.sleep(30 if slow else 0)
+        return '[{"name": "first"}]'
+
+    out = await _extract(SimpleNamespace(complete=complete), n_passages=15, time_limit_s=0.2)
+    assert out == [{"name": "first"}]
+    assert (out.batch_count, out.successful_batches) == (5, 1)
+    assert [type(e) for e in out.failures] == [TimeoutError] * 4
+
+
+async def _extract(llm, n_passages, **options):
     return await extract_structured(
         llm_client=llm,
         passages=[Passage(text=f"passage {i}", source_doi="d") for i in range(n_passages)],
@@ -167,4 +182,5 @@ async def _extract(llm, n_passages):
         schema={},
         what="p",
         dedup_key=lambda r: r.get("name"),
+        **options,
     )

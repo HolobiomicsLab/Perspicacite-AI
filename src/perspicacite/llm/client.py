@@ -262,12 +262,17 @@ def _refuses_room(exc: BaseException) -> bool:
     return refused and any(word in message for word in words)
 
 
-def _with_room_to_think(request: dict[str, Any], effort: str | None) -> dict[str, Any]:
-    """Return the request with room for the thoughts, and few of them for a short answer."""
+def _with_room_to_think(
+    request: dict[str, Any], effort: str | None, room: int = _ROOM_TO_THINK
+) -> dict[str, Any]:
+    """Return the request with room for the thoughts.
+
+    A short answer needs few of them, and so does a call that can have no more room.
+    """
     limit = request["max_tokens"]
-    if effort is None and limit <= _SHORT_ANSWER:
+    if effort is None and (limit <= _SHORT_ANSWER or not room):
         effort = "low"
-    roomy = request | {"max_tokens": limit + _ROOM_TO_THINK}
+    roomy = request | {"max_tokens": limit + room}
     if effort and request["model"] not in _SET_THEIR_EFFORT:
         # Without the second setting, LiteLLM drops the first for models it does not know.
         roomy |= {"reasoning_effort": effort, "allowed_openai_params": ["reasoning_effort"]}
@@ -691,14 +696,14 @@ class AsyncLLMClient:
         return await self._send_with_room(request, effort)
 
     async def _send_with_room(self, request: dict[str, Any], effort: str | None) -> Any:
-        """Call a model that thinks first, with room for its thoughts if it accepts it."""
+        """Call a model that thinks first, with room for its thoughts or with few of them."""
         try:
             return await self._send(**_with_room_to_think(request, effort))
         except Exception as exc:
             if not _refuses_room(exc):
                 raise
         logger.info("llm_room_refused", model=request["model"], max_tokens=request["max_tokens"])
-        return await self._send(**request)
+        return await self._send(**_with_room_to_think(request, effort, room=0))
 
     async def _send(self, **request: Any) -> Any:
         """Call LiteLLM, and once more without a setting that the model refuses."""
@@ -1257,7 +1262,7 @@ class AsyncLLMClient:
             accum2: list[str] = []
             stream_usage: dict[str, int] = {"prompt_tokens": 0, "completion_tokens": 0}
             while True:
-                knew = model_str in _THINK_FIRST
+                knew, lost = model_str in _THINK_FIRST, dict(stream_usage)
                 finish: str | None = None
                 async for chunk in await self._acompletion(**completion_kwargs):
                     if chunk.choices:
@@ -1276,9 +1281,9 @@ class AsyncLLMClient:
                         pt = getattr(usage_obj, "prompt_tokens", None)
                         ct = getattr(usage_obj, "completion_tokens", None)
                         if pt:
-                            stream_usage["prompt_tokens"] = int(pt)
+                            stream_usage["prompt_tokens"] = lost["prompt_tokens"] + int(pt)
                         if ct:
-                            stream_usage["completion_tokens"] = int(ct)
+                            stream_usage["completion_tokens"] = lost["completion_tokens"] + int(ct)
                 if accum2 or knew or finish not in _OUTPUT_CAP_FINISH_REASONS:
                     break
                 # The thoughts took all the room, and nothing was shown yet: once more, with room.
