@@ -1,5 +1,7 @@
 """Tests for LLM client."""
 
+from types import SimpleNamespace
+
 import pytest
 
 from perspicacite.config.schema import LLMConfig, LLMProviderConfig
@@ -122,6 +124,77 @@ class TestAsyncLLMClient:
             assert chunks == ["Hello"]
         finally:
             litellm.acompletion = original
+
+
+class BadRequestError(Exception):
+    """Stands for LiteLLM's error, known by its name."""
+
+
+class TestModelsThatRefuseATemperature:
+    """Reasoning models set it themselves: Mistral 5 answers 400 to any other value than 1."""
+
+    REFUSAL = "temperature is controlled by reasoning_effort for this model; omit it or use 1.0."
+
+    @pytest.fixture
+    def sent(self, monkeypatch):
+        """Replace LiteLLM by a model that refuses a temperature, and keep what it was sent."""
+        import litellm
+
+        sent: list[dict] = []
+
+        class Answer(dict):
+            def __init__(self):
+                super().__init__(usage={})
+                part = SimpleNamespace(content="Answer")
+                self.choices = [SimpleNamespace(message=part, delta=part, finish_reason="stop")]
+
+        async def acompletion(**kwargs):
+            sent.append(kwargs)
+            if "temperature" in kwargs:
+                raise BadRequestError(self.REFUSAL)
+
+            async def chunks():
+                yield Answer()
+
+            return chunks() if kwargs.get("stream") else Answer()
+
+        monkeypatch.setattr(litellm, "acompletion", acompletion)
+        return sent
+
+    @pytest.fixture
+    def client(self):
+        # Without the disk cache, which would answer in place of the model.
+        return AsyncLLMClient(LLMConfig(default_provider="mistral", cache_enabled=False))
+
+    async def _ask(self, client, streamed):
+        request = dict(messages=[{"role": "user", "content": "Hello"}], model="mistral-5-0-flash")
+        if streamed:
+            return "".join([piece async for piece in client.stream(**request)])
+        return await client.complete(**request)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("streamed", [False, True])
+    async def test_the_request_is_sent_again_without_it(self, client, sent, streamed):
+        assert await self._ask(client, streamed) == "Answer"
+        assert ["temperature" in request for request in sent] == [True, False]
+
+    @pytest.mark.asyncio
+    async def test_the_model_is_remembered(self, client, sent):
+        for _ in range(3):
+            await self._ask(client, streamed=False)
+        assert ["temperature" in request for request in sent] == [True, False, False, False]
+
+    @pytest.mark.asyncio
+    async def test_another_refusal_is_not_hidden(self, client, monkeypatch):
+        import litellm
+
+        async def acompletion(**kwargs):
+            raise BadRequestError("this model does not exist")
+
+        monkeypatch.setattr(litellm, "acompletion", acompletion)
+        client.config.providers["mistral"] = LLMProviderConfig(max_retries=1)
+        with pytest.raises(Exception, match="does not exist"):
+            await self._ask(client, streamed=False)
 
 
 class TestLLMClientFallback:

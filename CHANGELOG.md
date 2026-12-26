@@ -145,6 +145,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - A key is enough to use Mistral, Gemini, OpenRouter or Hugging Face as `llm.default_provider`. The
   server started, then every question failed with "Unknown provider".
+- A model that sets its temperature itself, such as Mistral 5, is asked again without one, then
+  always without one. Every question failed with an error 400.
 - The web page offers deep research only when the server runs it, and a saved preference for it falls
   back to `advanced`. `GET /api/health` says so in `deep_research`.
 - `search_knowledge_base` over several knowledge bases flags retracted papers, as over one. The

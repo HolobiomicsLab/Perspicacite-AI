@@ -226,6 +226,12 @@ def _should_retry_llm(exc: BaseException) -> bool:
     return isinstance(exc, Exception) and not _is_deterministic_fail(exc)
 
 
+def _refuses_temperature(exc: BaseException) -> bool:
+    """Tell whether a provider refused the request because of its temperature."""
+    refused = type(exc).__name__ in ("BadRequestError", "UnsupportedParamsError")
+    return refused and "temperature" in str(exc).lower()
+
+
 def _stop_after_configured_attempts(retry_state: Any) -> bool:
     """Stop after the selected provider's configured attempt count."""
     client = retry_state.args[0]
@@ -459,6 +465,8 @@ class AsyncLLMClient:
     def __init__(self, config: LLMConfig):
         self.config = config
         self._litellm = None
+        # Models that set their temperature themselves, learned from their refusal.
+        self._no_temperature: set[str] = set()
         self.last_call: dict[str, bool | str | None] | None = None
         self._last_error: Exception | None = None
         self._last_finish_reason: str | None = None
@@ -604,6 +612,24 @@ class AsyncLLMClient:
             # In case the first import happened here, after other setup.
             install_redaction_filter()
         return self._litellm
+
+    async def _acompletion(self, **request: Any) -> Any:
+        """Call LiteLLM, without a temperature for the models that refuse one.
+
+        Reasoning models set it themselves, and LiteLLM does not know all of them.
+        """
+        litellm, model = self._get_litellm(), request["model"]
+        if model in self._no_temperature:
+            request.pop("temperature", None)
+        try:
+            return await litellm.acompletion(**request)
+        except Exception as exc:
+            if "temperature" not in request or not _refuses_temperature(exc):
+                raise
+            logger.info("llm_temperature_refused", model=model)
+            self._no_temperature.add(model)
+            request.pop("temperature")
+            return await litellm.acompletion(**request)
 
     def _get_provider_config(self, provider: str) -> LLMProviderConfig:
         """Get configuration for a provider.
@@ -906,7 +932,7 @@ class AsyncLLMClient:
             completion_kwargs.update(kwargs)
 
             t0 = time.monotonic()
-            response = await litellm.acompletion(**completion_kwargs)
+            response = await self._acompletion(**completion_kwargs)
             latency_ms = (time.monotonic() - t0) * 1000.0
 
             content = response.choices[0].message.content
@@ -1120,7 +1146,7 @@ class AsyncLLMClient:
             completion_kwargs.update(kwargs)
 
             t0 = time.monotonic()
-            response = await litellm.acompletion(**completion_kwargs)
+            response = await self._acompletion(**completion_kwargs)
 
             accum2: list[str] = []
             stream_usage: dict[str, int] = {"prompt_tokens": 0, "completion_tokens": 0}
