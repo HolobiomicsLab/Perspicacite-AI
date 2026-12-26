@@ -2,7 +2,7 @@
   "title": "Perspicacité: AI-powered scientific literature research assistant",
   "upload_type": "software",
   "version": "2.1.0",
-  "description": "Perspicacité is a local-first research assistant for scientific literature. It searches academic databases, builds knowledge bases from BibTeX, DOIs, Zotero and local documents, and answers research questions with six retrieval-augmented generation modes. It runs as a web app, a REST API and an MCP server for AI agents.",
+  "description": "Perspicacité is a local-first research assistant for scientific literature. It searches academic databases, builds knowledge bases from BibTeX, DOIs, Zotero and local documents, and answers research questions in several retrieval-augmented generation modes. It runs as a web app, a REST API and an MCP server for AI agents.",
   "license": "Apache-2.0",
   "keywords": [
     "scientific literature",

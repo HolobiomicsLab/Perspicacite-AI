@@ -142,6 +142,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The web page offers deep research only when the server runs it, and a saved preference for it falls
+  back to `advanced`. `GET /api/health` says so in `deep_research`.
+- `search_knowledge_base` over several knowledge bases flags retracted papers, as over one. The
+  usage guide and the skill for agents say what a notice means, and what its absence does not.
 - A question that names a paper, by its title in quotes or its DOI, no longer stops `basic` and
   `advanced` with an error when the search did not return that paper. The paper is looked up in the
   knowledge bases that are searched.

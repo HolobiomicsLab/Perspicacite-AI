@@ -6,6 +6,7 @@ from datetime import datetime
 
 from fastapi import APIRouter
 
+from perspicacite.rag import harness_research
 from perspicacite.web.state import app_state
 
 router = APIRouter()
@@ -28,6 +29,7 @@ async def health_check():
         "initialized": app_state.initialized,
         "timestamp": datetime.now().isoformat(),
         "llm": provider_info,
+        "deep_research": harness_research.is_on(getattr(app_state, "config", None)),
     }
 
 

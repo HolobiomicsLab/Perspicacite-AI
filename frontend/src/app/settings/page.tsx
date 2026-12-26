@@ -11,7 +11,7 @@ import {
   type RelevanceMethod,
   type ScreenMethod,
 } from "@/lib/preferences";
-import { MODES } from "@/lib/modes";
+import { useOfferedModes } from "@/lib/useOfferedModes";
 import {
   databaseDefaults,
   health,
@@ -43,6 +43,7 @@ export default function SettingsPage() {
     setPrefs((p) => (p ? { ...p, [key]: value } : p));
     setSaved(false);
   };
+  const modes = useOfferedModes(prefs?.defaultMode, (m) => update("defaultMode", m));
 
   const save = () => {
     if (!prefs) return;
@@ -138,7 +139,7 @@ export default function SettingsPage() {
                 value={prefs.defaultMode}
                 onChange={(v) => update("defaultMode", v as Preferences["defaultMode"])}
               >
-                {MODES.map((m) => (
+                {modes.map((m) => (
                   <option key={m.id} value={m.id}>
                     {m.label}
                   </option>

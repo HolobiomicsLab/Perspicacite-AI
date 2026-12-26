@@ -76,7 +76,7 @@ function AboutModal({ onClose }: { onClose: () => void }) {
           </h2>
           <p className="mt-2 text-sm leading-relaxed text-[var(--text-body)]">
             A literature AI assistant that searches your knowledge bases first
-            and falls back to the open scholarly web. Six retrieval modes,
+            and falls back to the open scholarly web. Several retrieval modes,
             transparent sources, no opaque RAG.
           </p>
 

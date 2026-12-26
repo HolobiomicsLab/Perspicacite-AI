@@ -1766,7 +1766,7 @@ async def search_knowledge_base(
                 {
                     "query": query,
                     "kb_names": kb_names,
-                    "results": chunks,
+                    "results": flag_results(state, chunks),
                     "asb_metadata": asb_md,
                 }
             )

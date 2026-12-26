@@ -1,15 +1,22 @@
 # Embedding Model & Reranker Selection Guide
 
-This document records the empirical basis for the default embedding model and reranker
-choices in each Perspicacité configuration file.
+This document records the measurements behind the embedding model of each Perspicacité
+configuration file. They were made in May 2026 with an evaluation program kept in a private
+repository (`perspicacite-eval`).
 
-Full benchmark data: [perspicacite-eval/docs/retrieval_benchmark_2026_05_26.md](https://github.com/HolobiomicsLab/perspicacite-eval/blob/main/docs/retrieval_benchmark_2026_05_26.md)
+Read the tables with two reservations:
+
+- **The reranking is done by the evaluation program**, on the documents Perspicacité returns.
+  Perspicacité itself does not rerank the passages of a knowledge base: its reranker screens
+  web results ([Embeddings and reranking](../concepts/embeddings-and-reranking.md)).
+- **Only the first five results were scored.** The scores are NDCG@5, which the program named
+  NDCG@10. They cannot be compared with published scores over ten or a hundred results.
 
 ---
 
 ## Quick Reference
 
-| Config file | Embedding | Dims | Reranker | NDCG@10 (SciFact) | Use when |
+| Config file | Embedding | Dims | Reranker of the evaluation | NDCG@5 (SciFact) | Use when |
 |---|---|---|---|---|---|
 | `config.yml` | all-MiniLM-L6-v2 | 384 | ms-marco-MiniLM-L-12-v2 | **0.851** | Dev, resource-constrained, fast setup |
 | `configs/embedders/bge_m3.yml` | BAAI/bge-m3 | 1024 | bge-reranker-v2-m3 | **0.879** | Production biomedical (recommended) |
@@ -23,15 +30,15 @@ All scores are from a controlled benchmark campaign (2026-05-26) using:
 
 - **Dataset**: SciFact dev set — 5,183 PubMed abstracts, 188 non-NEI claims (primary),
   300 all-claim BEIR variant (extended), BEIR/NFCorpus 323 nutrition queries (cross-domain)
-- **Metric**: NDCG@10, Recall@5, MRR on the gold `cited_doc_ids`
+- **Metric**: NDCG@5, Recall@5, MRR on the gold `cited_doc_ids`
 - **Retrieval**: vector mode, over-retrieve 4× (fetch 20 docs), cross-encoder rerank, evaluate at k=5
-- **System**: Perspicacité v2 + perspicacite-eval harness (open source)
+- **System**: Perspicacité v2 and the evaluation program
 
 ---
 
 ## Model Comparison — SciFact Biomedical (188 claims)
 
-| Embedding | Dims | Reranker | NDCG@10 | R@5 | MRR |
+| Embedding | Dims | Reranker of the evaluation | NDCG@5 | R@5 | MRR |
 |---|---|---|---|---|---|
 | all-MiniLM-L6-v2 | 384 | ms-marco-L-12 | 0.851 | 0.917 | 0.837 |
 | all-MiniLM-L6-v2 | 384 | bge-reranker-v2-m3 | 0.857 | 0.915 | 0.847 |
@@ -45,7 +52,7 @@ All scores are from a controlled benchmark campaign (2026-05-26) using:
 
 ## Cross-Domain Comparison — BEIR/NFCorpus (323 nutrition queries)
 
-| Embedding | NDCG@10 | Notes |
+| Embedding | NDCG, first five results | Notes |
 |---|---|---|
 | all-MiniLM-L6-v2 | 0.242 | Poor generalisation |
 | BAAI/bge-m3 | 0.249 | Biomedical gains don't transfer (+0.7 pp over MiniLM) |

@@ -503,6 +503,10 @@ _DECISION_RULES: list[str] = [
     "When generate_report returns truncated=true and completion_reason=max_tokens, "
     "the report hit its output cap; read warnings and treat the answer as incomplete.",
     "Always read the {success: true/false} envelope on every response before continuing.",
+    "A result with a retraction field was retracted or is under an expression of concern: "
+    "say so where you cite it, with its notice (https://doi.org/<notice_doi>). match=title "
+    "means that only the title agrees, to be checked. No field does not mean a sound paper: "
+    "the list may lack it, or the server may not check.",
     "An LLM-backed tool whose LLM call fails returns success=false with llm_failed=true; "
     "search and retrieval tools do not depend on the server LLM, so use their results "
     "and perform the reasoning client-side.",
