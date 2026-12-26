@@ -4,13 +4,28 @@ Perspicacité extracts PDF content in **two independent layers**:
 
 | Layer | Engine | Runs | Output | Speed |
 |-------|--------|------|--------|-------|
-| **Text** (always on) | PyMuPDF (`fitz`) → `pdfplumber` fallback | every PDF ingest | full body text + sections | fast (sub-second) |
+| **Text** (always on) | PDFium (`pypdfium2`) | every PDF ingest | full body text | fast (0.1 s for most papers) |
 | **Tables + figures** (opt-in, advanced) | docling layout model | only when enabled | structured tables as retrievable chunks | slow (CPU-bound, ~minutes/page) |
 
 The layers are decoupled: **text never depends on docling.** If the `[docling]`
 extra is not installed, the PDF exceeds the page cap, or docling errors/times
-out, you still get the full fitz text — you simply don't get the table chunks.
+out, you still get the full text — you simply don't get the table chunks.
 Enabling docling can only *add* content, never break ingest.
+
+## What the text layer does
+
+- **Columns** are read one after the other.
+- **Words cut at the end of a line** are joined. The document itself tells `hydro-gen`, which
+  becomes `hydrogen`, from `tumor-normal`, which keeps its hyphen.
+- **Line numbers** of manuscripts and preprints are left out.
+- **Signs that a font does not name** show as `�`, for instance a minus sign in an equation. They
+  are not dropped, because `�0.5` and `0.5` do not say the same.
+- **PDFs without readable characters** give no text. Perspicacité then uses another source, or the
+  abstract. This is the case of scanned pages, since there is no character recognition, and of
+  fonts that do not say which characters they draw.
+
+Papers keep the text they had when they were added. To read them again after an update, create the
+knowledge base again.
 
 ## Why docling is off by default
 
@@ -40,7 +55,7 @@ enough for routine use.
    ```
 
 3. Ingest **local PDF files** (the local-files / dropzone path). Each PDF gets
-   fitz text **plus** any tables docling extracts, added as searchable chunks
+   text **plus** any tables docling extracts, added as searchable chunks
    tagged `content_type="table"` (caption + page preserved in metadata).
 
 ## Guard behaviour (config knobs)
@@ -48,10 +63,10 @@ enough for routine use.
 - `docling_extract_tables_figures` (bool, default `false`) — master switch for
   the advanced layer.
 - `docling_max_pages` (int, default `40`) — documents with more pages skip
-  docling and use text-only fitz (avoids the worst-case multi-minute cost).
+  docling and keep the text only (avoids the worst-case multi-minute cost).
 - `docling_timeout_s` (int, default `600`) — per-document wall-clock cap. docling
   runs in a worker process; on timeout it is abandoned and ingest falls back to
-  the already-extracted fitz text. Every fallback logs one structured
+  the already-extracted text. Every fallback logs one structured
   `docling_fallback` event (`reason=oversized|timeout|error`).
 
 ## Scope and current limits
@@ -68,6 +83,8 @@ enough for routine use.
 
 ## Implementation pointers
 
+- Text: `src/perspicacite/pipeline/parsers/pdf.py` (`PDFParser.parse`, `join_cut_words`,
+  `without_line_numbers`, `is_readable`).
 - Converter + record mapping: `src/perspicacite/pipeline/parsers/docling_pdf.py`
   (`DoclingPDFParser`, `DoclingTable`, `DoclingFigure`,
   `figure_to_multimodal_record`). The converter forces
@@ -84,6 +101,6 @@ enough for routine use.
 
 If a knowledge base shows only abstracts, that is a **source** issue, not a
 docling one: a Zotero `.bib` carries abstracts only. To get full text, ingest
-the actual **PDFs** (local-file path) — the fast fitz layer already returns the
+the actual **PDFs** (local-file path) — the text layer already returns the
 complete body text, no docling required. Enable docling only when you also want
 the papers' **tables** as retrievable content.
