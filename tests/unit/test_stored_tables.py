@@ -107,6 +107,35 @@ def test_a_table_without_a_label_begins_with_its_sentence():
     assert text[slice(*table.head)] == "List of terms: Name | Meaning ||"
 
 
+FORMULAS = (
+    "We minimize KL ( p || q ) over the training set. The two are close when KL ( q ( z | x ) || "
+    "p ( z | x ) ) is small. The states are joined as h = [ a || b || c ] before the last layer. "
+    "Their norm || h || stays under one. Calls were kept when QD < 2.0 || MQ < 40.0 || FS > 60.0 . "
+)
+
+
+def test_a_formula_is_not_a_table():
+    """Two bars also write a divergence, a concatenation, a norm or a condition."""
+    assert find_tables(FORMULAS) == []
+
+
+def test_a_table_is_found_between_formulas():
+    (table,) = find_tables(f"{FORMULAS}{TEXT}{FORMULAS}")
+    (alone,) = find_tables(TEXT)
+    assert len(table.rows) == len(alone.rows)
+    assert table.head[1] - table.head[0] == alone.head[1] - alone.head[0]
+
+
+def test_a_bracket_left_open_in_a_cell_does_not_hide_the_end_of_its_row():
+    (table,) = find_tables("Table 1. Yields. Name | Yield || (Z-3-hexenol | 12 || Linalool | 7 ||")
+    assert len(table.rows) == 2
+
+
+def test_a_list_under_a_label_is_a_table_of_one_column():
+    (table,) = find_tables("Table 2. Steps of the method. Step || Wash the cells || Freeze them ||")
+    assert len(table.rows) == 2
+
+
 def test_a_text_without_tables_is_cut_as_before():
     pieces = sorted(_best_pieces(PROSE, "sentence", [(0, len(PROSE))]))
 
