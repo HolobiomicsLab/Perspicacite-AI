@@ -230,6 +230,12 @@ allow-direct-references = true
 [tool.hatch.build.targets.wheel]
 packages = ["src/perspicacite"]
 
+# The web page lives at the root of the repository. Without it, the server of an
+# installed package stops at its first import.
+[tool.hatch.build.targets.wheel.force-include]
+"static" = "perspicacite/web/static"
+"templates" = "perspicacite/web/templates"
+
 [tool.uv]
 # Override scilex's transitive httpx<0.28 pin so fastmcp 3.x can resolve.
 # Safe while the [scilex] extra is unused by the core / KB / MCP paths.
