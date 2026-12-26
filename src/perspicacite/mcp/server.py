@@ -2184,17 +2184,14 @@ async def add_papers_to_kb(
                         pdf_stats["failed"] += 1
 
         # Add to vector store
+        embedding = provider_for_kb(kb_meta, state.embedding_provider, state.config)
         dkb_config = KnowledgeBaseConfig(
-            vector_size=state.embedding_provider.dimension,
+            vector_size=embedding.dimension,
             chunk_size=state.config.knowledge_base.chunk_size,
             chunk_overlap=state.config.knowledge_base.chunk_overlap,
             chunking_method=state.config.knowledge_base.chunking_method,
         )
-        dkb = DynamicKnowledgeBase(
-            state.vector_store,
-            state.embedding_provider,
-            config=dkb_config,
-        )
+        dkb = DynamicKnowledgeBase(state.vector_store, embedding, config=dkb_config)
         dkb.collection_name = collection_name
         dkb._initialized = True
 
@@ -3219,7 +3216,7 @@ async def add_dois_to_kb(
 
         dkb = DynamicKnowledgeBase(
             state.vector_store,
-            state.embedding_provider,
+            provider_for_kb(kb_meta, state.embedding_provider, state.config),
         )
         dkb.collection_name = collection_name
         dkb._initialized = True
@@ -4239,13 +4236,14 @@ async def add_local_papers_to_kb(
     from perspicacite.models.kb import chroma_collection_name_for_kb
 
     collection_name = chroma_collection_name_for_kb(kb_name)
+    embedding = provider_for_kb(kb_meta, state.embedding_provider, state.config)
     dkb_config = KnowledgeBaseConfig(
-        vector_size=state.embedding_provider.dimension,
+        vector_size=embedding.dimension,
         chunk_size=state.config.knowledge_base.chunk_size,
         chunk_overlap=state.config.knowledge_base.chunk_overlap,
         chunking_method=state.config.knowledge_base.chunking_method,
     )
-    dkb = DynamicKnowledgeBase(state.vector_store, state.embedding_provider, config=dkb_config)
+    dkb = DynamicKnowledgeBase(state.vector_store, embedding, config=dkb_config)
     dkb.collection_name = collection_name
     dkb._initialized = True
 
@@ -4482,7 +4480,7 @@ async def ingest_urls_to_kb(
         if kb_meta is not None:
             dkb = DynamicKnowledgeBase(
                 vector_store=state.vector_store,
-                embedding_service=state.embedding_provider,
+                embedding_service=provider_for_kb(kb_meta, state.embedding_provider, state.config),
             )
             dkb.collection_name = kb_meta.collection_name
             dkb._initialized = True

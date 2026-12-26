@@ -633,62 +633,44 @@ async def test_ingest_skill_bundles_batch_composite_mode(
 
 
 @pytest.mark.asyncio
-async def test_ingest_skill_bundle_raises_on_embedding_conflict(
+async def test_an_older_kb_is_filled_with_its_own_embedding_model(
     tmp_path: Path, deterministic_embedder, monkeypatch
 ):
-    """A pre-existing KB built with a *different* embedding model must
-    raise :class:`EmbeddingModelConflictError` before any new chunks
-    are written. The check lives in ``github_kb._add_papers_to_kb``.
-    """
-    from perspicacite.models.kb import (
-        ChunkConfig,
-        KnowledgeBase,
-        chroma_collection_name_for_kb,
-    )
+    """The model of the server would mix its vectors with the stored ones."""
+    from perspicacite.models.kb import KnowledgeBase, chroma_collection_name_for_kb
     from perspicacite.pipeline import github_kb
-    from perspicacite.rag.kb_compat import EmbeddingModelConflictError
+    from perspicacite.rag import kb_compat
 
-    # Pre-stamp a KB record under the target name with a *different*
-    # embedding model than the deterministic embedder reports.
     ss = await _make_session_store(tmp_path)
-    target_kb_name = "conflict_kb"
-    pre_existing = KnowledgeBase(
-        name=target_kb_name,
-        description="pre-existing — embedded with model-A",
-        collection_name=chroma_collection_name_for_kb(target_kb_name),
-        embedding_model="model-A",  # NOT "deterministic-mock"
-        chunk_config=ChunkConfig(),
+    collection = chroma_collection_name_for_kb("older")
+    await ss.save_kb_metadata(
+        KnowledgeBase(name="older", collection_name=collection, embedding_model="model-A")
     )
-    await ss.save_kb_metadata(pre_existing)
+    asked: list[str] = []
 
-    # Avoid touching the DOI ingest path; the conflict must trip before
-    # we get anywhere near it.
-    async def _no_ingest(*a, **kw):  # noqa: ARG001
-        raise AssertionError(
-            "linked-paper ingest should not run when the embedding "
-            "conflict trips first"
-        )
+    class ModelA:
+        model_name = "model-A"
+        dimension = deterministic_embedder.dimension
 
-    monkeypatch.setattr(github_kb, "ingest_dois_into_kb", _no_ingest)
+        async def embed(self, texts):
+            asked.extend(texts)
+            return await deterministic_embedder.embed(texts)
 
-    cfg = _make_config()
+    own = ModelA()
+    monkeypatch.setattr(kb_compat, "_load_provider", lambda name: {"model-A": own}[name])
     vs = _make_chroma_store(tmp_path, deterministic_embedder)
+    await vs.create_collection(collection)
 
-    with pytest.raises(EmbeddingModelConflictError) as excinfo:
-        await github_kb.ingest_skill_bundle(
-            source=SAMPLE_BUNDLE,
-            kb_name=target_kb_name,
-            config=cfg,
-            vector_store=vs,
-            embedding_service=deterministic_embedder,
-            session_store=ss,
-            ingest_linked_papers=False,
-        )
-
-    err = excinfo.value
-    assert err.kb_name == target_kb_name
-    assert err.existing_model == "model-A"
-    assert err.attempted_model == deterministic_embedder.model_name
+    summary = await github_kb.ingest_skill_bundle(
+        source=SAMPLE_BUNDLE,
+        kb_name="older",
+        config=_make_config(),
+        vector_store=vs,
+        embedding_service=deterministic_embedder,
+        session_store=ss,
+        ingest_linked_papers=False,
+    )
+    assert len(asked) == summary.chunks_added > 0
 
 
 @pytest.mark.asyncio

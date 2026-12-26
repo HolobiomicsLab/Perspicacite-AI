@@ -93,6 +93,20 @@ class EmbeddingProvider(Protocol):
         ...
 
 
+async def embed_to_store(provider: EmbeddingProvider, texts: list[str]) -> list[list[float]]:
+    """Return one vector per text, or an error that names the model that did not give them.
+
+    A KB keeps its model, which may not be the one the server is configured with.
+    """
+    try:
+        return await provider.embed(texts)
+    except Exception as exc:
+        model = getattr(provider, "model_name", "unknown")
+        raise EmbeddingFailedError(
+            f"the embedding model {model!r} gave no vector for {len(texts)} text(s): {exc}"
+        ) from exc
+
+
 class LiteLLMEmbeddingProvider:
     """
     Embedding provider using LiteLLM.
