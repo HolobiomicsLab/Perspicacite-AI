@@ -60,7 +60,7 @@ Score candidate papers by relevance to a research query.
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
-| `candidates` | array[string] or array[object] | required | Strings (DOIs or titles) OR dicts with doi/title/abstract. |
+| `candidates` | array[string or object] | required | Strings (DOIs or titles) OR dicts with doi/title/abstract. |
 | `query` | string | required | The research query / topic to screen against. |
 | `method` | string | `"bm25"` | "bm25" (fast, no LLM) or "llm" (LLM-rated 0-1 with one-line reasons). |
 | `threshold` | number | `0.3` | Keep papers scoring >= this value (0..1). |

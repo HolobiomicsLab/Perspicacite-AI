@@ -19,6 +19,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the unknown name.
 - Every MCP tool answers with `success`, as the guide for agents says. Fourteen tools, for local
   files, URLs, capsules and Zotero, left it out.
+- Files and web pages sent to a knowledge base that does not exist are an error, and so is an
+  ingestion that fails. `ingest_local_documents` and `ingest_urls_to_kb` answered `success` with
+  no chunk added.
+- `extract_claims_from_passages` gives its claims when the private package that checks them is
+  missing, with a warning. It crashed as soon as it found one.
 - `general_web_search` says that it needs the `browser` extra, or that DuckDuckGo refused. It gave
   an empty list with `success`.
 - `screen_papers` takes titles, DOIs and records in the same list, as its description says.

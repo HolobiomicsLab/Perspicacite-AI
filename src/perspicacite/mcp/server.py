@@ -219,6 +219,21 @@ def _with_success(tool: Any) -> Any:
     return answer
 
 
+class _InlineJob:
+    """Stands for the job registry when a tool waits for the ingestion itself."""
+
+    error: str | None = None
+
+    async def publish(self, job_id: str, event: dict[str, Any]) -> None:
+        """No one follows the progress."""
+
+    async def finish(self, job_id: str, result: dict[str, Any]) -> None:
+        """The caller reads the result that the ingestion returns."""
+
+    async def fail(self, job_id: str, error: str) -> None:
+        self.error = error
+
+
 def _llm_error(message: str, exc: BaseException, **extra: Any) -> str:
     """Emit a failed MCP envelope for an LLM call."""
     from perspicacite.llm.failures import format_llm_error
@@ -1010,7 +1025,7 @@ async def general_web_search(
         logger.error("mcp_general_web_search_error", error=str(e), query=query[:80])
         return _json_error(f"General web search failed: {e}")
 
-    if provider.problem:
+    if not raw_results and provider.problem:
         return _json_error(f"General web search did not run: {provider.problem}")
     if not raw_results:
         return _json_ok({"results": [], "count": 0, "method": "none"})
@@ -4181,18 +4196,8 @@ async def ingest_local_documents(
     except LocalDocsValidationError as exc:
         return {"error": str(exc)}
 
-    class _Reg:
-        async def publish(self, jid, ev):
-            pass
-
-        async def finish(self, jid, res):
-            self._res = res
-
-        async def fail(self, jid, err):
-            self._err = err
-
-    reg = _Reg()
-    return await _ingest(
+    reg = _InlineJob()
+    added = await _ingest(
         kb_name=kb_name,
         paths=validated,
         app_state=mcp_state,
@@ -4200,6 +4205,7 @@ async def ingest_local_documents(
         job_id="mcp-inline",
         recursive=recursive,
     )
+    return {**added, "error": reg.error} if reg.error else added
 
 
 @mcp.tool()
@@ -4409,6 +4415,8 @@ async def ingest_urls_to_kb(
         return {"added_chunks": 0, "files": 0, "results": []}
     if len(urls) > 50:
         return {"error": "url batch too large (max 50)"}
+    if await state.session_store.get_kb_metadata(kb_name) is None:
+        return {"error": f"Knowledge base '{kb_name}' not found"}
 
     import re as _re
     from pathlib import Path
@@ -4561,17 +4569,7 @@ async def ingest_urls_to_kb(
             "results": results,
         }
 
-    class _Reg:
-        async def publish(self, jid, ev):
-            pass
-
-        async def finish(self, jid, res):
-            self._res = res
-
-        async def fail(self, jid, err):
-            self._err = err
-
-    reg = _Reg()
+    reg = _InlineJob()
     ingest_result = await _ingest(
         kb_name=kb_name,
         paths=written_paths,
@@ -4580,11 +4578,12 @@ async def ingest_urls_to_kb(
         job_id="mcp-url-ingest",
         recursive=False,
     )
-    return {
+    answer = {
         "added_chunks": int(ingest_result.get("added_chunks", 0)) + int(arxiv_chunks),
         "files": int(ingest_result.get("files", 0)) + len(arxiv_dois),
         "results": results,
     }
+    return {**answer, "error": reg.error} if reg.error else answer
 
 
 @mcp.tool()
@@ -7405,6 +7404,8 @@ async def extract_claims_from_passages(
     quote_exact is present only when verified/repaired (never fabricated for an
     unverified quote). Returns
     {success, claims:[...], claims_valid: bool, validation_report?: str}.
+    ``claims_valid`` is null, with a warning, when the server lacks the package
+    that checks the claims.
     Use after retrieval (e.g. get_relevant_passages) to produce a machine-
     readable, standards-compliant claim set instead of prose.
 
@@ -7477,7 +7478,13 @@ async def extract_claims_from_passages(
 
     claims = anchor_claims(claims, norm_passages)
 
-    conforms, report = validate_claims(claims, domain_adapter=adapter) if claims else (True, "")
+    try:
+        conforms, report = validate_claims(claims, domain_adapter=adapter) if claims else (True, "")
+    except ImportError:
+        note = "The claims were not checked against the standard: indicium, a private package, "
+        return _json_ok(
+            {"claims": claims, "claims_valid": None, "warnings": [note + "is not installed."]}
+        )
     out: dict = {"claims": claims, "claims_valid": conforms}
     if not conforms:
         out["validation_report"] = report
