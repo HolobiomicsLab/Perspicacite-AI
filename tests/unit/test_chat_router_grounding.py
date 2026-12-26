@@ -2,7 +2,7 @@
 """A follow-up question in the basic mode takes its context from the earlier turns.
 
 The context is asked for when the client gives none, and it reaches the answer with and without
-streaming. The web page streams: it paid for the context and lost it.
+streaming. The web page streams: the context was drawn, by a call to a model, and lost.
 """
 
 import json
