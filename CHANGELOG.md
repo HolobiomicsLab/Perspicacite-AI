@@ -12,9 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [2.2.0] - 2026-12-26
 
 The question modes and the passage tools read what answers the question, wherever it stands in a
-paper, tables included. Texts that are incomplete and papers that were retracted are said so. An
-agent can do the synthesis itself, with the same passages as the server, and deep research now
-runs in that agent.
+paper, tables included. They say when a text is incomplete and when a paper was retracted. An agent
+can write the answer itself from the same passages as the server, and deep research now runs in
+that agent.
 
 ### Added
 
