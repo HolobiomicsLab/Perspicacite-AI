@@ -7426,6 +7426,7 @@ async def extract_claims_from_passages(
             model=resolved_model,
             provider=provider,
             domain_adapter=adapter,
+            strict=True,
         )
     except Exception as exc:
         logger.warning("extract_claims_llm_failed", error_type=type(exc).__name__)

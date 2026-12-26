@@ -1,12 +1,14 @@
 """Tests for src/perspicacite/pipeline/extraction.py."""
 from __future__ import annotations
 
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 
 from perspicacite.pipeline.extraction import (
     Passage,
+    UnreadableAnswerError,
     classify_license_tier,
     extract_structured,
     handle_quote_for_license,
@@ -122,3 +124,47 @@ async def test_extract_structured_empty_passages_returns_empty():
     )
     assert out == []
     llm.complete.assert_not_awaited()
+
+
+async def test_the_records_before_a_cut_are_kept():
+    llm = _llm('Here is the list: [{"name":"temp","units":"C"},{"name":"pH","uni')
+    out = await _extract(llm, n_passages=1)
+    assert out == [{"name": "temp", "units": "C"}]
+    assert out.failures == []
+
+
+@pytest.mark.parametrize("answer", ["", "I found no parameter.", '{"name": "temp"}'])
+async def test_an_answer_without_a_list_is_a_failure(answer):
+    out = await _extract(_llm(answer), n_passages=1)
+    assert out == []
+    assert [type(e) for e in out.failures] == [UnreadableAnswerError]
+
+
+async def test_an_empty_list_is_an_answer():
+    out = await _extract(_llm("[]"), n_passages=1)
+    assert (out, out.failures, out.successful_batches) == ([], [], 1)
+
+
+async def test_passages_are_read_in_small_groups_and_a_failed_group_hides_no_other():
+    """Eight passages in one call gave a list longer than the answer limit."""
+
+    async def complete(messages, **options):
+        text = messages[0]["content"]
+        if "passage 3" in text:
+            raise RuntimeError("refused")
+        return '[{"name": "%s"}]' % ("first" if "passage 0" in text else "last")
+
+    out = await _extract(SimpleNamespace(complete=complete), n_passages=7)
+    assert [r["name"] for r in out] == ["first", "last"]
+    assert (out.batch_count, out.successful_batches, len(out.failures)) == (3, 2, 1)
+
+
+async def _extract(llm, n_passages):
+    return await extract_structured(
+        llm_client=llm,
+        passages=[Passage(text=f"passage {i}", source_doi="d") for i in range(n_passages)],
+        prompt_template="x",
+        schema={},
+        what="p",
+        dedup_key=lambda r: r.get("name"),
+    )

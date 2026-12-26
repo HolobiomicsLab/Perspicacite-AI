@@ -69,6 +69,27 @@ async def test_extract_claims_strips_markdown_json_fence(wrapper):
 
 
 @pytest.mark.unit
+async def test_the_claims_before_a_cut_are_kept():
+    slots = dict.fromkeys(("context", "subject", "relation", "object"), "s")
+    whole = json.dumps({"claims": [slots | {"qualifier": "inhibits"}]})
+    llm = AsyncMock()
+    llm.complete = AsyncMock(return_value=whole.removesuffix("]}") + ', {"context": "y", "sub')
+    claims = await extract_claims(llm_client=llm, passages=[{"chunk_text": "t"}], strict=True)
+    assert [c["subject"] for c in claims] == ["s"]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("answer", ["", "No claim here.", "[1, 2]"])
+async def test_an_unreadable_answer_is_an_error_when_asked(answer):
+    llm = AsyncMock()
+    llm.complete = AsyncMock(return_value=answer)
+    call = dict(llm_client=llm, passages=[{"chunk_text": "t"}])
+    assert await extract_claims(**call) == []
+    with pytest.raises(ValueError, match="no list of claims"):
+        await extract_claims(**call, strict=True)
+
+
+@pytest.mark.unit
 async def test_extract_claims_handles_raw_json_unchanged():
     """Raw (un-fenced) JSON must continue to parse — the fence stripper
     must be a no-op when no fence is present."""

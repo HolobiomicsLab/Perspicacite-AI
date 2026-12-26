@@ -227,15 +227,51 @@ def _should_retry_llm(exc: BaseException) -> bool:
     return isinstance(exc, Exception) and not _is_deterministic_fail(exc)
 
 
-# Models that set their temperature themselves, learned from their refusal. LiteLLM does
-# not know all of them. Kept for the process, since the LLM proxy makes a client per request.
+# What this process learned about some models, from their answers and their refusals. LiteLLM
+# does not know all of them. Kept here, since the LLM proxy makes a client per request.
 _SET_THEIR_TEMPERATURE: set[str] = set()
+_THINK_FIRST: set[str] = set()
+_SET_THEIR_EFFORT: set[str] = set()
+
+# The thoughts of a model count in the limit of its answer: this room is added for them.
+_ROOM_TO_THINK = 4096
+# A score, a query or a short list, up to this limit, needs few thoughts.
+_SHORT_ANSWER = 1500
 
 
-def _refuses_temperature(exc: BaseException) -> bool:
-    """Tell whether a provider refused the request because of its temperature."""
-    refused = type(exc).__name__ in ("BadRequestError", "UnsupportedParamsError")
-    return refused and "temperature" in str(exc).lower()
+def _refused_setting(exc: BaseException, request: dict[str, Any]) -> str | None:
+    """Name the setting of the request that a provider refused, if the call can do without.
+
+    A usual temperature refused, from 0 to 1, means that the model sets it itself. A higher
+    one can be a mistake of the caller, who gets the error.
+    """
+    if type(exc).__name__ not in ("BadRequestError", "UnsupportedParamsError"):
+        return None
+    message, temperature = str(exc).lower(), request.get("temperature")
+    if temperature is not None and "temperature" in message:
+        return "temperature" if 0 <= temperature <= 1 else None
+    if "reasoning_effort" in request and "reasoning_effort" in message:
+        return "reasoning_effort"
+    return None
+
+
+def _refuses_room(exc: BaseException) -> bool:
+    """Tell whether the limit of the answer passes what the model or its server can hold."""
+    refused = type(exc).__name__ in ("BadRequestError", "ContextWindowExceededError")
+    words, message = ("max_tokens", "max_completion_tokens", "context"), str(exc).lower()
+    return refused and any(word in message for word in words)
+
+
+def _with_room_to_think(request: dict[str, Any], effort: str | None) -> dict[str, Any]:
+    """Return the request with room for the thoughts, and few of them for a short answer."""
+    limit = request["max_tokens"]
+    if effort is None and limit <= _SHORT_ANSWER:
+        effort = "low"
+    roomy = request | {"max_tokens": limit + _ROOM_TO_THINK}
+    if effort and request["model"] not in _SET_THEIR_EFFORT:
+        # Without the second setting, LiteLLM drops the first for models it does not know.
+        roomy |= {"reasoning_effort": effort, "allowed_openai_params": ["reasoning_effort"]}
+    return roomy
 
 
 def _stop_after_configured_attempts(retry_state: Any) -> bool:
@@ -278,6 +314,18 @@ _OUTPUT_CAP_FINISH_REASONS = frozenset({"length", "max_tokens"})
 def _is_cut_at_output_cap(response: Any) -> bool:
     """Whether the provider stopped this response at the output cap."""
     return _finish_reason(response) in _OUTPUT_CAP_FINISH_REASONS
+
+
+def _is_cut_while_thinking(response: Any) -> bool:
+    """Whether the output cap came before the first word of the answer."""
+    return _is_cut_at_output_cap(response) and not response.choices[0].message.content
+
+
+def _has_thoughts(response: Any) -> bool:
+    """Whether a response, or the last part of a stream, counts tokens of thoughts."""
+    details = getattr(getattr(response, "usage", None), "completion_tokens_details", None)
+    tokens = getattr(details, "reasoning_tokens", None)
+    return isinstance(tokens, int) and tokens > 0
 
 
 @dataclass(slots=True)
@@ -618,29 +666,77 @@ class AsyncLLMClient:
         return self._litellm
 
     async def _acompletion(self, **request: Any) -> Any:
-        """Call LiteLLM with the key of the provider, and without a temperature if it refuses one.
+        """Call LiteLLM with the key of the provider, and room for a model that thinks first.
 
-        A usual temperature refused, from 0 to 1, means that the model sets it itself. A
-        higher one can be a mistake of the caller, who gets the error.
+        Such a model is known by its first answer. When its thoughts took all the room, the
+        call is sent once more. ``reasoning_effort`` goes only to these models: it would make
+        others think.
         """
-        litellm, model = self._get_litellm(), request["model"]
+        model, effort = request["model"], request.pop("reasoning_effort", None)
         credential = LLM_PROVIDER_CREDENTIALS.get(model.split("/")[0])
         if credential and not request.get("api_key"):
             request["api_key"] = get_credential(credential)
+        if model in _THINK_FIRST:
+            return await self._send_with_room(request, effort)
+        response = await self._send(**request)
+        if request.get("stream"):  # read by the caller
+            return response
+        silent = _is_cut_while_thinking(response)
+        if silent or _has_thoughts(response):
+            _THINK_FIRST.add(model)
+        if not silent:
+            return response
+        logger.info("llm_cut_while_thinking", model=model, max_tokens=request["max_tokens"])
+        self._count_lost_answer(model, response)
+        return await self._send_with_room(request, effort)
+
+    async def _send_with_room(self, request: dict[str, Any], effort: str | None) -> Any:
+        """Call a model that thinks first, with room for its thoughts if it accepts it."""
+        try:
+            return await self._send(**_with_room_to_think(request, effort))
+        except Exception as exc:
+            if not _refuses_room(exc):
+                raise
+        logger.info("llm_room_refused", model=request["model"], max_tokens=request["max_tokens"])
+        return await self._send(**request)
+
+    async def _send(self, **request: Any) -> Any:
+        """Call LiteLLM, and once more without a setting that the model refuses."""
+        litellm, model = self._get_litellm(), request["model"]
+        refused: dict[str, Any] = {}
         if model in _SET_THEIR_TEMPERATURE:
             request.pop("temperature", None)
-        temperature = request.get("temperature")
-        try:
-            return await litellm.acompletion(**request)
-        except Exception as exc:
-            if temperature is None or not 0 <= temperature <= 1 or not _refuses_temperature(exc):
-                raise
-        logger.info("llm_temperature_refused", model=model, temperature=temperature)
-        request.pop("temperature")
-        response = await litellm.acompletion(**request)
-        if temperature > 0:  # some models refuse only 0
+        while True:
+            try:
+                response = await litellm.acompletion(**request)
+                break
+            except Exception as exc:
+                setting = _refused_setting(exc, request)
+                if setting is None:
+                    raise
+            refused[setting] = request.pop(setting)
+            logger.info("llm_setting_refused", model=model, setting=setting, value=refused[setting])
+        if refused.get("temperature"):  # some models refuse only 0
             _SET_THEIR_TEMPERATURE.add(model)
+        if "reasoning_effort" in refused:
+            _SET_THEIR_EFFORT.add(model)
         return response
+
+    @staticmethod
+    def _count_lost_answer(model: str, response: Any) -> None:
+        """Count in the budget an answer that is paid but holds no text."""
+        from perspicacite.llm.budget import get_budget_tracker
+
+        tracker, usage = get_budget_tracker(), getattr(response, "usage", None)
+        if tracker is None or usage is None:
+            return
+        provider, _, name = model.partition("/")
+        tracker.record(
+            provider=provider,
+            model=name,
+            input_tokens=int(getattr(usage, "prompt_tokens", 0) or 0),
+            output_tokens=int(getattr(usage, "completion_tokens", 0) or 0),
+        )
 
     def _get_provider_config(self, provider: str) -> LLMProviderConfig:
         """Get configuration for a provider.
@@ -1158,29 +1254,36 @@ class AsyncLLMClient:
             completion_kwargs.update(kwargs)
 
             t0 = time.monotonic()
-            response = await self._acompletion(**completion_kwargs)
-
             accum2: list[str] = []
             stream_usage: dict[str, int] = {"prompt_tokens": 0, "completion_tokens": 0}
-            async for chunk in response:
-                if chunk.choices:
-                    if call_result is not None:
-                        call_result.finish_reason = (
-                            _finish_reason(chunk) or call_result.finish_reason
-                        )
-                    piece = chunk.choices[0].delta.content
-                    if piece:
-                        accum2.append(piece)
-                        yield piece
-                # Final chunk often carries .usage when include_usage=True.
-                usage_obj = getattr(chunk, "usage", None)
-                if usage_obj is not None:
-                    pt = getattr(usage_obj, "prompt_tokens", None)
-                    ct = getattr(usage_obj, "completion_tokens", None)
-                    if pt:
-                        stream_usage["prompt_tokens"] = int(pt)
-                    if ct:
-                        stream_usage["completion_tokens"] = int(ct)
+            while True:
+                knew = model_str in _THINK_FIRST
+                finish: str | None = None
+                async for chunk in await self._acompletion(**completion_kwargs):
+                    if chunk.choices:
+                        finish = _finish_reason(chunk) or finish
+                        if call_result is not None:
+                            call_result.finish_reason = finish
+                        piece = chunk.choices[0].delta.content
+                        if piece:
+                            accum2.append(piece)
+                            yield piece
+                    if _has_thoughts(chunk):
+                        _THINK_FIRST.add(model_str)
+                    # Final chunk often carries .usage when include_usage=True.
+                    usage_obj = getattr(chunk, "usage", None)
+                    if usage_obj is not None:
+                        pt = getattr(usage_obj, "prompt_tokens", None)
+                        ct = getattr(usage_obj, "completion_tokens", None)
+                        if pt:
+                            stream_usage["prompt_tokens"] = int(pt)
+                        if ct:
+                            stream_usage["completion_tokens"] = int(ct)
+                if accum2 or knew or finish not in _OUTPUT_CAP_FINISH_REASONS:
+                    break
+                # The thoughts took all the room, and nothing was shown yet: once more, with room.
+                _THINK_FIRST.add(model_str)
+                logger.info("llm_cut_while_thinking", model=model_str, max_tokens=max_tokens)
 
             latency_ms = (time.monotonic() - t0) * 1000.0
             logger.info(

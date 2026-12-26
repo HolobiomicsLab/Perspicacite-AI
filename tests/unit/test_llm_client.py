@@ -8,6 +8,10 @@ from perspicacite.config.schema import LLMConfig, LLMProviderConfig
 from perspicacite.llm.client import AsyncLLMClient
 
 
+class _Response(dict):
+    """LiteLLM answers are read both as an object and as a dict."""
+
+
 class TestAsyncLLMClient:
     """Tests for AsyncLLMClient."""
 
@@ -247,6 +251,143 @@ class TestModelsThatRefuseATemperature:
         client.config.providers["mistral"] = LLMProviderConfig(max_retries=1)
         with pytest.raises(Exception, match="does not exist"):
             await self._ask(client, streamed=False)
+
+
+class TestModelsThatThinkFirst:
+    """Mistral 5 and others write thoughts before the answer, inside the same limit."""
+
+    @pytest.fixture(autouse=True)
+    def forget(self, monkeypatch):
+        for name in ("_THINK_FIRST", "_SET_THEIR_EFFORT", "_SET_THEIR_TEMPERATURE"):
+            monkeypatch.setattr(f"perspicacite.llm.client.{name}", set())
+
+    @pytest.fixture
+    def model(self, monkeypatch):
+        """Replace LiteLLM by a model that thinks, and keep what it was sent."""
+        import litellm
+
+        model = SimpleNamespace(
+            thoughts=900, few_thoughts=300, sent=[], refuses_effort=False, longest=100_000
+        )
+
+        def answer(limit, effort):
+            thoughts = min(model.few_thoughts if effort == "low" else model.thoughts, limit)
+            words = ["Ans", "wer"][: limit - thoughts]
+            details = SimpleNamespace(reasoning_tokens=thoughts)
+            usage = SimpleNamespace(
+                prompt_tokens=10,
+                completion_tokens=thoughts + len(words),
+                completion_tokens_details=details,
+            )
+            part = SimpleNamespace(content="".join(words))
+            end = "stop" if len(words) == 2 else "length"
+            choice = SimpleNamespace(message=part, delta=part, finish_reason=end)
+            whole = _Response(usage={})
+            whole.choices, whole.usage = [choice], usage
+            return whole
+
+        async def acompletion(**kwargs):
+            model.sent.append(kwargs)
+            if model.refuses_effort and "reasoning_effort" in kwargs:
+                raise BadRequestError("reasoning_effort low is not supported for this model")
+            if kwargs["max_tokens"] > model.longest:
+                raise BadRequestError("max_tokens is too large for the context of this model")
+            whole = answer(kwargs["max_tokens"], kwargs.get("reasoning_effort"))
+
+            async def chunks():
+                yield whole
+
+            return chunks() if kwargs.get("stream") else whole
+
+        monkeypatch.setattr(litellm, "acompletion", acompletion)
+        return model
+
+    @pytest.fixture
+    def client(self):
+        return AsyncLLMClient(LLMConfig(default_provider="mistral", cache_enabled=False))
+
+    async def _ask(self, client, streamed=False, **options):
+        request = dict(messages=[{"role": "user", "content": "Hello"}], model="m", **options)
+        if streamed:
+            return "".join([piece async for piece in client.stream(**request)])
+        return await client.complete(**request)
+
+    @staticmethod
+    def _limits(model):
+        return [(r["max_tokens"], r.get("reasoning_effort")) for r in model.sent]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("streamed", [False, True])
+    async def test_a_call_cut_before_its_first_word_is_sent_again_with_room(
+        self, client, model, streamed
+    ):
+        assert await self._ask(client, streamed, max_tokens=800) == "Answer"
+        assert self._limits(model) == [(800, None), (4896, "low")]
+        # LiteLLM would drop the effort for a model that it does not know.
+        assert model.sent[1]["allowed_openai_params"] == ["reasoning_effort"]
+
+    @pytest.mark.asyncio
+    async def test_the_next_calls_have_room_at_once(self, client, model):
+        await self._ask(client, max_tokens=800)
+        model.sent.clear()
+        # The LLM proxy makes a client for each request.
+        assert await self._ask(AsyncLLMClient(client.config), max_tokens=20) == "Answer"
+        assert self._limits(model) == [(4116, "low")]
+
+    @pytest.mark.asyncio
+    async def test_a_long_answer_keeps_the_effort_of_the_model(self, client, model):
+        model.thoughts = 5000
+        assert await self._ask(client, max_tokens=4000) == "Answer"
+        assert self._limits(model) == [(4000, None), (8096, None)]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("streamed", [False, True])
+    async def test_a_complete_answer_is_kept_and_teaches_that_the_model_thinks(
+        self, client, model, streamed
+    ):
+        model.thoughts = 50
+        assert await self._ask(client, streamed, max_tokens=800) == "Answer"
+        await self._ask(client, max_tokens=800)
+        assert self._limits(model) == [(800, None), (4896, "low")]
+
+    @pytest.mark.asyncio
+    async def test_an_answer_cut_in_its_text_is_kept(self, client, model):
+        """It took time, and a second one could pass the time limit."""
+        model.thoughts = 799
+        assert await self._ask(client, max_tokens=800) == "Ans"
+        assert len(model.sent) == 1
+
+    @pytest.mark.asyncio
+    async def test_a_model_that_does_not_think_is_asked_as_before(self, client, model):
+        model.thoughts = 0
+        for _ in range(2):
+            assert await self._ask(client, max_tokens=1, reasoning_effort="low") == "Ans"
+        assert self._limits(model) == [(1, None), (1, None)]
+
+    @pytest.mark.asyncio
+    async def test_an_effort_refused_by_the_model_is_left_out(self, client, model):
+        model.refuses_effort = True
+        assert await self._ask(client, max_tokens=800) == "Answer"
+        await self._ask(client, max_tokens=800)
+        assert self._limits(model) == [(800, None), (4896, "low"), (4896, None), (4896, None)]
+
+    @pytest.mark.asyncio
+    async def test_a_model_without_place_for_more_keeps_the_limit_of_the_call(self, client, model):
+        """A local server refuses a limit that passes its context."""
+        model.thoughts, model.longest = 50, 2000
+        for _ in range(2):
+            assert await self._ask(client, max_tokens=800) == "Answer"
+        assert self._limits(model) == [(800, None), (4896, "low"), (800, None)]
+
+    @pytest.mark.asyncio
+    async def test_the_empty_answer_counts_in_the_budget(self, client, model, monkeypatch):
+        recorded = []
+        tracker = SimpleNamespace(check=lambda: None, record=lambda **k: recorded.append(k))
+        monkeypatch.setattr("perspicacite.llm.budget.get_budget_tracker", lambda: tracker)
+        await self._ask(client, max_tokens=800)
+        assert recorded[0] == dict(
+            provider="mistral", model="m", input_tokens=10, output_tokens=800
+        )
 
 
 class TestLLMClientFallback:
