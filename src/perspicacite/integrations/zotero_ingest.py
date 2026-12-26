@@ -14,7 +14,7 @@ from perspicacite.config.credentials import download_kwargs
 from perspicacite.logging import get_logger
 from perspicacite.models.papers import Author, Paper, PaperSource
 from perspicacite.pipeline.download import retrieve_paper_content
-from perspicacite.rag.dynamic_kb import DynamicKnowledgeBase
+from perspicacite.rag.kb_compat import open_kb_to_add
 
 if TYPE_CHECKING:
     from perspicacite.integrations.zotero import ZoteroClient
@@ -331,16 +331,9 @@ async def build_kbs_from_zotero(
 
             added_chunks = 0
             if papers:
-                dkb = DynamicKnowledgeBase(
-                    vector_store=app_state.vector_store,
-                    embedding_service=app_state.embedding_provider,
-                )
-                dkb.collection_name = kb.collection_name
-                dkb._initialized = True
+                dkb = open_kb_to_add(app_state, kb)
                 added_chunks = await dkb.add_papers(papers, include_full_text=True)
-                kb.paper_count += len(papers)
-                kb.chunk_count += added_chunks
-                await app_state.session_store.save_kb_metadata(kb)
+                await app_state.session_store.save_kb_counts(kb, app_state.vector_store)
 
             # Cycle A: on-disk capsule artifacts per added paper (metadata + resources + blocks).
             # Skip per-paper if capsule auto-build disabled.
@@ -349,7 +342,7 @@ async def build_kbs_from_zotero(
                 for p in papers:
                     try:
                         await build_capsule(
-                            paper=p, pdf_path=None, kb_name=entry.kb_name,
+                            paper=p, kb_name=entry.kb_name,
                             app_state=app_state, ingest_chunks=False,
                         )
                     except Exception as exc:

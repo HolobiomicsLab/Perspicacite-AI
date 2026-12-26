@@ -132,8 +132,12 @@ async def _ingest_files(
         if kb is None:
             await registry.fail(job_id, f"KB '{kb_name}' not found")
             return {}
+        from perspicacite.rag.kb_compat import provider_for_kb
+
         kb_cfg = app_state.config.knowledge_base
+        embedding = provider_for_kb(kb, app_state.embedding_provider, app_state.config)
         total_chunks = 0
+        unchanged = 0
         for idx, fp in enumerate(files):
             content_type, language = infer_content_type(fp)
             paper = _paper_for_file(fp)
@@ -203,13 +207,14 @@ async def _ingest_files(
                     "symbol_index_write_failed",
                     path=str(fp), error=str(_sym_exc)[:200],
                 )
+            # A file that is already there is replaced; the same text costs nothing.
+            written = 0
             if chunks:
-                texts = [c.text for c in chunks]
-                embeds = await app_state.embedding_provider.embed(texts)
-                for c, e in zip(chunks, embeds, strict=True):
-                    c.embedding = e
-                await app_state.vector_store.add_documents(kb.collection_name, chunks)
-                total_chunks += len(chunks)
+                written = await app_state.vector_store.add_documents(
+                    kb.collection_name, chunks, embedding_provider=embedding, replace=True
+                )
+            total_chunks += written
+            unchanged += int(bool(chunks) and not written)
             # Cycle A: on-disk capsule artifacts for PDFs (metadata + figures + blocks + resources).
             if content_type == "pdf" and app_state.config.capsule.auto_build_on_ingest:
                 from perspicacite.pipeline.capsule_builder import build_capsule
@@ -223,11 +228,11 @@ async def _ingest_files(
                     logger.warning("capsule_build_failed", file=str(fp), error=str(exc))
             await registry.publish(job_id, {
                 "type": "progress", "done": idx + 1, "file": str(fp),
-                "status": "embedded", "chunks": len(chunks),
+                "status": "embedded" if written or not chunks else "unchanged",
+                "chunks": written,
             })
-        kb.chunk_count += total_chunks
-        await app_state.session_store.save_kb_metadata(kb)
-        result = {"added_chunks": total_chunks, "files": len(files)}
+        await app_state.session_store.save_kb_counts(kb, app_state.vector_store)
+        result = {"added_chunks": total_chunks, "files": len(files), "unchanged": unchanged}
         await registry.finish(job_id, result)
         return result
     except Exception as exc:
@@ -263,6 +268,7 @@ async def ingest_local_documents(
 
     total_added = 0
     total_files = 0
+    unchanged = 0
 
     for cap in capsule_dirs:
         r = await ingest_capsule(
@@ -289,10 +295,11 @@ async def ingest_local_documents(
         # tests; in production the second .finish is the authoritative one).
         total_added += int(r2.get("added_chunks", 0))
         total_files += int(r2.get("files", 0))
+        unchanged = int(r2.get("unchanged", 0))
     elif capsule_dirs:
         # Only capsule dirs — finalize once now.
         await registry.finish(
             job_id, {"added_chunks": total_added, "files": total_files}
         )
 
-    return {"added_chunks": total_added, "files": total_files}
+    return {"added_chunks": total_added, "files": total_files, "unchanged": unchanged}

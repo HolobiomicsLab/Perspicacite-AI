@@ -10,13 +10,15 @@ import bibtexparser
 import httpx
 
 from perspicacite.config.credentials import download_kwargs
+from perspicacite.llm.client import AsyncLLMClient
 from perspicacite.logging import get_logger
 from perspicacite.models.kb import ChunkConfig, KnowledgeBase, chroma_collection_name_for_kb
 from perspicacite.models.papers import Paper
 from perspicacite.pipeline.download import retrieve_paper_content
 from perspicacite.pipeline.download.article_xml import incomplete_texts
 from perspicacite.pipeline.parsers.pdf import PDFParser
-from perspicacite.rag.dynamic_kb import DynamicKnowledgeBase, KnowledgeBaseConfig
+from perspicacite.rag.dynamic_kb import open_for_adding
+from perspicacite.rag.kb_compat import provider_for_kb
 
 logger = get_logger("perspicacite.pipeline.bibtex_kb")
 
@@ -297,7 +299,8 @@ async def create_kb_from_bibtex(
 
     if await session_store.get_kb_metadata(safe_name):
         raise FileExistsError(
-            f"Knowledge base '{safe_name}' already exists. Delete it in the UI or DB first."
+            f"Knowledge base '{safe_name}' already exists. Add to it with 'perspicacite "
+            "add-to-kb', or remove it with 'perspicacite delete-kb'."
         )
 
     entries = load_bibtex_entries(bib_path)
@@ -307,8 +310,9 @@ async def create_kb_from_bibtex(
             f"No importable entries in {bib_path} (need title + supported @entry types)."
         )
 
+    # Without a local fallback: its shorter vectors would fill the new KB if the service failed.
     embedding_provider = create_embedding_provider(
-        model=config.knowledge_base.embedding_model,
+        model=config.knowledge_base.embedding_model, use_local_fallback=False
     )
     chroma_dir.mkdir(parents=True, exist_ok=True)
     session_db.parent.mkdir(parents=True, exist_ok=True)
@@ -345,19 +349,9 @@ async def create_kb_from_bibtex(
             abstract_only=(config.knowledge_base.ingest_mode == "abstract_only"),
         )
 
-    dkb_config = KnowledgeBaseConfig(
-        vector_size=embedding_provider.dimension,
-        chunk_size=config.knowledge_base.chunk_size,
-        chunk_overlap=config.knowledge_base.chunk_overlap,
-        chunking_method=config.knowledge_base.chunking_method,
+    dkb = open_for_adding(
+        vector_store, embedding_provider, collection_name, config, AsyncLLMClient(config.llm)
     )
-    dkb = DynamicKnowledgeBase(
-        vector_store,
-        embedding_provider,
-        config=dkb_config,
-    )
-    dkb.collection_name = collection_name
-    dkb._initialized = True
 
     try:
         chunks_added = await dkb.add_papers(papers, include_full_text=True)
@@ -374,9 +368,7 @@ async def create_kb_from_bibtex(
             await db.commit()
         raise
 
-    kb.paper_count = len(papers)
-    kb.chunk_count = chunks_added
-    await session_store.save_kb_metadata(kb)
+    await session_store.save_kb_counts(kb, vector_store)
 
     logger.info(
         "bibtex_kb_created",
@@ -432,8 +424,22 @@ async def add_bibtex_to_existing_kb(
     # Parse bibtex
     entries = load_bibtex_entries(bib_path)
     papers = entries_to_papers(entries)
-    if not papers:
-        return {"name": safe_name, "papers": 0, "chunks_added": 0, "skipped": 0, "pdf_stats": {}}
+
+    # Connect to existing KB collection
+    served = create_embedding_provider(
+        model=config.knowledge_base.embedding_model, use_local_fallback=False
+    )
+    embedding_provider = provider_for_kb(kb, served, config)
+    vector_store = ChromaVectorStore(
+        persist_dir=str(chroma_dir),
+        embedding_provider=embedding_provider,
+    )
+    listed = len(papers)
+    abstract_only = config.knowledge_base.ingest_mode == "abstract_only"
+    # A paper known by its abstract alone is tried again: its text may have become available.
+    is_there = vector_store.paper_exists if abstract_only else vector_store.holds_text_of
+    papers = [p for p in papers if not await is_there(collection_name, p.id)]
+    held_before = (await vector_store.get_collection_stats(collection_name)).get("unique_papers", 0)
 
     logger.info("add_bibtex_start", kb=safe_name, bib=str(bib_path), entries=len(papers))
 
@@ -448,43 +454,21 @@ async def add_bibtex_to_existing_kb(
             http_client=http_client,
             pdf_parser=pdf_parser,
             **pdf_kwargs,
-            abstract_only=(config.knowledge_base.ingest_mode == "abstract_only"),
+            abstract_only=abstract_only,
         )
 
-    # Connect to existing KB collection
-    embedding_provider = create_embedding_provider(
-        model=config.knowledge_base.embedding_model,
+    dkb = open_for_adding(
+        vector_store, embedding_provider, collection_name, config, AsyncLLMClient(config.llm)
     )
-    vector_store = ChromaVectorStore(
-        persist_dir=str(chroma_dir),
-        embedding_provider=embedding_provider,
-    )
-
-    dkb_config = KnowledgeBaseConfig(
-        vector_size=embedding_provider.dimension,
-        chunk_size=config.knowledge_base.chunk_size,
-        chunk_overlap=config.knowledge_base.chunk_overlap,
-        chunking_method=config.knowledge_base.chunking_method,
-    )
-    dkb = DynamicKnowledgeBase(
-        vector_store,
-        embedding_provider,
-        config=dkb_config,
-    )
-    dkb.collection_name = collection_name
-    dkb._initialized = True
 
     chunks_added = await dkb.add_papers(papers, include_full_text=True)
 
-    # Update counts incrementally
-    kb.paper_count = (kb.paper_count or 0) + len(papers)
-    kb.chunk_count = (kb.chunk_count or 0) + chunks_added
-    await session_store.save_kb_metadata(kb)
+    await session_store.save_kb_counts(kb, vector_store)
 
     logger.info(
         "add_bibtex_done",
         kb=safe_name,
-        new_papers=len(papers),
+        new_papers=kb.paper_count - held_before,
         new_chunks=chunks_added,
         total_papers=kb.paper_count,
         total_chunks=kb.chunk_count,
@@ -492,7 +476,8 @@ async def add_bibtex_to_existing_kb(
 
     return {
         "name": safe_name,
-        "new_papers": len(papers),
+        "new_papers": kb.paper_count - held_before,
+        "skipped": listed - len(papers),
         "chunks_added": chunks_added,
         "incomplete_texts": incomplete_texts(papers),
         "pdf_stats": pdf_stats,

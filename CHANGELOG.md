@@ -9,6 +9,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Papers, files and web pages added to a knowledge base get the vectors of the embedding model it
+  was indexed with. They got those of the server's current model. When the sizes differed the
+  addition failed; when they were equal, as for `all-MiniLM-L6-v2` and `all-MiniLM-L12-v2`, the two
+  kinds were mixed without a word and searches ranked by chance. The three ways that refused
+  the addition (from a search, from GitHub and from an ASB run) now accept it.
+- When this model does not answer, nothing is added and the error names it. The commands
+  that read a BibTeX file no longer go on with a local model whose vectors do not match.
+- `chunk_size`, `chunk_overlap` and `chunking_method` serve whatever way a paper comes in. Only the
+  BibTeX command and two MCP tools used them. The others, by DOI, from a search, from Zotero and from
+  the web page, cut every paper in chunks of 1,000 words.
+- `contextual_retrieval_tier` had no effect, although the documentation describes it: nothing gave
+  this setting to the code that reads it. It now serves the papers added from then on. If you have
+  set `summary` or `chunk`, additions now call a language model.
+- The words that two chunks of a paper share are removed for any `chunk_overlap`. With the default
+  settings, one paper in four was read with up to 199 of its last words twice.
+- The web chat refuses an unknown `mode` and lists the modes. It ran `basic` under the unknown name.
+- A file added again after a change replaces its former text. The knowledge base kept the old text,
+  while the tool reported the addition. This also holds for the files of a code repository, and for
+  a paper given again with its `full_text`.
+- What is already in a knowledge base is not embedded a second time. `add-to-kb` and
+  `add_papers_to_kb` skip the papers whose text is there, as the other imports do.
+- The numbers of papers and chunks of a knowledge base are counted in it. Each addition added to the
+  former numbers, so papers or files added twice counted twice, files did not count as papers, and
+  skills were not counted at all. The next addition corrects the numbers of an existing one.
+- A paper is found by its DOI with or without `doi:`. Those of BibTeX files had it in their id, so
+  importing the same DOI another way stored the paper twice. New ones have the DOI alone.
+- A knowledge base of more than 32,766 chunks can be read. It showed no paper, could not be
+  exported, and its papers could not be found by title, without an error.
+- The chunks of local files and of code are embedded with their title and their section, as those of
+  papers and as the documentation says.
+- `build_capsule` and `build-capsules` work for a paper whose PDF was downloaded. They stopped on an
+  error of the store as soon as the text had two paragraphs. They no longer add the text a second
+  time: the chunks of the knowledge base that mention a figure or a cited resource are marked.
+- The capsules built at each import hold the text, the cited repositories and datasets, and the
+  figures of the PDF. They were empty, because neither the text nor the PDF was given to them.
+  `build-capsules` completes the empty ones.
+- A capsule of several sections can be added with `ingest-local`. It failed for the same reason.
+
 ## [2.2.0] - 2026-12-26
 
 The question modes and the passage tools read what answers the question, wherever it stands in a

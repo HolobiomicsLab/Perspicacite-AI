@@ -476,7 +476,10 @@ def add_to_kb(
         click.echo(f"Error: {e}", err=True)
         sys.exit(1)
 
-    click.echo(f"\n  Papers added: {result['new_papers']}, new chunks: {result['chunks_added']}")
+    click.echo(
+        f"\n  Papers added: {result['new_papers']}, new chunks: {result['chunks_added']}, "
+        f"already there: {result['skipped']}"
+    )
     st = result["pdf_stats"]
     click.echo(
         f"  PDF download: attempted={st['attempted']} success={st['success']} "
@@ -1000,7 +1003,6 @@ def build_capsule_cmd(ctx, paper_id: str, kb: str, force: bool) -> None:
         build_capsule as _build,
     )
     from perspicacite.pipeline.capsule_builder import (
-        locate_cached_pdf,
         resolve_paper_from_metadata,
     )
     from perspicacite.web.state import AppState
@@ -1019,9 +1021,8 @@ def build_capsule_cmd(ctx, paper_id: str, kb: str, force: bool) -> None:
             click.echo(f"Error: paper '{paper_id}' not in KB '{kb}'", err=True)
             raise SystemExit(1)
         paper = resolve_paper_from_metadata(row)
-        pdf_path = locate_cached_pdf(row)
         res = await _build(
-            paper=paper, pdf_path=pdf_path,
+            paper=paper,
             kb_name=kb, app_state=state, force=force,
         )
         click.echo(f"Done: {res}")
@@ -1040,7 +1041,6 @@ def build_capsules_cmd(ctx, kb_name: str, force: bool) -> None:
         build_capsule as _build,
     )
     from perspicacite.pipeline.capsule_builder import (
-        locate_cached_pdf,
         resolve_paper_from_metadata,
     )
     from perspicacite.web.state import AppState
@@ -1056,10 +1056,9 @@ def build_capsules_cmd(ctx, kb_name: str, force: bool) -> None:
         counts = {"built": 0, "skipped": 0, "errored": 0}
         for row in rows:
             paper = resolve_paper_from_metadata(row)
-            pdf_path = locate_cached_pdf(row)
             try:
                 res = await _build(
-                    paper=paper, pdf_path=pdf_path,
+                    paper=paper,
                     kb_name=kb_name, app_state=state, force=force,
                 )
                 status = res.get("status", "errored")

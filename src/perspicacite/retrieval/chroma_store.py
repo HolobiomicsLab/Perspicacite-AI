@@ -1,9 +1,10 @@
 """ChromaDB vector store implementation."""
 
 import asyncio
+import itertools
 import sqlite3
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 from typing import Any, TypeVar
 
@@ -20,9 +21,15 @@ try:
 except ImportError:
     IncludeEnum = None  # Will use literal values instead
 
-from perspicacite.llm.embeddings import EmbeddingFailedError, EmbeddingProvider, is_zero_vector
+from perspicacite.llm.embeddings import (
+    EmbeddingFailedError,
+    EmbeddingProvider,
+    embed_to_store,
+    is_zero_vector,
+)
 from perspicacite.logging import get_logger
 from perspicacite.models.documents import ChunkMetadata, DocumentChunk
+from perspicacite.models.papers import paper_id_forms
 from perspicacite.models.search import RetrievedChunk, SearchFilters
 
 logger = get_logger("perspicacite.retrieval.chroma")
@@ -410,9 +417,15 @@ class ChromaVectorStore:
         chunks: list[DocumentChunk],
         *,
         per_chunk_context: list[str] | None = None,
+        embedding_provider: EmbeddingProvider | None = None,
+        replace: bool = False,
     ) -> int:
         """
         Add documents to a collection.
+
+        A chunk that the collection holds with the same text is left as it is, and costs no
+        embedding. One that it holds with another text is replaced: Chroma's own ``add`` ignores
+        it, so that a document added again after a change kept its former text.
 
         Args:
             collection: Collection name
@@ -426,9 +439,14 @@ class ChromaVectorStore:
                 ``retrieval.contextual.generate_chunk_contexts_bulk``
                 and passes the result here. ``None`` or empty entries
                 are treated as no-extra-context.
+            embedding_provider: Gives the vectors of the chunks that have
+                none. The provider of the store by default.
+            replace: ``chunks`` hold the whole text of their papers. What the
+                collection still holds of a former text is removed. A paper
+                that got shorter is written again whole.
 
         Returns:
-            Number of chunks added
+            Number of chunks written
         """
         if not chunks:
             return 0
@@ -440,6 +458,20 @@ class ChromaVectorStore:
             await self.create_collection(collection)
             coll = self.client.get_collection(name=collection)
 
+        document = chunks
+        shorter = set(_rows_of_former_text(coll, document).values()) if replace else set()
+        contexts = list(per_chunk_context or [])
+        contexts += [""] * (len(chunks) - len(contexts))
+        held = _held_texts(coll, [chunk.id for chunk in chunks])
+        to_write = [
+            (chunk, context)
+            for chunk, context in zip(chunks, contexts, strict=False)
+            if held.get(chunk.id) != chunk.text or chunk.metadata.paper_id in shorter
+        ]
+        chunks = [chunk for chunk, _ in to_write]
+        if not chunks:
+            return 0
+
         # Generate embeddings for chunks that don't have them.
         # We prefix the chunk text with title + section/heading_path
         # (always, free) plus an optional LLM-generated context
@@ -450,17 +482,10 @@ class ChromaVectorStore:
         texts_to_embed = []
         indices_to_embed = []
 
-        def _ctx_for(i: int) -> str | None:
-            if not per_chunk_context:
-                return None
-            if i >= len(per_chunk_context):
-                return None
-            return per_chunk_context[i] or None
-
-        for i, chunk in enumerate(chunks):
+        for i, (chunk, context) in enumerate(to_write):
             if chunk.embedding is None:
                 texts_to_embed.append(
-                    _compose_embedding_text(chunk, extra_context=_ctx_for(i))
+                    _compose_embedding_text(chunk, extra_context=context or None)
                 )
                 indices_to_embed.append(i)
 
@@ -470,13 +495,9 @@ class ChromaVectorStore:
                 count=len(texts_to_embed),
                 collection=collection,
             )
-            try:
-                embeddings = await self.embedding_provider.embed(texts_to_embed)
-            except Exception as exc:
-                raise EmbeddingFailedError(
-                    f"embedding {len(texts_to_embed)} chunk(s) for collection "
-                    f"{collection!r} failed: {exc}"
-                ) from exc
+            embeddings = await embed_to_store(
+                embedding_provider or self.embedding_provider, texts_to_embed
+            )
             _reject_degenerate_embeddings(texts_to_embed, embeddings, collection)
             for idx, embedding in zip(indices_to_embed, embeddings, strict=True):
                 chunks[idx].embedding = embedding
@@ -487,9 +508,8 @@ class ChromaVectorStore:
         embeddings = [chunk.embedding for chunk in chunks]
         if any(e is None for e in embeddings):
             raise ValueError("All chunks must have embeddings before add_documents")
-        # Callers may arrive with chunk.embedding already set (capsule_builder,
-        # capsule_reader, local_docs embed before calling). Those vectors skip the
-        # check above, so screen everything that is about to be written.
+        # Callers may arrive with chunk.embedding already set. Those vectors skip
+        # the check above, so screen everything that is about to be written.
         poisoned = [
             chunk.id
             for chunk, e in zip(chunks, embeddings, strict=True)
@@ -507,12 +527,15 @@ class ChromaVectorStore:
         # have been rebuilt meanwhile.
         try:
             coll = self.client.get_collection(name=collection)
-            coll.add(
+            coll.upsert(
                 ids=ids,
                 documents=documents,
                 embeddings=embeddings,
                 metadatas=metadatas,
             )
+            # Looked up again: another request may have written while the vectors were awaited.
+            if replace and (former := _rows_of_former_text(coll, document)):
+                coll.delete(ids=list(former))
             logger.info(
                 "documents_added",
                 collection=collection,
@@ -670,27 +693,33 @@ class ChromaVectorStore:
         """Get collection statistics."""
         try:
             coll = self.client.get_collection(name=collection)
-            count = coll.count()
-            # Count unique papers from chunk metadata
-            result = coll.get(include=["metadatas"])
-            unique_papers = len({m["paper_id"] for m in result["metadatas"]}) if result["metadatas"] else 0
+
+            def _paper_ids() -> set[str | None]:
+                pages = _read_pages(coll, ["metadatas"])
+                return {(meta or {}).get("paper_id") for page in pages for meta in page["metadatas"]}
+
+            papers = await asyncio.to_thread(_paper_ids)
             return {
                 "name": collection,
-                "count": count,
-                "unique_papers": unique_papers,
+                "count": coll.count(),
+                "unique_papers": len(papers - {None}),
             }
-        except Exception:
+        except Exception as e:
+            logger.warning("collection_stats_failed", collection=collection, error=str(e))
             return {"name": collection, "count": 0}
 
     async def paper_exists(self, collection: str, paper_id: str) -> bool:
-        """Check if a paper already exists in the collection by paper_id."""
+        """Check if a paper already exists in the collection by paper_id.
+
+        A DOI finds its paper with or without ``doi:``.
+        """
         try:
             coll = self.client.get_collection(name=collection)
             # Use get() with metadata filter instead of query() to avoid
             # ChromaDB's default embedding function (384-dim all-MiniLM-L6-v2)
             # which conflicts with the OpenAI embeddings used in the collection.
             results = coll.get(
-                where={"paper_id": paper_id},
+                where={"paper_id": {"$in": paper_id_forms(paper_id)}},
                 include=[],
                 limit=1,
             )
@@ -704,6 +733,20 @@ class ChromaVectorStore:
             )
             return False
 
+    async def holds_text_of(self, collection: str, paper_id: str) -> bool:
+        """Tell whether a collection holds the text of a paper, and not its abstract alone."""
+        try:
+            coll = self.client.get_collection(name=collection)
+            pages = _pages_of_papers(coll, [paper_id], [])
+            return any(
+                not row_id.endswith(("_metadata", "_abstract"))
+                for page in pages
+                for row_id in page["ids"]
+            )
+        except Exception as e:
+            logger.error("holds_text_check_failed", collection=collection, error=str(e))
+            return False
+
     async def peek_paper_metadata_row(
         self, collection: str, paper_id: str
     ) -> dict[str, Any] | None:
@@ -711,7 +754,7 @@ class ChromaVectorStore:
         try:
             coll = self.client.get_collection(name=collection)
             r = coll.get(
-                where={"paper_id": paper_id},
+                where={"paper_id": {"$in": paper_id_forms(paper_id)}},
                 limit=1,
                 include=["metadatas"],
             )
@@ -730,7 +773,7 @@ class ChromaVectorStore:
         """One merged row per ``paper_id`` for title/DOI resolution (RAG scope)."""
         try:
             coll = self.client.get_collection(name=collection)
-            result = coll.get(include=["metadatas"])
+            metas = [m for page in _read_pages(coll, ["metadatas"]) for m in page["metadatas"]]
         except Exception as e:
             logger.error(
                 "list_paper_metadata_failed",
@@ -739,7 +782,6 @@ class ChromaVectorStore:
             )
             return []
 
-        metas = result.get("metadatas") or []
         by_pid: dict[str, dict[str, Any]] = {}
         for m in metas:
             if not m:
@@ -818,14 +860,16 @@ class ChromaVectorStore:
         """
         try:
             coll = self.client.get_collection(name=collection)
-            result = coll.get(include=["documents", "metadatas"])
+            rows = [
+                row
+                for page in _read_pages(coll, ["documents", "metadatas"])
+                for row in zip(page["documents"], page["metadatas"], strict=True)
+            ]
         except Exception as e:
             logger.error("list_paper_chunks_failed", collection=collection, error=str(e))
             return {}
-        docs = result.get("documents") or []
-        metas = result.get("metadatas") or []
         by_paper: dict[str, list[str]] = {}
-        for doc, meta in zip(docs, metas, strict=False):
+        for doc, meta in rows:
             if not doc:
                 continue
             pid = (meta or {}).get("paper_id") or ""
@@ -856,7 +900,7 @@ class ChromaVectorStore:
             )
             return []
         try:
-            data = coll.get(include=["metadatas"])
+            metas = [m for page in _read_pages(coll, ["metadatas"]) for m in page["metadatas"]]
         except Exception as e:
             logger.error(
                 "list_paper_ids_get_failed",
@@ -865,7 +909,7 @@ class ChromaVectorStore:
             )
             return []
         counts: dict[str, dict[str, Any]] = {}
-        for meta in data.get("metadatas") or []:
+        for meta in metas:
             if not meta:
                 continue
             pid = meta.get("paper_id")
@@ -885,7 +929,8 @@ class ChromaVectorStore:
     ) -> list[DocumentChunk]:
         """Fetch all chunks for given paper IDs using metadata filter.
 
-        Uses coll.get() with ``$in`` filter — no embedding needed.
+        Uses coll.get() with ``$in`` filter — no embedding needed. A DOI finds
+        its paper with or without ``doi:``.
         Results are sorted by (paper_id, chunk_index) for contiguous reading.
         """
         if not paper_ids:
@@ -893,13 +938,7 @@ class ChromaVectorStore:
         try:
             coll = self.client.get_collection(name=collection)
             all_chunks: list[DocumentChunk] = []
-            batch_size = 400
-            for i in range(0, len(paper_ids), batch_size):
-                batch = paper_ids[i : i + batch_size]
-                result = coll.get(
-                    where={"paper_id": {"$in": batch}},
-                    include=["documents", "metadatas"],
-                )
+            for result in _pages_of_papers(coll, paper_ids, ["documents", "metadatas"]):
                 for j, doc in enumerate(result["documents"]):
                     meta = result["metadatas"][j] if result["metadatas"] else {}
                     chunk = DocumentChunk(
@@ -926,6 +965,15 @@ class ChromaVectorStore:
             )
             return []
 
+    async def update_metadata(self, collection: str, chunks: list[DocumentChunk]) -> None:
+        """Write the metadata of chunks that a collection holds. Text and vectors stay."""
+        # Chroma keeps a key that is not given: an empty list has to be written.
+        empty = {f"{field}_json": "[]" for field in _LIST_FIELDS}
+        self.client.get_collection(name=collection).update(
+            ids=[chunk.id for chunk in chunks],
+            metadatas=[{**empty, **_chunk_to_metadata(chunk.metadata)} for chunk in chunks],
+        )
+
     async def delete_documents(self, collection: str, ids: list[str]) -> int:
         """Delete documents by ID."""
         try:
@@ -944,6 +992,55 @@ class ChromaVectorStore:
                 error=str(e),
             )
             raise
+
+
+# Chroma asks SQLite for one value per row, and SQLite takes 32,766 of them at most.
+_ROWS_PER_READ = 10_000
+_PAPERS_PER_READ = 400
+
+
+def _read_pages(
+    coll: Any, include: list[str], where: dict[str, Any] | None = None
+) -> Iterator[Any]:
+    """Yield the rows of a collection page by page. A single read of a large one fails."""
+    for offset in itertools.count(0, _ROWS_PER_READ):
+        page = coll.get(where=where, include=include, limit=_ROWS_PER_READ, offset=offset)
+        yield page
+        if len(page["ids"]) < _ROWS_PER_READ:
+            return
+
+
+def _pages_of_papers(coll: Any, paper_ids: Iterable[str], include: list[str]) -> Iterator[Any]:
+    """Yield the rows of these papers, whichever form of their id the collection holds."""
+    forms = list(dict.fromkeys(form for pid in paper_ids for form in paper_id_forms(pid)))
+    for start in range(0, len(forms), _PAPERS_PER_READ):
+        batch = forms[start : start + _PAPERS_PER_READ]
+        yield from _read_pages(coll, include, {"paper_id": {"$in": batch}})
+
+
+def _held_texts(coll: Any, ids: list[str]) -> dict[str, str]:
+    """Return the text that a collection holds under each of these ids."""
+    held: dict[str, str] = {}
+    for start in range(0, len(ids), _ROWS_PER_READ):
+        rows = coll.get(ids=ids[start : start + _ROWS_PER_READ], include=["documents"])
+        held.update(zip(rows["ids"], rows["documents"], strict=True))
+    return held
+
+
+def _rows_of_former_text(coll: Any, chunks: list[DocumentChunk]) -> dict[str, str]:
+    """Return the rows that a collection holds for these papers and that are not in ``chunks``.
+
+    Each id with its paper. The metadata and the abstract of a paper are left out: a new text may
+    come without them.
+    """
+    paper_ids = {chunk.metadata.paper_id for chunk in chunks if chunk.metadata.paper_id}
+    kept = {chunk.id for chunk in chunks}
+    return {
+        row_id: meta["paper_id"]
+        for page in _pages_of_papers(coll, paper_ids, ["metadatas"])
+        for row_id, meta in zip(page["ids"], page["metadatas"], strict=True)
+        if row_id not in kept and not row_id.endswith(("_metadata", "_abstract"))
+    }
 
 
 def _compose_embedding_text(
@@ -1002,6 +1099,9 @@ def _compose_embedding_text(
     return "\n\n".join(blocks)
 
 
+_LIST_FIELDS = ("heading_path", "figure_refs", "table_refs", "resource_refs", "imports")
+
+
 def _chunk_to_metadata(metadata: ChunkMetadata) -> dict[str, Any]:
     """Convert ChunkMetadata to Chroma metadata dict.
 
@@ -1041,7 +1141,7 @@ def _chunk_to_metadata(metadata: ChunkMetadata) -> dict[str, Any]:
 
     # List fields -> JSON string ("[]" omitted)
     import json as _json
-    for field in ("heading_path", "figure_refs", "table_refs", "resource_refs", "imports"):
+    for field in _LIST_FIELDS:
         val = getattr(metadata, field, None)
         if val:
             result[f"{field}_json"] = _json.dumps(list(val))

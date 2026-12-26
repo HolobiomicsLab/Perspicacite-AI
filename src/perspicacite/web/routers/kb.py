@@ -28,6 +28,7 @@ from perspicacite.models.kb import (
     KnowledgeBase,
     chroma_collection_name_for_kb,
 )
+from perspicacite.rag.kb_compat import open_kb_to_add
 from perspicacite.web.state import app_state
 
 logger = logging.getLogger(__name__)
@@ -143,7 +144,6 @@ async def _bibtex_ingest_worker(
         from perspicacite.models.papers import Author, PaperSource
         from perspicacite.pipeline.bibtex_kb import entries_to_papers
         from perspicacite.pipeline.download import retrieve_paper_content
-        from perspicacite.rag.dynamic_kb import DynamicKnowledgeBase
 
         kb = await app_state.session_store.get_kb_metadata(name)
         if not kb:
@@ -243,16 +243,9 @@ async def _bibtex_ingest_worker(
 
         added = 0
         if papers_to_add:
-            dkb = DynamicKnowledgeBase(
-                vector_store=app_state.vector_store,
-                embedding_service=app_state.embedding_provider,
-            )
-            dkb.collection_name = kb.collection_name
-            dkb._initialized = True
+            dkb = open_kb_to_add(app_state, kb)
             added = await dkb.add_papers(papers_to_add, include_full_text=True)
-            kb.paper_count += len(papers_to_add)
-            kb.chunk_count += added
-            await app_state.session_store.save_kb_metadata(kb)
+            await app_state.session_store.save_kb_counts(kb, app_state.vector_store)
 
         # Cycle A: on-disk capsule artifacts per added paper (metadata + resources + blocks).
         # Skip per-paper if capsule auto-build disabled.
@@ -261,7 +254,7 @@ async def _bibtex_ingest_worker(
             for p in papers_to_add:
                 try:
                     await build_capsule(
-                        paper=p, pdf_path=None, kb_name=name,
+                        paper=p, kb_name=name,
                         app_state=app_state, ingest_chunks=False,
                     )
                 except Exception as exc:
@@ -306,7 +299,6 @@ async def _dois_ingest_worker(
     try:
         from perspicacite.models.papers import Author, Paper, PaperSource
         from perspicacite.pipeline.download import retrieve_paper_content
-        from perspicacite.rag.dynamic_kb import DynamicKnowledgeBase
 
         kb = await app_state.session_store.get_kb_metadata(name)
         if not kb:
@@ -401,16 +393,9 @@ async def _dois_ingest_worker(
         added_with_full_text = sum(1 for p in papers_to_add if getattr(p, "full_text", None))
         added_metadata_only = len(papers_to_add) - added_with_full_text
         if papers_to_add:
-            dkb = DynamicKnowledgeBase(
-                vector_store=app_state.vector_store,
-                embedding_service=app_state.embedding_provider,
-            )
-            dkb.collection_name = kb.collection_name
-            dkb._initialized = True
+            dkb = open_kb_to_add(app_state, kb)
             added = await dkb.add_papers(papers_to_add, include_full_text=True)
-            kb.paper_count += len(papers_to_add)
-            kb.chunk_count += added
-            await app_state.session_store.save_kb_metadata(kb)
+            await app_state.session_store.save_kb_counts(kb, app_state.vector_store)
 
         # Cycle A: on-disk capsule artifacts per added paper (metadata + resources + blocks).
         # Skip per-paper if capsule auto-build disabled.
@@ -419,7 +404,7 @@ async def _dois_ingest_worker(
             for p in papers_to_add:
                 try:
                     await build_capsule(
-                        paper=p, pdf_path=None, kb_name=name,
+                        paper=p, kb_name=name,
                         app_state=app_state, ingest_chunks=False,
                     )
                 except Exception as exc:
@@ -788,7 +773,6 @@ async def add_papers_to_kb(name: str, request: KBAddPapersRequest):
 
     from perspicacite.models.papers import Author, Paper, PaperSource
     from perspicacite.pipeline.download import retrieve_paper_content
-    from perspicacite.rag.dynamic_kb import DynamicKnowledgeBase
 
     # Convert PaperData dicts to Paper models with deduplication check
     papers_to_add = []
@@ -885,21 +869,13 @@ async def add_papers_to_kb(name: str, request: KBAddPapersRequest):
         }
 
     # Use DynamicKnowledgeBase to add papers to the collection
-    dkb = DynamicKnowledgeBase(
-        vector_store=app_state.vector_store,
-        embedding_service=app_state.embedding_provider,
-    )
-    # Override with the real KB collection
-    dkb.collection_name = kb.collection_name
-    dkb._initialized = True
+    dkb = open_kb_to_add(app_state, kb)
 
     # Add papers with full text if available
     added = await dkb.add_papers(papers_to_add, include_full_text=True)
 
     # Update metadata counts only for new papers
-    kb.paper_count += len(papers_to_add)
-    kb.chunk_count += added
-    await app_state.session_store.save_kb_metadata(kb)
+    await app_state.session_store.save_kb_counts(kb, app_state.vector_store)
 
     logger.info(
         f"Added {len(papers_to_add)} papers ({added} chunks) to KB '{name}', skipped {len(skipped_duplicates)} duplicates. PDF stats: {download_stats}"
@@ -1213,7 +1189,6 @@ async def add_bibtex_to_kb(name: str, request: Request):
     from perspicacite.models.papers import PaperSource
     from perspicacite.pipeline.bibtex_kb import entries_to_papers_with_diagnostics
     from perspicacite.pipeline.download import retrieve_paper_content
-    from perspicacite.rag.dynamic_kb import DynamicKnowledgeBase
 
     # Use bibtexparser to parse the BibTeX content
     try:
@@ -1364,19 +1339,12 @@ async def add_bibtex_to_kb(name: str, request: Request):
         }
 
     # Add papers to KB
-    dkb = DynamicKnowledgeBase(
-        vector_store=app_state.vector_store,
-        embedding_service=app_state.embedding_provider,
-    )
-    dkb.collection_name = kb.collection_name
-    dkb._initialized = True
+    dkb = open_kb_to_add(app_state, kb)
 
     added = await dkb.add_papers(papers_to_add, include_full_text=True)
 
     # Update metadata
-    kb.paper_count += len(papers_to_add)
-    kb.chunk_count += added
-    await app_state.session_store.save_kb_metadata(kb)
+    await app_state.session_store.save_kb_counts(kb, app_state.vector_store)
 
     logger.info(
         f"Added {len(papers_to_add)} papers from BibTeX ({added} chunks) to KB '{name}'. PDF stats: {download_stats}"
@@ -1444,7 +1412,6 @@ async def add_dois_to_kb(name: str, request: KBAddDOIsRequest):
 
     from perspicacite.models.papers import Author, Paper, PaperSource
     from perspicacite.pipeline.download import retrieve_paper_content
-    from perspicacite.rag.dynamic_kb import DynamicKnowledgeBase
 
     pdf_kw = _pdf_kwargs()
 
@@ -1528,18 +1495,11 @@ async def add_dois_to_kb(name: str, request: KBAddDOIsRequest):
             **_doi_import_report(papers_to_add, skipped, failed),
         }
 
-    dkb = DynamicKnowledgeBase(
-        vector_store=app_state.vector_store,
-        embedding_service=app_state.embedding_provider,
-    )
-    dkb.collection_name = kb.collection_name
-    dkb._initialized = True
+    dkb = open_kb_to_add(app_state, kb)
 
     added = await dkb.add_papers(papers_to_add, include_full_text=True)
 
-    kb.paper_count += len(papers_to_add)
-    kb.chunk_count += added
-    await app_state.session_store.save_kb_metadata(kb)
+    await app_state.session_store.save_kb_counts(kb, app_state.vector_store)
 
     logger.info(f"Added {len(papers_to_add)} papers from DOI list to KB '{name}' ({added} chunks)")
     return {
@@ -1785,7 +1745,6 @@ async def add_pmc_supplementary(name: str, doi: str = Query(...)) -> dict:
         fetch_supplementary_file,
         is_peer_review,
     )
-    from perspicacite.rag.dynamic_kb import DynamicKnowledgeBase
 
     cfg = getattr(app_state.config, "pdf_download", None) if app_state.config else None
     max_files = getattr(cfg, "supplementary_max_files", 12) if cfg else 12
@@ -1825,12 +1784,9 @@ async def add_pmc_supplementary(name: str, doi: str = Query(...)) -> dict:
         ))
     if not papers:
         return {"si_files": 0, "si_chunks": 0}
-    dkb = DynamicKnowledgeBase(app_state.vector_store, app_state.embedding_provider)
-    dkb.collection_name = kb.collection_name
-    dkb._initialized = True
+    dkb = open_kb_to_add(app_state, kb)
     added = await dkb.add_papers(papers, include_full_text=True)
-    kb.chunk_count += added
-    await app_state.session_store.save_kb_metadata(kb)
+    await app_state.session_store.save_kb_counts(kb, app_state.vector_store)
     logger.info(f"pmc_si_added_to_kb kb={name} doi={doi} si_files={len(papers)} chunks={added}")
     return {"si_files": len(papers), "si_chunks": added, "kb": name}
 
@@ -1928,15 +1884,13 @@ async def build_capsules_for_kb_async(name: str, force: bool = False) -> dict:
     async def _runner():
         from perspicacite.pipeline.capsule_builder import (
             build_capsule,
-            locate_cached_pdf,
             resolve_paper_from_metadata,
         )
         for i, row in enumerate(rows):
             paper = resolve_paper_from_metadata(row)
-            pdf_path = locate_cached_pdf(row)
             try:
                 res = await build_capsule(
-                    paper=paper, pdf_path=pdf_path,
+                    paper=paper,
                     kb_name=name, app_state=app_state, force=force,
                 )
                 await app_state.job_registry.publish(job_id, {
@@ -2051,23 +2005,21 @@ async def fetch_paper_resources_async(name: str, paper_id: str, body: dict | Non
     kb_meta = await app_state.session_store.get_kb_metadata(name)
     if kb_meta is None:
         raise HTTPException(status_code=404, detail=f"KB '{name}' not found")
-    rows = await app_state.vector_store.list_paper_metadata(kb_meta.collection_name)
-    # Accept paper_id in either bare-DOI form (matches KB storage) or
-    # `doi:<doi>` form (matches the CLI --paper convention).
-    norm_id = paper_id[4:] if paper_id.startswith("doi:") else paper_id
-    row = next((r for r in rows if r.get("paper_id") == norm_id), None)
-    if row is None:
-        raise HTTPException(
-            status_code=404, detail=f"paper '{paper_id}' not in KB '{name}'",
-        )
-
     from perspicacite.pipeline.capsule_builder import (
         capsule_dir_for,
         resolve_paper_from_metadata,
+        row_of_paper,
     )
     from perspicacite.pipeline.external.fetch_orchestrator import (
         fetch_paper_resources,
     )
+
+    rows = await app_state.vector_store.list_paper_metadata(kb_meta.collection_name)
+    row = row_of_paper(rows, paper_id)
+    if row is None:
+        raise HTTPException(
+            status_code=404, detail=f"paper '{paper_id}' not in KB '{name}'",
+        )
 
     payload = body or {}
     kinds = payload.get("kinds")

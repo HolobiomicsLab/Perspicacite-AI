@@ -1,11 +1,8 @@
-"""resolve_paper_from_metadata + locate_cached_pdf helpers."""
+"""resolve_paper_from_metadata helper."""
 
 from __future__ import annotations
 
-from perspicacite.pipeline.capsule_builder import (
-    locate_cached_pdf,
-    resolve_paper_from_metadata,
-)
+from perspicacite.pipeline.capsule_builder import resolve_paper_from_metadata
 
 
 def test_resolve_paper_from_metadata():
@@ -21,18 +18,10 @@ def test_resolve_paper_from_metadata():
     assert p.title == "Some title"
     assert p.year == 2024
     assert p.doi == "10.1234/abc"
+    assert [author.name for author in p.authors] == ["Doe, Jane", "Smith, John"]
 
 
-def test_locate_cached_pdf_doi(tmp_path):
-    pdfs = tmp_path / "data" / "papers"
-    pdfs.mkdir(parents=True)
-    target = pdfs / "10.1234_abc.pdf"
-    target.write_bytes(b"%PDF-1.4")
-    found = locate_cached_pdf({"paper_id": "doi:10.1234/abc", "doi": "10.1234/abc"}, root=pdfs)
-    assert found == target
-
-
-def test_locate_cached_pdf_missing(tmp_path):
-    pdfs = tmp_path / "data" / "papers"
-    pdfs.mkdir(parents=True)
-    assert locate_cached_pdf({"paper_id": "doi:10.1234/xyz", "doi": "10.1234/xyz"}, root=pdfs) is None
+def test_authors_joined_by_commas_are_several():
+    """The imports store the names this way."""
+    row = {"paper_id": "10.1/x", "title": "T", "authors": "Jane Doe, John Smith"}
+    assert [a.name for a in resolve_paper_from_metadata(row).authors] == ["Jane Doe", "John Smith"]

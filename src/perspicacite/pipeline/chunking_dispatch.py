@@ -233,6 +233,19 @@ def _to_chunk_config(config: Any) -> ChunkConfig:
     return ChunkConfig(method=method, chunk_size=chunk_size, chunk_overlap=chunk_overlap)
 
 
+def number_chunks(chunks: list[DocumentChunk], paper_id: str) -> list[DocumentChunk]:
+    """Number the chunks of a paper that was cut part by part: each part had begun at 0."""
+    return [
+        chunk.model_copy(
+            update={
+                "id": f"{paper_id}_{index}",
+                "metadata": chunk.metadata.model_copy(update={"chunk_index": index}),
+            }
+        )
+        for index, chunk in enumerate(chunks)
+    ]
+
+
 async def chunk_document(
     text: str,
     paper: Paper,

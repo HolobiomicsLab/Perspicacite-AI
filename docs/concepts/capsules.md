@@ -1,71 +1,57 @@
 # Capsules
 
-A capsule is an optional per-paper enrichment layer that extracts and indexes
-structured sub-content from a paper: figures with captions, a parsed references list,
-code snippets and script URLs, and supplementary information (SI) files. Capsules make
-it possible to answer questions that require reasoning about a specific figure, a
-specific referenced GitHub repository, or a specific supplementary table — not just the
-main text.
+A capsule is a folder that Perspicacité keeps next to the text of a paper: its figures, the
+code repositories, datasets and accessions that it cites, and the list of its supplementary
+files. An answer can then show the figure that a passage mentions, and an agent can fetch the
+code of a paper.
 
 ---
 
 ## What a capsule contains
 
 ```
-data/capsules/<paper_id>/
-    metadata.json           # DOI, title, content_type, build timestamp
+data/capsules/<paper_id>/          # 10.1038__s41586-023-06924-6 for a DOI
+    metadata.json                  # DOI, title, authors, year, build time
+    text/
+        blocks.jsonl               # the text by paragraph, with its section and its figures
+        figure_mentions.jsonl      # which paragraph mentions which figure
     figures/
-        fig_1.png           # extracted figure image
-        fig_1_caption.txt   # figure caption text
-        fig_2.png
-        fig_2_caption.txt
-        ...
-    references/
-        references.json     # parsed reference list [{title, doi, year, authors}, ...]
-    code/
-        urls.json           # GitHub / Zenodo / Crossref resource URLs mined from the text
-        snippets/           # fetched code files (when fetch_paper_resources was run)
+        index.json                 # page, number and caption of each figure
+        fig_003_i01.png
+    resources.json                 # GitHub, Zenodo, DOIs and accessions found in the text
     supplementary/
-        files/              # SI files downloaded from PMC OA S3, Springer ESM, ACS
-        manifest.json       # {filename, source, size, sha256} per SI file
+        index.json                 # supplementary files listed by PMC, Springer or ACS
+        files/                     # those that fetch_supplementary downloaded
+    external/github/<owner>__<repo>/   # what fetch-resources downloaded
 ```
 
-Not all sections are present for every paper. A paper served as `content_type:
-"abstract"` will have very sparse capsule content — typically just the reference list
-parsed from CrossRef metadata. Structured-content papers (PMC JATS, arXiv HTML) tend
-to produce the richest capsules.
+- The figures come from the PDF. A paper read from its XML, or known by its abstract, has none.
+- Extracting them needs PyMuPDF, which is not installed by default because of its AGPL license:
+  `uv pip install pymupdf`.
+- The text is that of the import. Without it, it is read in the PDF, then in the knowledge base.
 
 ---
 
 ## Building capsules
 
-### For a single paper
+The imports of the web page and of the REST API, those from Zotero and the local PDFs build the
+capsule of each paper they add (`capsule.auto_build_on_ingest`, on by default). For the other
+papers, and after a change:
 
 ```bash
-perspicacite -c config.yml build-capsule --paper-id "10.1038/s41586-023-06924-6" --kb my-kb
-```
+# One paper
+perspicacite -c config.yml build-capsule --paper "10.1038/s41586-023-06924-6" --kb my-kb
 
-The `--paper-id` argument accepts DOIs, PMIDs, or the internal UUID assigned at
-ingest time.
-
-### For all papers in a KB (idempotent)
-
-```bash
+# Every paper of a KB
 perspicacite -c config.yml build-capsules --kb my-kb
 ```
 
-Papers that already have a capsule are skipped unless `--force` is passed. Safe to
-re-run after adding new papers.
+With MCP: `build_capsule(paper_id="10.1038/s41586-023-06924-6", kb_name="my-kb")` and
+`build_capsules_for_kb(kb_name="my-kb")`.
 
-### Via MCP
-
-```python
-# Build for a single paper
-await build_capsule(paper_id="10.1038/s41586-023-06924-6", kb_name="my-kb")
-
-# Build for all papers in a KB
-await build_capsules_for_kb(kb_name="my-kb")
-```
+These commands and tools also mark, in the knowledge base, the chunks that mention a figure or a
+resource. Nothing is embedded again. A paper whose text is not in the base gets the text of its
+capsule. A capsule that has the text of its paper is kept, unless `--force` is given.
 
 ---
 
@@ -77,13 +63,13 @@ the referenced files:
 
 ```bash
 perspicacite -c config.yml fetch-resources \
-  --paper-id "10.1038/s41586-023-06924-6" \
+  --paper "10.1038/s41586-023-06924-6" \
   --kb my-kb
 ```
 
-Resource URLs are written to `data/capsules/<paper_id>/code/urls.json`. Text files
-(`.py`, `.R`, `.md`, `.yml`, etc.) within size limits are fetched and stored under
-`code/snippets/`. Binary files and files exceeding
+The addresses are those of `resources.json`. Text files (`.py`, `.R`, `.md`, `.yml`, etc.)
+within size limits are fetched, stored under `external/` and added to the knowledge base, unless
+`--no-ingest` is given. Binary files and files exceeding
 `external_resources.zenodo_max_bytes_per_file` are skipped.
 
 Supplementary information files can be fetched separately:
@@ -97,27 +83,19 @@ SI sources tried in order: PMC OA S3 → Springer ESM → ACS.
 
 ---
 
-## Capsule-aware retrieval
+## Figures in the answers
 
-When capsules are built, the RAG engine can include figure captions and code snippets
-in the embedding index alongside the main text chunks. This allows queries like:
-
-- "What does Figure 3 show in the paper about X?"
-- "Which GitHub repositories are referenced in papers about Y?"
-- "What supplementary tables are available for paper Z?"
-
-Capsule-aware retrieval is enabled by default when capsules exist. The `multimodal`
-config section controls whether figure images are attached to answers:
+When a passage used for an answer mentions a figure of the capsule, the answer lists the figure with
+its caption and a thumbnail. Models that read images (`multimodal.vision_allowlist`) also receive
+it.
 
 ```yaml
 capsule:
-  build_on_add: false         # auto-build capsule when adding a paper (off by default)
+  auto_build_on_ingest: true  # build the capsule of each paper added
 
 multimodal:
-  mode: "auto"                # auto | force | off
-  # "auto": attach figure images when retrieved chunks reference a figure
-  # "force": also pull top-N figures by caption relevance
-  # "off": never attach figure images
+  mode: "auto"                # "off": never use the figures
+  max_images: 6               # sent to the model for one answer
 ```
 
 ---

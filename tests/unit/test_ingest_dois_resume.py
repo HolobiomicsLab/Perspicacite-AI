@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from perspicacite.config.schema import KnowledgeBaseConfig
 from perspicacite.pipeline.checkpoint import CheckpointStore
 from perspicacite.pipeline.search_to_kb import ingest_dois_into_kb
 
@@ -13,13 +14,13 @@ def _app_state(tmp_path: Path) -> SimpleNamespace:
     """Minimal app_state stand-in. Avoids pulling the full DI graph."""
     config = SimpleNamespace(
         pdf_download=None,
-        knowledge_base=SimpleNamespace(checkpoint_dir=tmp_path / "ck"),
+        knowledge_base=KnowledgeBaseConfig(checkpoint_dir=tmp_path / "ck"),
     )
     session_store = MagicMock()
     session_store.get_kb_metadata = AsyncMock(return_value=SimpleNamespace(
-        paper_count=0, chunk_count=0,
+        collection_name="kb", paper_count=0, chunk_count=0,
     ))
-    session_store.save_kb_metadata = AsyncMock()
+    session_store.save_kb_counts = AsyncMock()
     vector_store = MagicMock()
     vector_store.paper_exists = AsyncMock(return_value=False)
     return SimpleNamespace(

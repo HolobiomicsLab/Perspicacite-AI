@@ -16,9 +16,10 @@ from pathlib import Path
 from typing import Any
 
 from perspicacite.logging import get_logger
-from perspicacite.models.documents import ChunkMetadata
-from perspicacite.models.papers import Author, Paper, PaperSource
-from perspicacite.pipeline.chunking_dispatch import chunk_document
+from perspicacite.models.documents import ChunkMetadata, DocumentChunk
+from perspicacite.models.papers import Author, Paper, PaperSource, paper_id_forms
+from perspicacite.pipeline.chunking_dispatch import chunk_document, number_chunks
+from perspicacite.pipeline.download.pdf_cache import cached_pdf_path
 from perspicacite.pipeline.external.accessions import mine_accessions
 from perspicacite.pipeline.external.resources import (
     extract_doi_candidates,
@@ -106,14 +107,18 @@ def resolve_figure_refs(text: str, figures: list[RawFigure]) -> list[str]:
 
     Only mentions whose ``figure_number`` exists in ``figures`` are kept.
     """
-    if not text or not figures:
+    return _figures_mentioned(text, [asdict(raw.record) for raw in figures])
+
+
+def _figures_mentioned(text: str, records: list[dict]) -> list[str]:
+    """Return the ids of the figures that ``text`` mentions, from the records of a capsule."""
+    if not text or not records:
         return []
     by_number: dict[str, str] = {}
-    for raw in figures:
-        rec = raw.record
-        if rec.figure_number:
+    for rec in records:
+        if rec.get("figure_number"):
             by_number.setdefault(
-                rec.figure_number.lower(), f"pdf_p{rec.page}_i{rec.index}",
+                rec["figure_number"].lower(), f"pdf_p{rec['page']}_i{rec['index']}",
             )
     out: list[str] = []
     seen: set[str] = set()
@@ -279,46 +284,47 @@ def resolve_resource_refs(text: str, resources: list[dict]) -> list[str]:
 async def build_capsule(
     *,
     paper: Paper,
-    pdf_path: Path | None,
+    pdf_path: Path | None = None,
     kb_name: str,
     app_state,
     force: bool = False,
     producer_version: str = "0.0.0",
     ingest_chunks: bool = True,
 ) -> dict[str, Any]:
-    """Build a capsule for ``paper`` and optionally ingest its chunks into ``kb_name``.
+    """Build a capsule for ``paper`` and optionally link it to its text in ``kb_name``.
 
     Returns a dict with ``status`` (``built`` / ``skipped``), figure/chunk counts.
-    Idempotent: no-op when ``capsule_dir/metadata.json`` exists with
-    ``capsule_version >= app_state.config.capsule.min_version``, unless ``force``.
+    Idempotent: a capsule that has the text of its paper is kept, unless ``force``
+    or an older ``capsule_version`` than ``app_state.config.capsule.min_version``.
+
+    Without ``pdf_path``, the PDF is the local file the paper was added from, or the
+    one its download left in the cache. The text is that of ``paper``, else that of
+    the PDF, else the one the KB holds, which has lost its paragraphs.
 
     ``ingest_chunks=False`` writes only the on-disk capsule (metadata, figures,
-    blocks, resources) without chunking+embedding. The auto-build-on-ingest
-    callers pass ``False`` because the host worker has already added chunks via
-    its own pipeline; retro-build / CLI / MCP callers leave it ``True``.
+    blocks, resources). The imports that build it for each paper pass ``False``;
+    the command, the MCP tool and the REST route leave it ``True``.
     """
     cap_root = Path(app_state.config.capsule.root)
     cap = capsule_dir_for(paper, root=cap_root)
-    meta_path = cap / "metadata.json"
 
-    if not force and meta_path.exists():
-        try:
-            existing = json.loads(meta_path.read_text())
-            if existing.get("capsule_version", "0.0") >= app_state.config.capsule.min_version:
-                return {"status": "skipped", "capsule_dir": str(cap)}
-        except Exception:
-            pass  # fall through and rebuild
+    if not force and _is_complete(cap, app_state.config.capsule.min_version):
+        n_chunks = await _link_to_kb(paper, cap, kb_name, app_state) if ingest_chunks else 0
+        return {"status": "skipped", "capsule_dir": str(cap), "chunks": n_chunks}
 
-    # 1. Parse PDF if available
-    text = ""
-    if pdf_path is not None and pdf_path.exists():
+    # 1. Text and PDF
+    chunks = await _text_chunks_in_kb(paper, kb_name, app_state)
+    pdf_path = pdf_path or _pdf_of(paper, chunks, app_state.config)
+    if pdf_path is not None and not pdf_path.exists():
+        pdf_path = None
+    text = paper.full_text or ""
+    if not text and pdf_path is not None:
         parsed = await app_state.pdf_parser.parse(pdf_path)
         text = (parsed.text or "") if parsed is not None else ""
+    text = text or _text_of(chunks)
 
     # 2. Figures (PDF only)
-    figures: list[RawFigure] = []
-    if pdf_path is not None and pdf_path.exists():
-        figures = extract_figures(pdf_path)
+    figures = extract_figures(pdf_path) if pdf_path is not None else []
 
     # 3. Mine resources first (blocks step uses them)
     cap.mkdir(parents=True, exist_ok=True)
@@ -338,13 +344,8 @@ async def build_capsule(
     # 5. Metadata
     write_metadata(cap, paper=paper, producer_version=producer_version)
 
-    # 6. Chunk per block + embed + write to Chroma (opt-out for auto-build callers)
-    n_chunks = 0
-    if text and ingest_chunks:
-        n_chunks = await _ingest_chunks(
-            paper=paper, blocks_path=cap / "text" / "blocks.jsonl",
-            kb_name=kb_name, app_state=app_state,
-        )
+    # 6. Link the capsule to the text of the KB (opt-out for auto-build callers)
+    n_chunks = await _link_to_kb(paper, cap, kb_name, app_state) if ingest_chunks else 0
 
     return {
         "status": "built",
@@ -355,6 +356,78 @@ async def build_capsule(
         "supplementary": n_si,
         "chunks": n_chunks,
     }
+
+
+def _is_complete(cap: Path, min_version: str) -> bool:
+    """Tell whether a capsule of this version, or a later one, holds the text of its paper."""
+    blocks = cap / "text" / "blocks.jsonl"
+    try:
+        version = json.loads((cap / "metadata.json").read_text()).get("capsule_version", "0.0")
+        return version >= min_version and blocks.stat().st_size > 0
+    except (OSError, ValueError, AttributeError, TypeError):  # absent, damaged or of another shape
+        return False
+
+
+def _pdf_of(paper: Paper, chunks: list[DocumentChunk], config: Any) -> Path | None:
+    """Return the PDF of a paper: the local file it was added from, or its cached download."""
+    files = (Path(chunk.metadata.source_file_path or "") for chunk in chunks)
+    local = next((file for file in files if file.suffix.lower() == ".pdf" and file.exists()), None)
+    if local or not paper.doi:
+        return local
+    return cached_pdf_path(paper.doi, config.pdf_download.cache_dir)
+
+
+def _text_of(chunks: list[DocumentChunk]) -> str:
+    """Join the chunks of a paper, without the words that two of them share."""
+    from perspicacite.rag.modes.advanced import assemble_paper_chunks
+
+    return " ".join(part["full_text"] for part in assemble_paper_chunks(chunks).values())
+
+
+async def _text_chunks_in_kb(paper: Paper, kb_name: str, app_state: Any) -> list[DocumentChunk]:
+    """Return the chunks of the text of a paper in a KB, without its metadata and abstract."""
+    kb = await app_state.session_store.get_kb_metadata(kb_name)
+    if kb is None:
+        return []
+    store = app_state.vector_store
+    chunks = await store.get_chunks_by_paper_ids(kb.collection_name, [paper.id])
+    return [chunk for chunk in chunks if not chunk.id.endswith(("_metadata", "_abstract"))]
+
+
+async def _link_to_kb(paper: Paper, cap: Path, kb_name: str, app_state: Any) -> int:
+    """Mark the chunks of a paper that mention a figure or a resource of its capsule.
+
+    Return their number. The text of the capsule is added when the KB does not hold the text of
+    the paper, and only then: the same text twice would come twice in the answers.
+    """
+    chunks = await _text_chunks_in_kb(paper, kb_name, app_state)
+    if not chunks:
+        return await _ingest_chunks(
+            paper=paper, blocks_path=cap / "text" / "blocks.jsonl",
+            kb_name=kb_name, app_state=app_state,
+        )
+    figures = _read_list(cap / "figures" / "index.json")
+    resources = _read_list(cap / "resources.json")
+    changed = []
+    for chunk in chunks:
+        former = chunk.metadata
+        chunk.metadata = former.model_copy(
+            update={
+                "figure_refs": _figures_mentioned(chunk.text, figures),
+                "resource_refs": resolve_resource_refs(chunk.text, resources),
+            }
+        )
+        if chunk.metadata != former:
+            changed.append(chunk)
+    if changed:
+        kb = await app_state.session_store.get_kb_metadata(kb_name)
+        await app_state.vector_store.update_metadata(kb.collection_name, changed)
+    return sum(bool(c.metadata.figure_refs or c.metadata.resource_refs) for c in chunks)
+
+
+def _read_list(path: Path) -> list[dict]:
+    """Return the records of a file of the capsule, which may be absent."""
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
 
 
 async def _write_supplementary_manifest(cap: Path, *, paper: Paper) -> int:
@@ -430,18 +503,24 @@ async def _ingest_chunks(
             c.metadata = ChunkMetadata(**md)
         all_chunks.extend(chunks)
 
-    if all_chunks:
-        texts = [c.text for c in all_chunks]
-        embeds = await app_state.embedding_provider.embed(texts)
-        for c, e in zip(all_chunks, embeds, strict=True):
-            c.embedding = e
-        await app_state.vector_store.add_documents(kb.collection_name, all_chunks)
-        kb.chunk_count += len(all_chunks)
-        await app_state.session_store.save_kb_metadata(kb)
-    return len(all_chunks)
+    if not all_chunks:
+        return 0
+    from perspicacite.rag.kb_compat import provider_for_kb
+
+    written = await app_state.vector_store.add_documents(
+        kb.collection_name,
+        number_chunks(all_chunks, paper.id),
+        embedding_provider=provider_for_kb(kb, app_state.embedding_provider, app_state.config),
+        replace=True,
+    )
+    await app_state.session_store.save_kb_counts(kb, app_state.vector_store)
+    return written
 
 
-_DEFAULT_PDF_CACHE = Path("./data/papers")
+def row_of_paper(rows: list[dict], paper_id: str) -> dict | None:
+    """Return the row of a paper, whichever form of its id the KB holds."""
+    forms = paper_id_forms(paper_id)
+    return next((row for row in rows if row.get("paper_id") in forms), None)
 
 
 def resolve_paper_from_metadata(row: dict) -> Paper:
@@ -449,7 +528,7 @@ def resolve_paper_from_metadata(row: dict) -> Paper:
     authors_raw = row.get("authors") or ""
     authors: list[Author] = []
     if isinstance(authors_raw, str) and authors_raw.strip():
-        for part in authors_raw.split(";"):
+        for part in authors_raw.split(";" if ";" in authors_raw else ","):
             name = part.strip()
             if name:
                 authors.append(Author(name=name, family=name.split(",")[0].strip()))
@@ -461,18 +540,3 @@ def resolve_paper_from_metadata(row: dict) -> Paper:
         doi=row.get("doi"),
         source=PaperSource.USER_UPLOAD if row.get("doi") else PaperSource.LOCAL,
     )
-
-
-def locate_cached_pdf(row: dict, *, root: Path = _DEFAULT_PDF_CACHE) -> Path | None:
-    """Best-effort: locate a cached PDF for this paper. Returns None if absent."""
-    doi = row.get("doi")
-    if doi:
-        candidate = root / f"{doi.replace('/', '_')}.pdf"
-        if candidate.exists():
-            return candidate
-    pid = row.get("paper_id") or ""
-    if pid.startswith("local:"):
-        candidate = root / f"{pid.replace(':', '_')}.pdf"
-        if candidate.exists():
-            return candidate
-    return None
