@@ -31,6 +31,9 @@ class _Store:
         self.chunks: list[DocumentChunk] = []
         self.context: list[str] | None = None
 
+    async def peek_paper_metadata_row(self, *_):
+        return None
+
     async def add_documents(
         self, *, chunks: list[DocumentChunk], per_chunk_context: list[str] | None, **_: Any
     ) -> None:

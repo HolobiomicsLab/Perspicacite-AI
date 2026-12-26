@@ -121,6 +121,12 @@ class DynamicKnowledgeBase:
                 continue  # Skip duplicates
 
             try:
+                # A paper keeps the id under which the KB holds it.
+                row = await self.vector_store.peek_paper_metadata_row(
+                    self.collection_name, paper.id
+                )
+                if row and row["paper_id"] != paper.id:
+                    paper = paper.model_copy(update={"id": row["paper_id"]})
                 docs_added = await self._add_paper(paper, include_full_text)
                 total_added += docs_added
                 self._paper_ids.add(paper.id)

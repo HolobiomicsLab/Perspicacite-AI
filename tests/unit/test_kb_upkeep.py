@@ -88,7 +88,7 @@ async def _numbers(app: Any) -> tuple[int, int]:
 async def _add(app: Any, **paper: Any) -> int:
     """Add a paper as every import does, and return the number of chunks written."""
     kb = await app.session_store.get_kb_metadata("kb")
-    written = await open_kb_to_add(app, kb).add_papers([Paper(id=DOI, title="T", **paper)])
+    written = await open_kb_to_add(app, kb).add_papers([Paper(id=DOI, title="T", doi=DOI, **paper)])
     await app.session_store.save_kb_counts(kb, app.vector_store)
     return written
 
@@ -137,6 +137,35 @@ async def test_a_file_that_changed_is_read_again(app: Any, tmp_path: Path) -> No
     assert await _ingest(app, note) == {"added_chunks": 1, "files": 1, "unchanged": 0}
     assert list(_rows(app).values()) == ["Ethanol at 50 %."]
     assert await _numbers(app) == (1, 1)
+
+
+async def test_a_file_that_lost_its_end_has_changed(app: Any, tmp_path: Path) -> None:
+    note = tmp_path / "note.md"
+    note.write_text("# Extraction\n\nMethanol.\n\n# Volume\n\n10 mL.\n")
+    await _ingest(app, note)
+    note.write_text("# Extraction\n\nMethanol.\n")
+    assert await _ingest(app, note) == {"added_chunks": 1, "files": 1, "unchanged": 0}
+    assert list(_rows(app).values()) == ["Methanol."]
+
+
+async def test_a_paper_keeps_the_id_it_has_in_the_base(app: Any) -> None:
+    """A base made from a BibTeX file before version 2.3 has ``doi:`` in its ids."""
+    kb = await app.session_store.get_kb_metadata("kb")
+    old = Paper(id=f"doi:{DOI}", title="T", abstract="An abstract.", full_text="A text.")
+    await open_kb_to_add(app, kb).add_papers([old])
+    await _add(app, full_text="A corrected text.")
+    rows = _rows(app)
+    assert sorted(rows) == [f"doi:{DOI}_{part}" for part in ("abstract", "chunk_0", "metadata")]
+    assert rows[f"doi:{DOI}_chunk_0"] == "A corrected text."
+    assert await _numbers(app) == (1, 3)
+
+
+async def test_two_additions_at_the_same_time_leave_one_whole_text(app: Any) -> None:
+    await _add(app, full_text=" ".join(f"old{i}" for i in range(1500)))
+    texts = ["Short.", " ".join(f"new{i}" for i in range(1500))]
+    await asyncio.gather(*(_add(app, full_text=text) for text in texts))
+    held = [text for row, text in sorted(_rows(app).items()) if "_chunk_" in row]
+    assert held == ["Short."] or [text.split()[0] for text in held] == ["new0", "new800"]
 
 
 async def test_the_former_text_stays_when_the_model_fails(app: Any) -> None:
@@ -208,13 +237,14 @@ async def test_a_bibtex_file_added_twice(
         "perspicacite.llm.embeddings.create_embedding_provider", lambda **_: app.embedding_provider
     )
 
-    async def no_download(papers: list[Paper], **_: Any) -> dict[str, int]:
-        assert papers == [] or not downloads
+    async def download(papers: list[Paper], **_: Any) -> dict[str, int]:
         downloads.extend(papers)
+        for paper in papers:
+            paper.full_text = "A text."
         return {}
 
     downloads: list[Paper] = []
-    monkeypatch.setattr(bibtex_kb, "enrich_papers_with_pdf", no_download)
+    monkeypatch.setattr(bibtex_kb, "enrich_papers_with_pdf", download)
     results = [
         await bibtex_kb.add_bibtex_to_existing_kb(
             app.config,
@@ -230,6 +260,32 @@ async def test_a_bibtex_file_added_twice(
         (0, 1, 1),
     ]
     assert [paper.id for paper in downloads] == [DOI]
+
+
+async def test_a_bibtex_file_completes_a_paper_known_by_its_abstract(
+    app: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _add(app, abstract="An abstract.")
+    bib = tmp_path / "refs.bib"
+    bib.write_text("@article{a, title={T}, doi={10.1/x}, abstract={An abstract.}}")
+    monkeypatch.setattr(
+        "perspicacite.llm.embeddings.create_embedding_provider", lambda **_: app.embedding_provider
+    )
+
+    async def download(papers: list[Paper], **_: Any) -> dict[str, int]:
+        papers[0].full_text = "A text."
+        return {}
+
+    monkeypatch.setattr(bibtex_kb, "enrich_papers_with_pdf", download)
+    result = await bibtex_kb.add_bibtex_to_existing_kb(
+        app.config,
+        kb_name="kb",
+        bib_path=bib,
+        session_db=tmp_path / "sessions.db",
+        chroma_dir=tmp_path / "chroma",
+    )
+    assert (result["new_papers"], result["chunks_added"], result["total_papers"]) == (0, 1, 1)
+    assert _rows(app)[f"{DOI}_chunk_0"] == "A text."
 
 
 async def test_the_tool_skips_a_paper_whose_text_is_there(

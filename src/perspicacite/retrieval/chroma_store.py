@@ -442,7 +442,8 @@ class ChromaVectorStore:
             embedding_provider: Gives the vectors of the chunks that have
                 none. The provider of the store by default.
             replace: ``chunks`` hold the whole text of their papers. What the
-                collection still holds of a former text is removed.
+                collection still holds of a former text is removed. A paper
+                that got shorter is written again whole.
 
         Returns:
             Number of chunks written
@@ -457,19 +458,18 @@ class ChromaVectorStore:
             await self.create_collection(collection)
             coll = self.client.get_collection(name=collection)
 
-        former = _ids_of_former_text(coll, chunks) if replace else []
+        document = chunks
+        shorter = set(_rows_of_former_text(coll, document).values()) if replace else set()
         contexts = list(per_chunk_context or [])
         contexts += [""] * (len(chunks) - len(contexts))
         held = _held_texts(coll, [chunk.id for chunk in chunks])
         to_write = [
             (chunk, context)
             for chunk, context in zip(chunks, contexts, strict=False)
-            if held.get(chunk.id) != chunk.text
+            if held.get(chunk.id) != chunk.text or chunk.metadata.paper_id in shorter
         ]
         chunks = [chunk for chunk, _ in to_write]
         if not chunks:
-            if former:
-                coll.delete(ids=former)
             return 0
 
         # Generate embeddings for chunks that don't have them.
@@ -533,8 +533,9 @@ class ChromaVectorStore:
                 embeddings=embeddings,
                 metadatas=metadatas,
             )
-            if former:
-                coll.delete(ids=former)
+            # Looked up again: another request may have written while the vectors were awaited.
+            if replace and (former := _rows_of_former_text(coll, document)):
+                coll.delete(ids=list(former))
             logger.info(
                 "documents_added",
                 collection=collection,
@@ -1017,16 +1018,20 @@ def _held_texts(coll: Any, ids: list[str]) -> dict[str, str]:
     return held
 
 
-def _ids_of_former_text(coll: Any, chunks: list[DocumentChunk]) -> list[str]:
-    """Return the ids that a collection holds for these papers and that are not in ``chunks``.
+def _rows_of_former_text(coll: Any, chunks: list[DocumentChunk]) -> dict[str, str]:
+    """Return the rows that a collection holds for these papers and that are not in ``chunks``.
 
-    Their metadata and abstract are left out: a new text may come without them.
+    Each id with its paper. The metadata and the abstract of a paper are left out: a new text may
+    come without them.
     """
     paper_ids = {chunk.metadata.paper_id for chunk in chunks if chunk.metadata.paper_id}
     kept = {chunk.id for chunk in chunks}
-    kept |= {f"{pid}_{part}" for pid in paper_ids for part in ("metadata", "abstract")}
-    pages = _pages_of_papers(coll, paper_ids, [])
-    return [row_id for page in pages for row_id in page["ids"] if row_id not in kept]
+    return {
+        row_id: meta["paper_id"]
+        for page in _pages_of_papers(coll, paper_ids, ["metadatas"])
+        for row_id, meta in zip(page["ids"], page["metadatas"], strict=True)
+        if row_id not in kept and not row_id.endswith(("_metadata", "_abstract"))
+    }
 
 
 def _compose_embedding_text(

@@ -435,7 +435,11 @@ async def add_bibtex_to_existing_kb(
         embedding_provider=embedding_provider,
     )
     listed = len(papers)
-    papers = [p for p in papers if not await vector_store.paper_exists(collection_name, p.id)]
+    abstract_only = config.knowledge_base.ingest_mode == "abstract_only"
+    # A paper known by its abstract alone is tried again: its text may have become available.
+    is_there = vector_store.paper_exists if abstract_only else vector_store.holds_text_of
+    papers = [p for p in papers if not await is_there(collection_name, p.id)]
+    held_before = (await vector_store.get_collection_stats(collection_name)).get("unique_papers", 0)
 
     logger.info("add_bibtex_start", kb=safe_name, bib=str(bib_path), entries=len(papers))
 
@@ -450,7 +454,7 @@ async def add_bibtex_to_existing_kb(
             http_client=http_client,
             pdf_parser=pdf_parser,
             **pdf_kwargs,
-            abstract_only=(config.knowledge_base.ingest_mode == "abstract_only"),
+            abstract_only=abstract_only,
         )
 
     dkb = open_for_adding(
@@ -464,7 +468,7 @@ async def add_bibtex_to_existing_kb(
     logger.info(
         "add_bibtex_done",
         kb=safe_name,
-        new_papers=len(papers),
+        new_papers=kb.paper_count - held_before,
         new_chunks=chunks_added,
         total_papers=kb.paper_count,
         total_chunks=kb.chunk_count,
@@ -472,7 +476,7 @@ async def add_bibtex_to_existing_kb(
 
     return {
         "name": safe_name,
-        "new_papers": len(papers),
+        "new_papers": kb.paper_count - held_before,
         "skipped": listed - len(papers),
         "chunks_added": chunks_added,
         "incomplete_texts": incomplete_texts(papers),

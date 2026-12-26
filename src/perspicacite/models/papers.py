@@ -10,7 +10,8 @@ from pydantic import BaseModel, Field, field_validator
 def paper_id_forms(paper_id: str) -> list[str]:
     """Return the ids under which a knowledge base may hold this paper.
 
-    A DOI is its own id, whatever its case. Imports of BibTeX files used to put ``doi:`` before it.
+    A DOI is its own id, as written or in lower case. Imports of BibTeX files used to put
+    ``doi:`` before it.
     """
     doi = paper_id.removeprefix("doi:")
     if not doi.startswith("10."):

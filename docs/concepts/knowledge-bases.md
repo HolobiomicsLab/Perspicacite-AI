@@ -173,7 +173,9 @@ the scored KB list without generating an answer.
 ## Adding the same thing again
 
 - **A paper.** An import by DOI, from a search, from Zotero or from a BibTeX file skips the papers
-  that are already in the KB, whether their id is written `10.1038/x` or `doi:10.1038/x`.
+  that are already in the KB, whether their id is written `10.1038/x` or `doi:10.1038/x`. The
+  command `add-to-kb` and the MCP tool `add_papers_to_kb` try again a paper known by its abstract
+  alone.
 - **A file.** `ingest-local` reads it again. If its text has changed, the new text replaces the
   former one; if not, nothing is embedded and the file is reported as `unchanged`. A file is known
   by its path: moved or renamed, it is another document.
