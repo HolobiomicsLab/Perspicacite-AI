@@ -1,0 +1,143 @@
+"""Tables inside the text of a stored paper.
+
+An import writes "|" between the cells of a table and "||" after each row (see
+``pipeline.download.article_xml``), and a knowledge base loses the line breaks. Cut
+anywhere, a row loses its name, and a value loses the heading and the unit of its column.
+The tables are found again here, so that a part of one is read with what gives it meaning.
+"""
+
+from __future__ import annotations
+
+import re
+from bisect import bisect_right
+from typing import NamedTuple
+
+Span = tuple[int, int]
+
+ROW_END = "||"
+# Headings on several levels, with their units.
+HEADING_ROWS = 3
+CAPTION_CHARS = 1500
+# A longer text before the first cell of a row is a paragraph: another table begins.
+SHORT_WORDS = 40
+
+_ROW_END = re.compile(r"(?<!\S)\|\|(?!\S)")
+_CELL_END = re.compile(r"(?<!\S)\|(?!\S)")
+# "Table 2" that opens a caption, and not the mention of a table in a sentence.
+_LABEL = re.compile(r"(?<!\S)((?:Table|TABLE|Tableau) [A-Z]{0,2}\d+)[.:]? (?=[^a-z.,;)])")
+_MENTION = re.compile(r"\b(?:and|as|by|from|in|of|on|see|the|to|with) $", re.IGNORECASE)
+_SENTENCE_END = re.compile(r"[.!?] ")
+# A number, with a sign or a bound before it (the last three are a minus, a dash and a hyphen).
+_VALUE = re.compile(r"\s*[<>≤≥~±+\u2212\u2013-]?\s*\d")
+
+
+class Table(NamedTuple):
+    """Where a table stands: ``head`` holds its caption and headings, ``rows`` what follows."""
+
+    head: Span
+    rows: list[Span]
+
+    @property
+    def end(self) -> int:
+        """Return where the last row ends."""
+        return self.rows[-1][1]
+
+
+def find_tables(text: str) -> list[Table]:
+    """Return the tables of a text that have a row under their headings.
+
+    A row belongs to the table of the row before, unless a caption or a paragraph comes
+    between them. Nothing tells a heading from a value: see :func:`_holds_headings`.
+    """
+    tables: list[Table] = []
+    begin = heading_rows = 0
+    for mark in _ROW_END.finditer(text):
+        row, end = text[begin : mark.start()], mark.end()
+        caption = _caption(row)
+        if not tables or caption is not None or _is_long(_cells(row)[0]):
+            opening = _opening_words(row) if caption is None else caption
+            tables.append(Table((begin + opening, end), []))
+            heading_rows = 1
+        elif not tables[-1].rows and heading_rows < HEADING_ROWS and _holds_headings(row):
+            tables[-1] = Table((tables[-1].head[0], end), [])
+            heading_rows += 1
+        else:
+            tables[-1].rows.append((begin, end))
+        begin = end
+    return [table for table in tables if table.rows]
+
+
+def table_at(position: int, tables: list[Table]) -> Table | None:
+    """Return the table that stands at a position of the text."""
+    found = bisect_right(tables, position, key=lambda table: table.head[0]) - 1
+    return tables[found] if found >= 0 and position < tables[found].end else None
+
+
+def with_whole_rows(span: Span, tables: list[Table]) -> Span:
+    """Widen a part of the text, so that it cuts neither a row nor the head of a table."""
+    begin, end = span
+    if first := table_at(begin, tables):
+        begin = max(part[0] for part in (first.head, *first.rows) if part[0] <= begin)
+    if last := table_at(end - 1, tables):
+        end = min(part[1] for part in (last.head, *last.rows) if part[1] >= end)
+    return begin, end
+
+
+def context_of(begin: int, text: str, tables: list[Table]) -> list[Span]:
+    """Return what must be read before a part of the text that begins inside a table.
+
+    This is the head of the table, then the rows above that name a group: the last one of a
+    single cell, and the last one with a name when a cell covers several rows.
+    """
+    table = table_at(begin, tables)
+    if table is None or begin <= table.head[0]:
+        return []
+    above = [row for row in table.rows if row[1] <= begin]
+    here = next(row for row in table.rows if row[1] > begin)
+    groups = [row for row in above if len(_cells(text[slice(*row)])) == 1][-1:]
+    if not _name(text, here):
+        groups += [row for row in above if _name(text, row)][-1:]
+    return [table.head, *sorted(set(groups))]
+
+
+def _cells(row: str) -> list[str]:
+    return _CELL_END.split(row.removesuffix(ROW_END))
+
+
+def _name(text: str, row: Span) -> str:
+    """Return the first cell of a row, empty when the cell above covers it."""
+    return _cells(text[slice(*row)])[0].strip()
+
+
+def _is_long(text: str) -> bool:
+    return len(text.split(maxsplit=SHORT_WORDS)) > SHORT_WORDS
+
+
+def _caption(row: str) -> int | None:
+    """Return where a caption begins in a text that ends with the first row of its table.
+
+    Some sources write the label twice, before and after the caption.
+    """
+    labels = [
+        label
+        for label in _LABEL.finditer(row, max(0, len(row) - CAPTION_CHARS))
+        if not _MENTION.search(row, 0, label.start())
+    ]
+    return next((label.start() for label in labels if label[1] == labels[-1][1]), None)
+
+
+def _opening_words(row: str) -> int:
+    """Return where the sentence before the first cell begins, for a table without a label."""
+    start = max(0, len(row) - CAPTION_CHARS)
+    sentences = [found.end() for found in _SENTENCE_END.finditer(_cells(row[start:])[0])]
+    return start + (sentences[-1] if sentences else 0)
+
+
+def _holds_headings(row: str) -> bool:
+    """Tell whether a row under the first one still names columns.
+
+    It is short. Its first cell is covered by the one above, or no cell begins with a number.
+    """
+    cells = _cells(row)
+    named = not cells[0].strip() or not any(_VALUE.match(cell) for cell in cells)
+    return named and not _is_long(row)

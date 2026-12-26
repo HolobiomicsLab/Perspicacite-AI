@@ -5,6 +5,7 @@ holds a share of it. The start says what the paper is about. What answers the
 question is often further, in the passages that made the search keep the paper.
 A passage runs to a thousand words, and a prompt holds two of them. So the paper is
 read in short pieces, those of the best passages that share words with the question.
+A piece cut out of a table is read with the caption and the column headings of the table.
 
 Everything is cut out of the paper's ``full_text``, so nothing is read twice and
 the checks that compare an answer with ``full_text`` see all the model has read.
@@ -20,13 +21,20 @@ from rank_bm25 import BM25Okapi
 
 from perspicacite.logging import get_logger
 from perspicacite.models.search import SearchFilters
+from perspicacite.rag.stored_tables import (
+    ROW_END,
+    Span,
+    Table,
+    context_of,
+    find_tables,
+    table_at,
+    with_whole_rows,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
 logger = get_logger("perspicacite.rag.reading")
-
-Span = tuple[int, int]
 
 # The record of a paper: title, authors, year, DOI. Some list hundreds of authors.
 RECORD_CHARS = 1000
@@ -38,11 +46,14 @@ PASSAGES_PER_PAPER = 20
 PIECE_WORDS = 150
 # A passage brings about five new pieces of a paper: the rest repeats the passage before.
 PIECES_PER_PASSAGE = 5
+# A row of a table is not cut, unless it runs on for this many words.
+ROW_WORDS = 3 * PIECE_WORDS
 # Flattens the first ranks, so that neither order decides alone.
 RANK_OFFSET = 10
 # Words are compared by their first letters: "annotated", "annotation" and the French "annoter".
 STEM_CHARS = 6
 _CUT = "\n[...]\n"
+_STOP = re.compile(r"(?:(?<!\S)\|\||[.!?])(?=\s)")
 # Knowledge bases built before 27 May 2026 keep the abstract inside the record.
 _ABSTRACT_IN_RECORD = "\n\nAbstract:\n"
 _COMMON_WORDS = re.compile(
@@ -137,12 +148,20 @@ def _best_pieces(full_text: str, query: str, passages: list[Span]) -> list[Span]
 
     Two orders are merged: the words a piece shares with the question, and the rank of the
     passage it comes from. The second one still works when the question uses other words
-    than the paper, or another language.
+    than the paper, or another language. A piece of a table comes after the caption and the
+    headings that it needs.
     """
-    pieces = [piece for run in _merged(passages) for piece in _pieces(full_text, *run)]
+    tables = find_tables(full_text)
+    passages = [with_whole_rows(passage, tables) for passage in passages]
+    pieces = [piece for run in _merged(passages) for piece in _pieces(full_text, *run, tables)]
     if not pieces:
         return []
-    index = BM25Okapi([_stems(full_text[begin:end]) or [""] for begin, end in pieces])
+    contexts = [context_of(begin, full_text, tables) for begin, _ in pieces]
+    texts = [
+        " ".join(full_text[slice(*span)] for span in [*context, piece])
+        for context, piece in zip(contexts, pieces, strict=True)
+    ]
+    index = BM25Okapi([_stems(text) or [""] for text in texts])
     scores = [max(score, 0) for score in index.get_scores(_stems(query))]
     levels = sorted(set(scores), reverse=True)
 
@@ -154,7 +173,8 @@ def _best_pieces(full_text: str, query: str, passages: list[Span]) -> list[Span]
             close += 1 / (RANK_OFFSET + levels.index(scores[position]))
         return close
 
-    return [pieces[n] for n in sorted(range(len(pieces)), key=closeness, reverse=True)]
+    order = sorted(range(len(pieces)), key=closeness, reverse=True)
+    return [span for n in order for span in [*contexts[n], pieces[n]]]
 
 
 def _merged(spans: list[Span]) -> list[Span]:
@@ -168,16 +188,22 @@ def _merged(spans: list[Span]) -> list[Span]:
     return runs
 
 
-def _pieces(text: str, begin: int, end: int) -> Iterator[Span]:
-    """Cut a part of a text in pieces of about ``PIECE_WORDS`` words that end with a sentence.
+def _pieces(text: str, begin: int, end: int, tables: list[Table]) -> Iterator[Span]:
+    """Cut a part of a text in pieces of about ``PIECE_WORDS`` words.
 
-    A table has no sentence: it is cut after half as many words again.
+    A piece ends with a sentence, or with a row inside a table. A text without sentences
+    is cut after half as many words again.
     """
     count = 0
     for word in re.compile(r"\S+").finditer(text, begin, end):
         count += 1
-        at_sentence_end = word[0].endswith((".", "!", "?"))
-        if count >= PIECE_WORDS and (at_sentence_end or count >= PIECE_WORDS * 3 // 2):
+        if count < PIECE_WORDS:
+            continue
+        if table_at(word.start(), tables):
+            ends, limit = word[0] == ROW_END, ROW_WORDS
+        else:
+            ends, limit = word[0].endswith((".", "!", "?")), PIECE_WORDS * 3 // 2
+        if ends or count >= limit:
             yield begin, word.end()
             begin, count = word.end(), 0
     if count:
@@ -206,10 +232,21 @@ def text_to_read(paper: dict[str, Any], max_chars: int) -> str:
     for span in [*_opening(paper), *best]:
         for begin, end in list(_not_kept(span, kept)):
             stop = min(end, begin + left)
+            if stop < end:
+                stop = _last_stop(full_text, begin, stop)
             if begin < stop:
                 kept.append((begin, stop))
                 left -= stop - begin + len(_CUT)
     return _join(full_text, sorted(kept))
+
+
+def _last_stop(text: str, begin: int, limit: int) -> int:
+    """Return where the last whole sentence or table row ends, or the last whole word.
+
+    Cut at any character, "42.7" would be read as "42".
+    """
+    stops = [found.end() for found in _STOP.finditer(text, begin, limit)]
+    return stops[-1] if stops else max(begin, text.rfind(" ", begin, limit))
 
 
 def _opening(paper: dict[str, Any]) -> list[Span]:
