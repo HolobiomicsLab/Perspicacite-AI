@@ -5,9 +5,8 @@ from pathlib import Path
 import pytest
 
 from perspicacite.pipeline.bibtex_kb import (
-    entries_to_papers,
-    load_bibtex_entries,
     normalize_bibtex_doi,
+    read_bibtex_papers,
     sanitize_kb_display_name,
 )
 
@@ -27,10 +26,8 @@ def test_load_sample_download_try_bib():
     path = Path(__file__).resolve().parent.parent / "sample_download_try.bib"
     if not path.exists():
         pytest.skip("sample_download_try.bib missing")
-    entries = load_bibtex_entries(path)
-    assert len(entries) >= 2
-    papers = entries_to_papers(entries)
-    assert len(papers) >= 2
+    papers, left_out = read_bibtex_papers(path.read_text())
+    assert len(papers) >= 2 and left_out == []
     dois = {p.doi for p in papers if p.doi}
     assert "10.48550/arXiv.1706.03762" in dois or any(
         "1706.03762" in (d or "") for d in dois

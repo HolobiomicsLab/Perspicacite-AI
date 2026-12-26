@@ -15,6 +15,8 @@ import httpx
 
 from perspicacite.logging import get_logger
 
+from .rate_limit import polite_get
+
 if TYPE_CHECKING:
     from .base import PaperDiscovery
 
@@ -79,7 +81,8 @@ async def enrich_from_crossref(
         return val is None or val == "" or val == []
 
     try:
-        resp = await http_client.get(
+        resp = await polite_get(
+            http_client,
             f"{_CROSSREF_BASE}/{bare_doi}",
             headers=headers,
             timeout=20.0,

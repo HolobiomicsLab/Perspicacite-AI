@@ -371,7 +371,7 @@ async def test_zotero_ingest_worker_passes_download_kwargs(monkeypatch):
         return SimpleNamespace(success=True, full_text="body", abstract=None, metadata={})
 
     class _DKB:
-        def __init__(self, **kw):
+        def __init__(self, *args, **kw):
             pass
 
         async def add_papers(self, papers, include_full_text=True):
@@ -400,11 +400,11 @@ async def test_zotero_ingest_worker_passes_download_kwargs(monkeypatch):
         vector_store=SimpleNamespace(paper_exists=AsyncMock(return_value=False)),
         session_store=SimpleNamespace(
             get_kb_metadata=AsyncMock(return_value=None),
-            save_kb_metadata=AsyncMock(),
+            save_kb_counts=AsyncMock(),
         ),
     )
     monkeypatch.setattr(zotero_ingest, "retrieve_paper_content", fake_retrieve)
-    monkeypatch.setattr(zotero_ingest, "DynamicKnowledgeBase", _DKB)
+    monkeypatch.setattr("perspicacite.rag.dynamic_kb.DynamicKnowledgeBase", _DKB)
     monkeypatch.setattr(zotero_ingest, "_ensure_kb", fake_ensure_kb)
     registry = SimpleNamespace(publish=AsyncMock(), finish=AsyncMock(), fail=AsyncMock())
     plan = [

@@ -13,6 +13,9 @@ class _StubVectorStore:
     async def create_collection(self, name, embedding_dim=None):
         pass
 
+    async def peek_paper_metadata_row(self, *_):
+        return None
+
     async def add_documents(self, collection, chunks, **kwargs):
         self._sink.extend(chunks)
         return len(chunks)

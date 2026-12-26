@@ -42,8 +42,9 @@ perspicacite -c config.yml add-to-kb my-kb --from-bibtex more-refs.bib
 
 For each entry in the `.bib` file, the pipeline runs:
 
-1. **Parse** — extract title, authors, year, DOI, PMID, URL, abstract from the BibTeX
-   entry using `bibtexparser`.
+1. **Parse** — extract title, authors, journal, year, DOI, PMID, URL and abstract. Entries of
+   every type are read. LaTeX accents, symbols and braces become plain text. An entry without a
+   `doi` field takes that of its `doi.org` address or of its arXiv number.
 2. **Discover** — look up the DOI against OpenAlex and Unpaywall to get the PMCID,
    arXiv ID, open-access status, and publisher-PDF link.
 3. **Fetch full text** — try the content pipeline in priority order:
@@ -58,13 +59,36 @@ For each entry in the `.bib` file, the pipeline runs:
 5. **Chunk** — split the text into chunks according to the configured strategy (default:
    token-based, `chunk_size: 1000`, `chunk_overlap: 200`).
 6. **Embed** — compute chunk embeddings using the configured model
-   (`knowledge_base.embedding_model`, default `text-embedding-3-small`).
-7. **Index** — write chunks and embeddings to the ChromaDB collection; write paper
-   metadata to SQLite.
+   (`knowledge_base.embedding_model`; `perspicacite init` sets the local `all-MiniLM-L6-v2`).
+7. **Index** — write chunks and embeddings to the ChromaDB collection.
 
-Papers without a DOI skip steps 2-4 but are still indexed on their abstract text if
-present. Papers where no content is retrievable are recorded in the SQLite metadata
-table with `content_type: "none"` and are not embedded.
+A paper without a DOI skips steps 2-4. It is indexed on the abstract of its entry, if there is one,
+or on the PDF named in its `file` field. An entry that gives neither text nor abstract is not added.
+
+### Entries that are not added
+
+The command names them at the end, with the reason:
+
+```
+   Not added: 3
+     - smith2020: not readable: a comma, quote or brace is missing
+     - A paper without a DOI: no text and no abstract found: the entry has no DOI
+     - A closed paper: no text and no abstract found
+```
+
+The web page shows the first ones. The REST API lists them all in `failed`.
+
+### Entries without a DOI
+
+BibTeX entries copied from Google Scholar have no DOI, and so no text. Ask for a lookup from the
+title:
+
+```bash
+perspicacite -c config.yml create-kb my-kb --from-bibtex refs.bib --resolve-missing-dois
+```
+
+A DOI is taken only when the title, an author and the year match. The command shows each one, so
+that you can check it. A lookup takes a few seconds.
 
 ---
 
@@ -131,8 +155,8 @@ curl http://127.0.0.1:8000/api/kb/my-kb/stats
 perspicacite list-kb --json
 ```
 
-The `stats` response includes a `content_types` breakdown showing how many papers were
-ingested at each level (`structured`, `full_text`, `abstract`, `none`).
+The `stats` response includes a `by_content_type` breakdown showing how many papers were
+ingested at each level (`structured`, `full_text`, `abstract`).
 
 ---
 
