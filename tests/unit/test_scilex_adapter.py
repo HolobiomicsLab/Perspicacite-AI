@@ -1,7 +1,11 @@
 """Tests for SciLEx adapter."""
 
+from types import SimpleNamespace
+
 import pytest
 
+from perspicacite.models.papers import Paper
+from perspicacite.search import scilex_adapter
 from perspicacite.search.scilex_adapter import SciLExAdapter, SciLExSearchProvider
 
 
@@ -31,14 +35,24 @@ class TestSciLExAdapter:
         assert isinstance(adapter._scilex_available, bool)
 
     @pytest.mark.asyncio
-    async def test_search_fallback(self):
-        """Test fallback when SciLEx unavailable."""
+    async def test_without_the_package_openalex_still_answers(self, monkeypatch):
+        """It is asked directly. The other databases go through the package."""
+        asked = []
+
+        async def search_openalex(query, *_, **__):
+            asked.append(query)
+            return SimpleNamespace(papers=[Paper(id="w", title="A paper")], error=None)
+
+        monkeypatch.setattr(scilex_adapter, "search_openalex", search_openalex)
         adapter = SciLExAdapter()
-        # Force unavailable
         adapter._scilex_available = False
 
-        results = await adapter.search("machine learning", max_results=5)
-        assert results == []
+        found = await adapter.search("spectra", apis=["openalex", "arxiv"])
+        assert [p.title for p in found] == ["A paper"]
+        assert await adapter.search("spectra", apis=["arxiv"]) == []
+        assert asked == ["spectra"]
+        assert "openalex" not in adapter.not_searchable
+        assert "uv sync --extra scilex" in adapter.not_searchable["arxiv"]
 
     def test_build_api_config(self):
         """Test API config building — keys are CamelCase SciLEx names."""

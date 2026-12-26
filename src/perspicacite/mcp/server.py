@@ -550,9 +550,10 @@ async def search_literature(
         databases: Exact databases to search: ``valency``, ``openalex``,
             ``pubmed``, ``europepmc``, ``semantic_scholar``, ``arxiv``,
             ``crossref``, ``google_scholar``, ``pubchem``, ``inspire``,
-            ``dblp`` and ``ads`` (legacy alias ``dblp_sparql`` is also
-            accepted). Explicit selections never fall back to another
-            database; unavailable names are returned in ``warnings``. Without
+            ``core``, ``ieee``, ``springer``, ``dblp`` and ``ads`` (legacy alias
+            ``dblp_sparql`` is also accepted). Explicit selections never fall
+            back to another database; ``warnings`` names those that could not be
+            searched, with the reason (a key, a setting, the scilex extra). Without
             this argument the search goes to ``valency`` when its key is set,
             OpenAlex, PubMed and the databases of the query's field, but not to
             ``semantic_scholar``. A database that refused a call is not asked
@@ -7890,21 +7891,27 @@ async def suggest_databases(query: str, hints: list[str] | None = None) -> str:
         hints: Optional extra terms (e.g. ["chemistry"]) to steer the topic match.
 
     Returns:
-        JSON {"success": True, "recommended": [...], "about": {...},
-        "reasoning": "...", "all_known": [...]}. ``about`` says what each
-        recommended database covers and how to write its query. ``all_known`` is
-        the sorted set of every database name accepted by ``search_literature``.
+        JSON {"success": True, "recommended": [...], "unavailable": {...},
+        "about": {...}, "reasoning": "...", "all_known": [...]}. ``unavailable``
+        names the databases that suit the topic but that this server cannot
+        search, with what each one needs. ``about`` says what each recommended
+        database covers and how to write its query. ``all_known`` is the sorted
+        set of every database name accepted by ``search_literature``.
     """
     from perspicacite.search.database_advisor import suggest_databases_for_query
+    from perspicacite.search.domain_aggregator import build_aggregator
     from perspicacite.search.scilex_adapter import KNOWN_DATABASES
 
     state = _require_state()
     config = None if isinstance(state, str) else state.config
     suggestion = suggest_databases_for_query(query, hints=hints, config=config)
+    missing = build_aggregator(config).unavailable(suggestion.databases) if config else {}
+    recommended = [name for name in suggestion.databases if name not in missing]
     return _json_ok(
         {
-            "recommended": suggestion.databases,
-            "about": suggestion.about,
+            "recommended": recommended,
+            "unavailable": missing,
+            "about": {k: v for k, v in suggestion.about.items() if k in recommended},
             "reasoning": suggestion.reasoning,
             "all_known": sorted(KNOWN_DATABASES),
         }

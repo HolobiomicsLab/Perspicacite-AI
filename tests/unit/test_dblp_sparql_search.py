@@ -272,4 +272,4 @@ def test_provider_metadata():
     p = DBLPSPARQLSearchProvider()
     assert p.name == "dblp_sparql"
     assert p.tier == "external"
-    assert p.domains == ["general"]
+    assert p.domains == ["cs"]

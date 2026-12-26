@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import time
+from itertools import zip_longest
 from typing import TYPE_CHECKING, Any
 
-from perspicacite.config.credentials import contact_email, get_credential
+from perspicacite.config.credentials import contact_email, get_credential, redact
 from perspicacite.logging import get_logger
+from perspicacite.search.default_sources import default_databases
 from perspicacite.search.domain_classifier import DomainClassifier
 from perspicacite.search.source_pause import pause_remaining, paused_warning
 
@@ -24,11 +26,19 @@ _SCILEX_DEADLINE_FRACTION = 0.8
 # Sub-provider names SciLEx dispatches to internally. Exact standalone provider
 # matches take precedence; SciLEx is the fallback for names without one.
 _SCILEX_SUB_PROVIDERS = frozenset({
-    "arxiv", "dblp", "pubmed", "semantic_scholar", "openalex",
+    "arxiv", "dblp", "pubmed", "semantic_scholar", "openalex", "ieee", "springer",
 })
+
+# Databases of ``search.enabled_providers``, under the names callers use.
+_NOT_ENABLED = "is not in search.enabled_providers"
+_CAN_BE_TURNED_OFF = ("europepmc", "core", "inspire", "pubchem", "ads", "google_scholar")
+
+# The usual constant of reciprocal rank fusion (Cormack, Clarke and Buettcher, 2009).
+_RANK_CONSTANT = 60
 
 # Public database names need not equal the implementation slot name.
 _PROVIDER_NAME_ALIASES = {"dblp": "dblp_sparql"}
+_SCILEX_NAME_ALIASES = {"dblp_sparql": "dblp"}
 
 # Providers that already search PubMed. SciLEx's own PubMed route, slower and
 # limited to exact phrases, is used in a search without named databases only
@@ -90,6 +100,36 @@ def _within_year_bounds(paper: Any, year_min: int | None, year_max: int | None) 
     return not (year_max is not None and year > year_max)
 
 
+def _served_by(scilex: Any) -> frozenset[str]:
+    """Databases that the SciLEx provider can search on this server."""
+    return _SCILEX_SUB_PROVIDERS - set(getattr(scilex, "not_searchable", ()))
+
+
+def _merge_by_rank(lists: list[list[Paper]]) -> list[Paper]:
+    """Merge ranked lists with reciprocal rank fusion, and keep who found each paper.
+
+    Lists put end to end showed only the first database as soon as it had enough papers.
+    Here a paper that several databases rank high comes first. At equal scores, the
+    databases take turns, in their order.
+    """
+    kept: dict[str, Paper] = {}
+    scores: dict[str, float] = {}
+    seen: list[set[str]] = [set() for _ in lists]
+    for rank, row in enumerate(zip_longest(*lists), start=1):
+        for paper, own in zip(row, seen, strict=True):
+            if paper is None:
+                continue
+            key = paper.doi.lower().strip() if paper.doi else paper.title.lower().strip()[:80]
+            first = kept.setdefault(key, paper)
+            for source in paper.discovery_sources:
+                if source not in first.discovery_sources:
+                    first.discovery_sources.append(source)
+            if key not in own:
+                own.add(key)
+                scores[key] = scores.get(key, 0.0) + 1 / (_RANK_CONSTANT + rank)
+    return [kept[key] for key in sorted(kept, key=lambda key: -scores[key])]
+
+
 class DomainAwareAggregator:
     """Routes queries to domain-appropriate providers and merges results."""
 
@@ -100,8 +140,14 @@ class DomainAwareAggregator:
         provider_timeout_s: float = 20.0,
         max_results_per_provider: int = 25,
         default_databases: list[str] | None = None,
+        not_configured: dict[str, str] | None = None,
+        always_ask: list[str] | None = None,
     ) -> None:
         self._providers = providers
+        # What each database that this server cannot search needs.
+        self._not_configured = not_configured or {}
+        # Asked whatever the field of the question, when no database is named.
+        self._always_ask = frozenset(always_ask or ())
         self._timeout_s = provider_timeout_s
         self._max_per = max_results_per_provider
         # ``search.default_databases``: replaces routing by domain when set.
@@ -127,19 +173,20 @@ class DomainAwareAggregator:
         selected = []
         for p in self._providers:
             p_domains = set(getattr(p, "domains", ["general"]))
-            if "general" in p_domains or p_domains & domain_set:
-                name = getattr(p, "name", repr(p))
-                if self._health.is_available(name):
-                    selected.append(p)
+            name = getattr(p, "name", repr(p))
+            suits = "general" in p_domains or p_domains & domain_set or name in self._always_ask
+            if suits and self._health.is_available(name):
+                selected.append(p)
         return selected
 
     def _select_requested_providers(
         self,
         requested_names: list[str],
-    ) -> tuple[list[Any], list[str], list[str]]:
+    ) -> tuple[list[Any], list[str], dict[str, str]]:
         """Resolve an explicit database filter without domain-based fallback.
 
-        Returns selected providers, SciLEx sub-APIs, and unavailable names.
+        Returns selected providers, SciLEx sub-APIs, and the reason why each of
+        the others is unavailable.
         An exact provider (including a declared alias) wins over SciLEx so a
         database is queried through only one path.
         """
@@ -147,7 +194,7 @@ class DomainAwareAggregator:
         selected: list[Any] = []
         selected_ids: set[int] = set()
         scilex_apis: list[str] = []
-        unavailable: list[str] = []
+        unavailable: dict[str, str] = {}
 
         def add_provider(provider: Any) -> None:
             if id(provider) not in selected_ids:
@@ -176,13 +223,25 @@ class DomainAwareAggregator:
                 ),
                 None,
             )
-            if database in _SCILEX_SUB_PROVIDERS and scilex is not None:
+            api = _SCILEX_NAME_ALIASES.get(database, database)
+            if scilex is not None and api in _served_by(scilex):
                 add_provider(scilex)
-                scilex_apis.append(database)
+                scilex_apis.append(api)
             else:
-                unavailable.append(database)
+                unavailable[database] = self._why_not(database)
 
         return selected, scilex_apis, unavailable
+
+    def _why_not(self, database: str) -> str:
+        slot = _PROVIDER_NAME_ALIASES.get(database, database)
+        if any(getattr(provider, "name", "") == slot for provider in self._providers):
+            return "failed several times in a row and is left out for a few minutes"
+        api = _SCILEX_NAME_ALIASES.get(database, database)
+        return self._not_configured.get(api, "is not a database of this server")
+
+    def unavailable(self, databases: list[str]) -> dict[str, str]:
+        """Say why each of these databases cannot be searched now. Leave out the others."""
+        return self._select_requested_providers(databases)[2]
 
     def _leave_out_paused(
         self, providers: list[Any], scilex_apis: list[str]
@@ -245,7 +304,7 @@ class DomainAwareAggregator:
                 last_error = "timeout"
             except Exception as exc:
                 logger.warning("provider_error", provider=name, error=str(exc), attempt=attempt)
-                last_error = f"{type(exc).__name__}: {exc}"
+                last_error = redact(f"{type(exc).__name__}: {exc}")
             if attempt < retry:
                 await asyncio.sleep(backoffs[min(attempt, len(backoffs) - 1)])
         # Count one logical failure regardless of how many retry attempts were made.
@@ -295,25 +354,23 @@ class DomainAwareAggregator:
                 self.last_warnings.append(
                     {
                         "kind": "requested_databases_unavailable",
-                        "databases": unavailable,
+                        "databases": list(unavailable),
+                        "reasons": unavailable,
                         "advice": (
-                            "These explicitly requested databases are unknown, "
-                            "not configured, or currently unavailable. No fallback "
-                            "databases were substituted."
+                            "These explicitly requested databases were not searched, "
+                            "for the reasons given. No fallback databases were substituted."
                         ),
                     }
                 )
-                logger.warning(
-                    "requested_databases_unavailable",
-                    databases=unavailable,
-                )
+                logger.warning("requested_databases_unavailable", reasons=unavailable)
         else:
             domains = self._classifier.classify(query)
             providers = self._select_providers(domains)
 
         names = {getattr(p, "name", "") for p in providers}
         if "scilex" in names and not scilex_apis:
-            scilex_apis = _default_scilex_apis(names)
+            scilex = next(p for p in providers if getattr(p, "name", "") == "scilex")
+            scilex_apis = [a for a in _default_scilex_apis(names) if a in _served_by(scilex)]
         providers, scilex_apis = self._leave_out_paused(providers, scilex_apis or [])
 
         if not providers:
@@ -373,32 +430,7 @@ class DomainAwareAggregator:
                 if provider_name not in paper.discovery_sources:
                     paper.discovery_sources.append(provider_name)
 
-        seen_dois: dict[str, Paper] = {}
-        seen_title_hashes: dict[str, Paper] = {}
-        merged: list[Paper] = []
-        for papers in results_per_provider:
-            for paper in papers:
-                new_sources: list[str] = paper.discovery_sources
-                if paper.doi:
-                    doi_key = paper.doi.lower().strip()
-                    if doi_key in seen_dois:
-                        kept = seen_dois[doi_key]
-                        for s in new_sources:
-                            if s not in kept.discovery_sources:
-                                kept.discovery_sources.append(s)
-                        continue
-                    seen_dois[doi_key] = paper
-                else:
-                    title_hash = paper.title.lower().strip()[:80]
-                    if title_hash in seen_title_hashes:
-                        kept = seen_title_hashes[title_hash]
-                        for s in new_sources:
-                            if s not in kept.discovery_sources:
-                                kept.discovery_sources.append(s)
-                        continue
-                    seen_title_hashes[title_hash] = paper
-                merged.append(paper)
-
+        merged = _merge_by_rank(results_per_provider)
         if year_min is not None or year_max is not None:
             merged = [p for p in merged if _within_year_bounds(p, year_min, year_max)]
         return merged[:max_results]
@@ -419,6 +451,12 @@ def build_aggregator(config: Any) -> DomainAwareAggregator:
     max_per = int(getattr(search_cfg, "max_results_per_provider", 25))
 
     providers: list[Any] = []
+    # Why a database is missing, for the callers who ask for it.
+    off = dict.fromkeys(
+        (name for name in _CAN_BE_TURNED_OFF if name not in enabled),
+        _NOT_ENABLED,
+    )
+    off["crossref"] = "gives the details of known papers and is not searched"
 
     # Standalone PubMed (biopython Entrez) is the baseline biomedical provider:
     # registered FIRST so it leads the fan-out (no API key needed, fast, reliable).
@@ -444,6 +482,7 @@ def build_aggregator(config: Any) -> DomainAwareAggregator:
                     PubMedSearchAdapter(email=email, api_key=ncbi_api_key)
                 )
             else:
+                off["pubmed"] = "needs a contact address (keys.contact_email)"
                 logger.info(
                     "build_aggregator_pubmed_skipped_no_email",
                     hint=(
@@ -458,10 +497,12 @@ def build_aggregator(config: Any) -> DomainAwareAggregator:
         try:
             from perspicacite.search.scilex_adapter import SciLExAdapter
             adapter = SciLExAdapter.from_config(config)
-            if adapter.available:
-                providers.append(adapter)
+            providers.append(adapter)
+            off = adapter.not_searchable | off
         except Exception as exc:
             logger.warning("build_aggregator_scilex_unavailable", error=str(exc))
+    else:
+        off = dict.fromkeys(_SCILEX_SUB_PROVIDERS, "needs scilex in search.enabled_providers") | off
 
     if "europepmc" in enabled:
         try:
@@ -493,6 +534,7 @@ def build_aggregator(config: Any) -> DomainAwareAggregator:
             if ads_key:
                 providers.append(ADSSearchProvider(api_key=ads_key))
             else:
+                off["ads"] = "needs a key (keys.ads)"
                 logger.info("build_aggregator_ads_skipped_no_key")
         except Exception as exc:
             logger.warning("build_aggregator_ads_unavailable", error=str(exc))
@@ -505,8 +547,9 @@ def build_aggregator(config: Any) -> DomainAwareAggregator:
 
             valency = ValencySearchProvider(api_key=get_credential("valency", config) or None)
             if valency.available:
-                providers.append(valency)
+                providers.insert(0, valency)
             else:
+                off["valency"] = "needs a key (keys.valency)"
                 logger.info("build_aggregator_valency_skipped_no_key")
         except Exception as exc:
             logger.warning("build_aggregator_valency_unavailable", error=str(exc))
@@ -570,6 +613,7 @@ def build_aggregator(config: Any) -> DomainAwareAggregator:
                 ))
                 providers.append(GoogleScholarChainProvider(_backends))
             else:
+                off["google_scholar"] = "needs google_scholar.enabled: true"
                 logger.info("build_aggregator_scholar_skipped_not_enabled")
         except Exception as exc:
             logger.warning("build_aggregator_scholar_unavailable", error=str(exc))
@@ -591,4 +635,6 @@ def build_aggregator(config: Any) -> DomainAwareAggregator:
         provider_timeout_s=timeout,
         max_results_per_provider=max_per,
         default_databases=getattr(search_cfg, "default_databases", None),
+        not_configured=off,
+        always_ask=default_databases(config),
     )

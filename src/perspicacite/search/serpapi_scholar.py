@@ -170,6 +170,7 @@ class GoogleScholarChainProvider:
     def __init__(self, backends: list[Any]) -> None:
         # Ordered; first non-empty result wins.
         self._backends = [b for b in backends if b is not None]
+        self.last_warning: dict[str, Any] | None = None  # read by the aggregator
 
     async def search(
         self,
@@ -179,6 +180,7 @@ class GoogleScholarChainProvider:
         year_max: int | None = None,
         **kwargs: Any,
     ) -> list[Paper]:
+        self.last_warning = None
         for backend in self._backends:
             try:
                 papers = await backend.search(
@@ -203,4 +205,6 @@ class GoogleScholarChainProvider:
                 )
                 return papers
         logger.info("google_scholar_all_backends_empty")
+        warnings = [getattr(backend, "last_warning", None) for backend in self._backends]
+        self.last_warning = next((w for w in warnings if isinstance(w, dict)), None)
         return []

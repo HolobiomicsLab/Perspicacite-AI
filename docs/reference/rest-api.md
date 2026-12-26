@@ -162,7 +162,7 @@ Return all provenance records for a conversation.
 
 ### `GET /api/databases`
 
-Tell the page which databases to preselect and which ones lack a key.
+Tell the page which databases to preselect, and why others lack a key or cannot be used.
 
 ### `GET /api/databases/custom`
 

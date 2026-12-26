@@ -552,10 +552,10 @@ search:
   # Allowlist of provider names. Remove or comment out to disable a provider.
   # Omit this key entirely to enable all registered providers.
   enabled_providers:
-    - scilex       # SciLEx aggregator (Semantic Scholar, OpenAlex, PubMed, arXiv, HAL, DBLP)
+    - scilex       # OpenAlex; with the scilex extra also Semantic Scholar, arXiv, DBLP, IEEE, Springer
     - europepmc    # Europe PMC biomedical search (free, no key)
     - pubchem      # PubChem compound → literature search (free, no key)
-    - core         # CORE open-access aggregator (free, optional keys.core)
+    - core         # CORE open-access aggregator (free, optional keys.core), searched when named
     - inspire      # INSPIRE-HEP physics bibliography (free, no key)
     - ads          # NASA ADS astronomy (requires keys.ads / ADS_API_KEY)
     # - google_scholar  # Google Scholar via Playwright (requires [browser] dep + google_scholar.enabled: true below)

@@ -366,14 +366,7 @@ async def run_search(
         )
     else:
         from perspicacite.search.scilex_adapter import SciLExAdapter
-        adapter = SciLExAdapter()
-        if not adapter.available:
-            logger.warning(
-                "search_to_kb_scilex_missing",
-                advice="install with: uv pip install -e \".[scilex]\"",
-            )
-            return []
-        papers = await adapter.search(
+        papers = await SciLExAdapter().search(
             query=query,
             max_results=max_results,
             year_min=year_min,
