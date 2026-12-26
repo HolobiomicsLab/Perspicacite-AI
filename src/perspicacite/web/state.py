@@ -70,7 +70,7 @@ def _preflight_llm_keys(config: Any) -> None:
 class AppState:
     """Application state with agentic orchestrator and RAG engine."""
 
-    def __init__(self, config_path: str | None = None):
+    def __init__(self, config_path: str | None = None, config: Any = None):
         self.llm_client = None
         self.embedding_provider = None
         self.vector_store = None
@@ -86,9 +86,15 @@ class AppState:
         # the same config file as the CLI (previously it re-called load_config()
         # with no path and always loaded the default config.yml).
         self._config_path: str | None = config_path
+        # The configuration that a command has read already, instead of a file.
+        self._given_config = config
 
-    async def initialize(self):
-        """Initialize all components."""
+    async def initialize(self, *, for_answers: bool = True):
+        """Initialize all components.
+
+        ``for_answers=False`` is for a command that only reads or fills the stores: it needs
+        neither the key of a language model, nor the reranker, nor a fresh list of retractions.
+        """
         if self.initialized:
             return
 
@@ -103,7 +109,7 @@ class AppState:
         from perspicacite.rag.tools import ToolRegistry
         from perspicacite.retrieval import ChromaVectorStore
 
-        config = load_config(self._config_path)
+        config = self._given_config or load_config(self._config_path)
 
         # LiteLLM and huggingface read their keys from os.environ. The CLI
         # exports config-held keys (keys.<name>) at start; do it here too so
@@ -115,7 +121,8 @@ class AppState:
         # F-31: Preflight check — refuse to serve when the configured default
         # LLM provider's API key isn't in env. Silent 401s deep in the RAG
         # pipeline are the second-worst kind of bug (after silent 200s).
-        _preflight_llm_keys(config)
+        if for_answers:
+            _preflight_llm_keys(config)
 
         # Initialize LLM
         self.llm_client = AsyncLLMClient(config.llm)
@@ -145,7 +152,9 @@ class AppState:
         # empty reranker_model) — e.g. strong-embedder configs that don't rerank.
         _reranker_model = getattr(config.rag_modes, "reranker_model", None)
         _reranker_enabled = getattr(config.rag_modes, "reranker_enabled", True)
-        if _reranker_enabled and _reranker_model:
+        if not for_answers:
+            pass
+        elif _reranker_enabled and _reranker_model:
             _prewarm_reranker(_reranker_model)
         else:
             logger.info(
@@ -267,7 +276,7 @@ class AppState:
 
         from perspicacite.integrations import retraction_watch
 
-        if known := retraction_watch.shared_list(self):
+        if for_answers and (known := retraction_watch.shared_list(self)):
             known.refresh_in_background()
 
         self.initialized = True

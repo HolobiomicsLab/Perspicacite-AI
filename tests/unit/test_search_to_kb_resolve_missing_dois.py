@@ -135,7 +135,10 @@ def _run_cli(*extra_args):
     initialized: list[bool] = []
 
     class FakeAppState:
-        async def initialize(self):
+        def __init__(self, config):
+            pass
+
+        async def initialize(self, *, for_answers):
             initialized.append(True)
 
     with (

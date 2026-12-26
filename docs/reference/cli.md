@@ -487,8 +487,8 @@ Query a knowledge base.
 |---|---|---|---|
 | `--kb`, `-k` | text | `default` | Knowledge base to query |
 | `--mode`, `-m` | basic or advanced or deep_research or profound or contradiction | `basic` | RAG mode. agentic + literature_survey aren't supported by the CLI ask path. deep_research is off by default: it runs in your own agent. |
-| `--provider`, `-p` | text | `anthropic` | LLM provider |
-| `--model` | text | — | LLM model |
+| `--provider`, `-p` | text | — | LLM provider (default: from config) |
+| `--model` | text | — | LLM model (default: from config, or a usual one of --provider) |
 
 ## `screen-papers`
 
@@ -503,7 +503,7 @@ Screen candidate papers for relevance to a reference set's topic (BM25).
 | `--input` | path | required | Reference .bib file (defines the topic) |
 | `--candidates` | path | required | Candidate .bib file to screen |
 | `--output` | path | required | Output .bib file of kept papers |
-| `--method` | bm25 or llm | `bm25` | Screening method |
+| `--method` | bm25 | `bm25` | Screening method. The MCP tool screen_papers can also ask a language model. |
 | `--threshold` | float | `0.3` | Keep papers scoring >= this (0..1) |
 | `--csv` | path | — | Optional CSV report of all candidates + scores |
 
