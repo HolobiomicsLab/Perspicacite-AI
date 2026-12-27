@@ -7486,7 +7486,7 @@ async def extract_claims_from_passages(
     try:
         conforms, report = validate_claims(claims, domain_adapter=adapter) if claims else (True, "")
     except ImportError as exc:
-        note = f"Not checked against the standard, which needs indicium, a private package ({exc})."
+        note = f"Not checked against the standard, which needs the package indicium-standard ({exc})."
         return _json_ok({"claims": claims, "claims_valid": None, "warnings": [note]})
     out: dict = {"claims": claims, "claims_valid": conforms}
     if not conforms:
