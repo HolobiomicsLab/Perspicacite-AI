@@ -26,8 +26,9 @@ data/capsules/<paper_id>/          # 10.1038__s41586-023-06924-6 for a DOI
 ```
 
 - The figures come from the PDF. A paper read from its XML, or known by its abstract, has none.
-- Extracting them needs PyMuPDF, which is not installed by default because of its AGPL license:
-  `uv pip install pymupdf`.
+- A figure is found from its legend, such as "Figure 2." or "Scheme 1", and cut out of the page with
+  its axes and all its panels. On 546 PDFs of papers, 86 % of the figures that the texts cite were
+  found. Those of manuscripts that give the drawings apart from the legends are missed.
 - The text is that of the import. Without it, it is read in the PDF, then in the knowledge base.
 
 ---
@@ -85,8 +86,8 @@ SI sources tried in order: PMC OA S3 → Springer ESM → ACS.
 
 ## Figures in the answers
 
-When a passage used for an answer mentions a figure of the capsule, the answer lists the figure with
-its caption and a thumbnail. Models that read images (`multimodal.vision_allowlist`) also receive
+In the web page, the figures that the passages read mention come under the answer, in the simple and
+advanced modes. Those whose legends are closest to the question come first. Click on one to enlarge
 it.
 
 ```yaml
@@ -94,9 +95,13 @@ capsule:
   auto_build_on_ingest: true  # build the capsule of each paper added
 
 multimodal:
-  mode: "auto"                # "off": never use the figures
-  max_images: 6               # sent to the model for one answer
+  enabled: true               # false: no figures in the answers
+  max_images: 6               # figures for one answer
 ```
+
+The model that writes the answer does not see them. In the `contradiction` and `deep_research` modes
+only, a model of `multimodal.vision_allowlist` also receives the images of the passages that are
+marked with a figure.
 
 ---
 

@@ -8,8 +8,8 @@ ASB capsules (see docs/superpowers/specs/2026-05-13-capsule-multimodal-rag-desig
 
 from __future__ import annotations
 
+import asyncio
 import json
-import re
 from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
@@ -26,7 +26,12 @@ from perspicacite.pipeline.external.resources import (
     extract_github_repos,
     extract_zenodo_record_ids,
 )
-from perspicacite.pipeline.parsers.figures import RawFigure, extract_figures
+from perspicacite.pipeline.parsers.figures import (
+    RawFigure,
+    extract_figures,
+    figure_label,
+    figure_labels_in,
+)
 from perspicacite.pipeline.parsers.section_splitter import split_sections
 
 logger = get_logger("perspicacite.pipeline.capsule_builder")
@@ -76,7 +81,7 @@ def write_figures(capsule_dir: Path, *, figures: list[RawFigure]) -> int:
     """Persist each ``RawFigure``'s bytes and emit ``figures/index.json``.
 
     Returns the number of figures written. Filenames follow ASB's
-    ``fig_p<page:03d>_i<idx:02d>.<ext>`` convention (already set on each
+    ``fig_<page:03d>_i<idx:02d>.<ext>`` convention (already set on each
     ``FigureRecord``).
     """
     fig_dir = capsule_dir / "figures"
@@ -96,12 +101,6 @@ def write_figures(capsule_dir: Path, *, figures: list[RawFigure]) -> int:
     return len(records)
 
 
-_FIG_MENTION_RE = re.compile(
-    r"\b(?:fig(?:ure|\.)?|scheme)\s+([A-Za-z]?\d+[A-Za-z]?)\b",
-    re.IGNORECASE,
-)
-
-
 def resolve_figure_refs(text: str, figures: list[RawFigure]) -> list[str]:
     """Return a deduped list of ``figure_id`` strings mentioned in ``text``.
 
@@ -112,23 +111,11 @@ def resolve_figure_refs(text: str, figures: list[RawFigure]) -> list[str]:
 
 def _figures_mentioned(text: str, records: list[dict]) -> list[str]:
     """Return the ids of the figures that ``text`` mentions, from the records of a capsule."""
-    if not text or not records:
-        return []
-    by_number: dict[str, str] = {}
+    ids: dict[str, str] = {}
     for rec in records:
-        if rec.get("figure_number"):
-            by_number.setdefault(
-                rec["figure_number"].lower(), f"pdf_p{rec['page']}_i{rec['index']}",
-            )
-    out: list[str] = []
-    seen: set[str] = set()
-    for m in _FIG_MENTION_RE.finditer(text):
-        key = m.group(1).lower()
-        fid = by_number.get(key)
-        if fid and fid not in seen:
-            seen.add(fid)
-            out.append(fid)
-    return out
+        label = figure_label(rec.get("caption") or "") or f"Figure {rec.get('figure_number')}"
+        ids.setdefault(label, f"pdf_p{rec['page']}_i{rec['index']}")
+    return [ids[label] for label in figure_labels_in(text) if label in ids] if ids else []
 
 
 def write_blocks(
@@ -324,7 +311,7 @@ async def build_capsule(
     text = text or _text_of(chunks)
 
     # 2. Figures (PDF only)
-    figures = extract_figures(pdf_path) if pdf_path is not None else []
+    figures = await asyncio.to_thread(extract_figures, pdf_path) if pdf_path is not None else []
 
     # 3. Mine resources first (blocks step uses them)
     cap.mkdir(parents=True, exist_ok=True)

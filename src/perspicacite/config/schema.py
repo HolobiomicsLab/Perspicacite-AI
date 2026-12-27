@@ -281,8 +281,8 @@ class KnowledgeBaseConfig(BaseModel):
     visual_extraction_enabled: bool = Field(
         default=False,
         description=(
-            "When True, run MultimodalPDFExtractor on each ingested PDF "
-            "to produce figure / table / formula chunks. Default off."
+            "Reserved for the reading of page images by a model "
+            "(MultimodalPDFExtractor). No import runs it yet."
         ),
     )
     visual_extraction_model: str = Field(
@@ -1064,7 +1064,7 @@ class MultimodalMode(str, Enum):
 
 
 class MultimodalConfig(BaseModel):
-    """Multimodal RAG: figures-in-prompt + inline thumbnails in answers."""
+    """Figures shown with the answers, and sent to the models that read images."""
 
     enabled: bool = True
     max_images: int = 6

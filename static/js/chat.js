@@ -1379,44 +1379,42 @@ function renderCodeExcerpt(payload) {
     }
 }
 
+// The figures of an answer make one row under it.
 function renderFigureRef(payload) {
-    const panel = document.getElementById('figures-panel');
-    const list = document.getElementById('figures-list');
-    if (!panel || !list) return;
-    panel.style.display = '';
+    if (!activeAssistantDiv) return;
+    let row = activeAssistantDiv.nextElementSibling;
+    if (!row || !row.classList.contains('answer-figures')) {
+        row = document.createElement('div');
+        row.className = 'answer-figures';
+        activeAssistantDiv.after(row);
+    }
     const card = document.createElement('div');
     card.className = 'figure-card';
 
-    if (payload.thumbnail_b64) {
-        const img = document.createElement('img');
-        img.src = `data:image/png;base64,${payload.thumbnail_b64}`;
-        img.alt = payload.label || 'Figure thumbnail';
-        img.className = 'figure-thumbnail';
-        card.appendChild(img);
-    }
+    const img = document.createElement('img');
+    img.src = payload.image_url;
+    img.alt = payload.label;
+    img.className = 'figure-thumbnail';
+    img.loading = 'lazy';
+    img.addEventListener('click', openFigureLightbox);
+    card.appendChild(img);
 
-    if (payload.label) {
-        const lbl = document.createElement('div');
-        lbl.className = 'figure-label';
-        lbl.textContent = payload.label;
-        card.appendChild(lbl);
+    for (const [name, text] of [
+        ['figure-label', [payload.label, payload.paper_title].filter(Boolean).join(' · ')],
+        ['figure-caption', payload.caption || ''],
+    ]) {
+        const part = document.createElement('div');
+        part.className = name;
+        part.textContent = text;
+        part.title = text;
+        card.appendChild(part);
     }
-    if (payload.caption) {
-        const cap = document.createElement('div');
-        cap.className = 'figure-caption';
-        cap.textContent = payload.caption;
-        card.appendChild(cap);
-    }
-    list.appendChild(card);
+    row.appendChild(card);
 }
 
 function clearAttachmentsPanels() {
     const codeList = document.getElementById('code-excerpts-list');
-    const figList = document.getElementById('figures-list');
     if (codeList) codeList.innerHTML = '';
-    if (figList) figList.innerHTML = '';
     const codePanel = document.getElementById('code-excerpts-panel');
-    const figPanel = document.getElementById('figures-panel');
     if (codePanel) codePanel.style.display = 'none';
-    if (figPanel) figPanel.style.display = 'none';
 }

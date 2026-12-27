@@ -13,6 +13,7 @@ from pathlib import Path
 from perspicacite.logging import get_logger
 from perspicacite.models.documents import DocumentChunk
 from perspicacite.pipeline.parsers.figure_context import (
+    VISION_CAPABLE_PREFIXES,
     FigureContext,
     build_multimodal_messages,
     format_figures_block,
@@ -24,12 +25,12 @@ from perspicacite.pipeline.parsers.figure_context import (
 logger = get_logger("perspicacite.rag.multimodal")
 
 
-def _capsule_dir_for_paper_id(paper_id: str, *, capsule_root: Path) -> Path:
+def capsule_dir_for_paper_id(paper_id: str, *, capsule_root: Path) -> Path:
     safe = paper_id.replace(":", "_").replace("/", "__")
     return capsule_root / safe
 
 
-def _figure_id_for(rec: dict) -> str:
+def figure_id_for(rec: dict) -> str:
     page = rec.get("page", 0)
     idx = rec.get("index", 0)
     return f"pdf_p{page}_i{idx}"
@@ -69,7 +70,7 @@ def _meta_attr(meta, name):
     return getattr(meta, name, None)
 
 
-def _load_capsule_figures(capsule_dir: Path) -> list[dict]:
+def load_capsule_figures(capsule_dir: Path) -> list[dict]:
     idx = capsule_dir / "figures" / "index.json"
     if not idx.is_file():
         return []
@@ -100,15 +101,15 @@ def collect_figures_for_chunks(
         paper_id = _paper_id_for_chunk(chunk)
         if not paper_id:
             continue
-        cap_dir = _capsule_dir_for_paper_id(paper_id, capsule_root=capsule_root)
+        cap_dir = capsule_dir_for_paper_id(paper_id, capsule_root=capsule_root)
         if paper_id not in capsule_cache:
-            capsule_cache[paper_id] = _load_capsule_figures(cap_dir)
+            capsule_cache[paper_id] = load_capsule_figures(cap_dir)
         records = capsule_cache[paper_id]
         for fid in refs:
             key = (paper_id, fid)
             if key in seen:
                 continue
-            match = next((r for r in records if _figure_id_for(r) == fid), None)
+            match = next((r for r in records if figure_id_for(r) == fid), None)
             if match is None:
                 continue
             filename = match.get("filename")
@@ -141,6 +142,7 @@ def build_messages_with_figures(
     model: str | None,
     config_enabled: bool,
     max_images: int,
+    vision_allowlist: Iterable[str] = VISION_CAPABLE_PREFIXES,
 ) -> list[dict]:
     """Return either ``base_messages`` (text-only) or a multimodal variant.
 
@@ -155,7 +157,7 @@ def build_messages_with_figures(
     """
     if not config_enabled:
         return base_messages
-    if not model or not supports_vision(model):
+    if not model or not supports_vision(model, vision_allowlist):
         return base_messages
     eligible = [f for f in figures if f.image_b64]
     if not eligible:
@@ -223,6 +225,7 @@ def wrap_messages_for_chunks(
         model=model,
         config_enabled=mm.enabled,
         max_images=mm.max_images,
+        vision_allowlist=mm.vision_allowlist,
     )
 
 
