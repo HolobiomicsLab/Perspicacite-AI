@@ -427,6 +427,8 @@ async function sendQuery() {
                     // Sub-project C (2026-05-15): render figure-ref attachment
                     try { renderFigureRef(data); }
                     catch (e) { console.error('renderFigureRef failed:', e); }
+                } else if (data.type === 'done') {
+                    showCountedTokens(data.usage);
                 } else if (data.type === 'error') {
                     // The pipeline failed: say why instead of leaving the answer empty.
                     addMessage('assistant', `❌ ${data.message || 'The request failed.'}`);
@@ -496,16 +498,17 @@ async function sendQuery() {
 // --- Chat status bar (heartbeat + elapsed time + token counter) -----------
 // Drives the bottom-of-thread indicator added in Sub-project D: shows live
 // activity instead of just a small dot near the send button. Tokens are
-// rolled up from incremental "token" SSE deltas (rough character-count)
-// plus any explicit usage payloads carried on `done`/`status` events.
+// first guessed from the visible text, and marked "≈". The `done` event brings
+// those that the model counted, unless its provider does not tell them.
 let _statusTimerId = null;
 let _statusStartedAt = 0;
-let _tokensIn = 0;   // estimated input (prompt + history)
+let _tokensIn = 0;   // estimated input (question + history)
 let _tokensOut = 0;  // streamed output
+let _countedCalls = 0;  // calls of the model behind the counted tokens, 0 for a guess
 
 function startStatusBar() {
     _statusStartedAt = performance.now();
-    _tokensIn = 0; _tokensOut = 0;
+    _tokensIn = 0; _tokensOut = 0; _countedCalls = 0;
     setStatusLabel('Sending query…');
     updateTokenDisplay();
     if (_statusTimerId) clearInterval(_statusTimerId);
@@ -541,11 +544,28 @@ function bumpOutputTokenCounter(deltaChars) {
     updateTokenDisplay();
 }
 
+function showCountedTokens(usage) {
+    if (!usage) return;  // the provider did not tell: the guess stays, marked as such
+    _tokensIn = usage.tokens_in;
+    _tokensOut = usage.tokens_out;
+    _countedCalls = usage.llm_calls;
+    updateTokenDisplay();
+}
+
+function _tokenText(count) {
+    if (_countedCalls || !count) return count.toLocaleString();
+    return '≈ ' + Number(count.toPrecision(2)).toLocaleString();
+}
+
 function updateTokenDisplay() {
     const elIn = document.getElementById('chat-tokens-in');
     const elOut = document.getElementById('chat-tokens-out');
-    if (elIn) elIn.textContent = (_tokensIn || 0).toLocaleString();
-    if (elOut) elOut.textContent = (_tokensOut || 0).toLocaleString();
+    const box = document.getElementById('chat-tokens');
+    if (elIn) elIn.textContent = _tokenText(_tokensIn);
+    if (elOut) elOut.textContent = _tokenText(_tokensOut);
+    if (box) box.title = _countedCalls
+        ? `Tokens read ↑ and written ↓ by the model for this answer, counted by its provider (calls: ${_countedCalls})`
+        : 'Tokens ↑ ↓ guessed from the text you see. The passages of the papers sent to the model are not in it.';
 }
 
 // Back-compat shim for callers that still use the old name.

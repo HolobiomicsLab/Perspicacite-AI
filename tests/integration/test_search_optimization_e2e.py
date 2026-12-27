@@ -103,6 +103,7 @@ async def test_multi_turn_chat_search_uses_grounded_optimized_query():
                 ],
                 mode="basic",
                 stream=False,
+                pre_screen=False,
             )
             await chat_endpoint(request, raw_request=MagicMock())
 
