@@ -90,8 +90,9 @@ async def add_best_passages(
     """Put in each paper's ``best_passages`` where those that answer ``query`` stand.
 
     The vectors of the pieces are computed on the first reading of a paper, then kept in the
-    embedding cache of the server. A failure is logged. Without the vector of the question, the
-    start of the paper is read; without those of the pieces, the best passages.
+    embedding cache of the server. Without ``collections``, the whole text of a paper is cut and
+    ranked: it can come from elsewhere. A failure is logged. Without the vector of the question,
+    the start of the paper is read; without those of the pieces, the best passages.
     """
     long = [paper for paper in papers if len(paper.get("full_text") or "") > START_CHARS]
     if not long:
@@ -109,6 +110,8 @@ async def add_best_passages(
         hits.sort(key=lambda hit: hit.score, reverse=True)
         stored = _stored_passages(paper)
         spans = [_locate(hit.chunk, paper["full_text"], stored) for hit in hits]
+        if not collections:
+            spans = [(0, len(paper["full_text"]))]
         cuts.append(_cut(paper["full_text"], list(filter(None, spans))))
     gate = asyncio.Semaphore(PAPERS_AT_ONCE)
     ranks = await asyncio.gather(

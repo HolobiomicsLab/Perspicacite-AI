@@ -54,6 +54,7 @@ def _source_reference(paper: dict) -> SourceReference:
             journal=paper.get("journal"),
             url=paper.get("url"),
             source=paper.get("source"),
+            kb_name=paper.get("kb_name"),
             relevance_score=score,
             content_type=text_tier(paper),
         )
