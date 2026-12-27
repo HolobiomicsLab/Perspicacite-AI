@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that only Europe PMC gives in full came with their abstract, or from a PDF.
 - One malformed claim in the answer of a model no longer loses the others, or stops
   `extract_claims_from_passages`.
+- A literature survey of the papers of a knowledge base finds them. When a search brings nothing new,
+  the survey takes the papers of the base. It looked for their text under a wrong name, found none,
+  and answered that there was no paper.
 - The automatic choice of knowledge bases (`kb_name: "auto"` in the web chat) searches the best
   match when none was indexed with the model of the server. It asked to restart the server.
 
