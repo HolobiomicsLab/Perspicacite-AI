@@ -1,6 +1,7 @@
 """Async LLM client using LiteLLM."""
 
 import asyncio
+import contextlib
 import math
 import time
 from collections.abc import AsyncIterator
@@ -522,6 +523,9 @@ class AsyncLLMClient:
     """
 
     def __init__(self, config: LLMConfig):
+        from perspicacite.llm.budget import start_process_budget
+
+        start_process_budget(config)
         self.config = config
         self._litellm = None
         self.last_call: dict[str, bool | str | None] | None = None
@@ -728,6 +732,47 @@ class AsyncLLMClient:
         return response
 
     @staticmethod
+    def _count_answer(
+        tracker: Any,
+        provider: str,
+        model: str,
+        usage: Any,
+        messages: list[dict[str, str]],
+        text: str | None,
+    ) -> None:
+        """Count an answer in the budget and keep it, since it is paid: the next call is refused.
+
+        An answer that comes without its tokens is counted at four characters per token.
+        """
+        from perspicacite.llm.budget import BudgetExceededError
+
+        if tracker is None:
+            return
+        tokens_in = int(usage.get("prompt_tokens", 0) or 0)
+        tokens_out = int(usage.get("completion_tokens", 0) or 0)
+        if not tokens_in and not tokens_out:
+            tokens_in = sum(len(str(message.get("content") or "")) for message in messages) // 4
+            tokens_out = len(text or "") // 4
+        with contextlib.suppress(BudgetExceededError):
+            tracker.record(
+                provider=provider, model=model, input_tokens=tokens_in, output_tokens=tokens_out
+            )
+
+    def _open_budget(self, provider: str, model: str) -> Any:
+        """Refuse a call that the budget does not allow, and return what counts it."""
+        from perspicacite.llm.budget import get_budget_tracker
+
+        tracker = get_budget_tracker()
+        if tracker is None:
+            return None
+        if self._is_agent_cli_provider(provider):  # it tells its cost, or runs on a subscription
+            tracker.check()
+            return tracker
+        self._get_litellm()  # it carries the prices of most models
+        tracker.check(provider, model)
+        return tracker
+
+    @staticmethod
     def _count_lost_answer(model: str, response: Any) -> None:
         """Count in the budget an answer that is paid but holds no text."""
         from perspicacite.llm.budget import get_budget_tracker
@@ -882,11 +927,7 @@ class AsyncLLMClient:
                 stage=stage_label, provider=provider, model=model,
             )
 
-        # ---- budget (Wave 2.4) ---------------------------------------
-        from perspicacite.llm.budget import get_budget_tracker
-        tracker = get_budget_tracker()
-        if tracker is not None:
-            tracker.check()
+        tracker = self._open_budget(provider, model)
 
         # MCP sampling — first try the connected client's
         # sampling/createMessage protocol when enabled and a ctx is
@@ -1009,12 +1050,7 @@ class AsyncLLMClient:
                         completion_tokens=int(usage.get("completion_tokens", 0) or 0),
                         latency_ms=latency_ms,
                     )
-                if tracker is not None:
-                    tracker.record(
-                        provider=provider, model=model,
-                        input_tokens=int(usage.get("prompt_tokens", 0) or 0),
-                        output_tokens=int(usage.get("completion_tokens", 0) or 0),
-                    )
+                self._count_answer(tracker, provider, model, usage, messages, content)
                 # A cached answer carries no finish reason: one cut at the
                 # output cap would come back later as a complete answer.
                 if (
@@ -1074,12 +1110,7 @@ class AsyncLLMClient:
                     completion_tokens=int(usage.get("completion_tokens", 0) or 0),
                     latency_ms=latency_ms,
                 )
-            if tracker is not None:
-                tracker.record(
-                    provider=provider, model=model,
-                    input_tokens=int(usage.get("prompt_tokens", 0) or 0),
-                    output_tokens=int(usage.get("completion_tokens", 0) or 0),
-                )
+            self._count_answer(tracker, provider, model, usage, messages, content)
             if (
                 cache is not None
                 and cache_key is not None
@@ -1134,16 +1165,17 @@ class AsyncLLMClient:
         timeout_s = self._effective_timeout(resolved_provider, kwargs.get("timeout"))
         try:
             _check_model_id(resolved_provider, model or self.config.default_model)
-            async with asyncio.timeout(timeout_s):
-                async for chunk in self._stream_impl(
-                    messages=messages,
-                    model=model,
-                    provider=provider,
-                    temperature=temperature,
-                    max_tokens=max_tokens,
-                    call_result=result,
-                    **kwargs,
-                ):
+            parts = self._stream_impl(
+                messages=messages,
+                model=model,
+                provider=provider,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                call_result=result,
+                **kwargs,
+            )
+            async with asyncio.timeout(timeout_s), contextlib.aclosing(parts):
+                async for chunk in parts:
                     yield chunk
         except Exception as exc:
             self._record_last_call(exc)
@@ -1181,6 +1213,7 @@ class AsyncLLMClient:
 
         provider_config = self._get_provider_config(provider)
         model_str = self._build_model_string(provider, model)
+        tracker = self._open_budget(provider, model)
 
         # Three-tier timeout: per-call kwarg > provider config > global config > code constant
         _call_timeout = kwargs.pop("timeout", None)
@@ -1193,6 +1226,8 @@ class AsyncLLMClient:
             message_count=len(messages),
         )
 
+        shown: list[str] = []
+        stream_usage: dict[str, int] = {"prompt_tokens": 0, "completion_tokens": 0}
         try:
             litellm = self._get_litellm()
 
@@ -1215,7 +1250,6 @@ class AsyncLLMClient:
                     **kwargs,
                 )
 
-                accum: list[str] = []
                 async for chunk in stream:
                     if call_result is not None:
                         call_result.finish_reason = (
@@ -1223,7 +1257,7 @@ class AsyncLLMClient:
                         )
                     piece = chunk.choices[0].delta.content
                     if piece:
-                        accum.append(piece)
+                        shown.append(piece)
                         yield piece
 
                 latency_ms = (time.monotonic() - t0) * 1000.0
@@ -1236,7 +1270,7 @@ class AsyncLLMClient:
                         provider=provider,
                         model=model,
                         prompt_messages=messages,
-                        response_text="".join(accum),
+                        response_text="".join(shown),
                         prompt_tokens=0,
                         completion_tokens=0,
                         latency_ms=latency_ms,
@@ -1259,8 +1293,6 @@ class AsyncLLMClient:
             completion_kwargs.update(kwargs)
 
             t0 = time.monotonic()
-            accum2: list[str] = []
-            stream_usage: dict[str, int] = {"prompt_tokens": 0, "completion_tokens": 0}
             while True:
                 knew, lost = model_str in _THINK_FIRST, dict(stream_usage)
                 finish: str | None = None
@@ -1271,7 +1303,7 @@ class AsyncLLMClient:
                             call_result.finish_reason = finish
                         piece = chunk.choices[0].delta.content
                         if piece:
-                            accum2.append(piece)
+                            shown.append(piece)
                             yield piece
                     if _has_thoughts(chunk):
                         _THINK_FIRST.add(model_str)
@@ -1284,7 +1316,7 @@ class AsyncLLMClient:
                             stream_usage["prompt_tokens"] = lost["prompt_tokens"] + int(pt)
                         if ct:
                             stream_usage["completion_tokens"] = lost["completion_tokens"] + int(ct)
-                if accum2 or knew or finish not in _OUTPUT_CAP_FINISH_REASONS:
+                if shown or knew or finish not in _OUTPUT_CAP_FINISH_REASONS:
                     break
                 # The thoughts took all the room, and nothing was shown yet: once more, with room.
                 _THINK_FIRST.add(model_str)
@@ -1304,7 +1336,7 @@ class AsyncLLMClient:
                     provider=provider,
                     model=model,
                     prompt_messages=messages,
-                    response_text="".join(accum2),
+                    response_text="".join(shown),
                     prompt_tokens=stream_usage["prompt_tokens"],
                     completion_tokens=stream_usage["completion_tokens"],
                     latency_ms=latency_ms,
@@ -1318,6 +1350,9 @@ class AsyncLLMClient:
                 error=str(e),
             )
             raise _maybe_wrap_error(e, provider) from e
+        finally:  # an answer stopped halfway is paid too
+            if shown or any(stream_usage.values()):
+                self._count_answer(tracker, provider, model, stream_usage, messages, "".join(shown))
 
     async def complete(
         self,

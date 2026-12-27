@@ -23,6 +23,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   eight, four calls at a time. They keep what is read within 80 s, and report the rest in
   `warnings`; the limit used to end the call without a result. All three keep what precedes a cut
   in the answer.
+- `llm.budget` limits what the language models use. The setting was documented and nothing read it:
+  whoever had set a limit in tokens or in dollars had none. All the requests of a server now share
+  one count, streamed answers included. The answer that goes over a limit is given, since it is
+  paid, and the next calls are refused with the reason. Prices come from `llm.pricing_overrides`,
+  from the software, then from LiteLLM. With a limit in dollars, a model without a known price is
+  refused before it is called. `get_server_info` tells what was used.
 
 ## [2.2.0] - 2026-12-26
 

@@ -407,7 +407,7 @@ class TestModelsThatThinkFirst:
     @pytest.mark.asyncio
     async def test_the_empty_answer_counts_in_the_budget(self, client, model, monkeypatch):
         recorded = []
-        tracker = SimpleNamespace(check=lambda: None, record=lambda **k: recorded.append(k))
+        tracker = SimpleNamespace(check=lambda *_: None, record=lambda **k: recorded.append(k))
         monkeypatch.setattr("perspicacite.llm.budget.get_budget_tracker", lambda: tracker)
         await self._ask(client, max_tokens=800)
         assert recorded[0] == dict(
