@@ -1098,8 +1098,10 @@ async def _stream_rag_mode(request: ChatRequest, conversation_id: str | None = N
             effective_kb_name = picked[0]
         else:
             metas = [await app_state.session_store.get_kb_metadata(n) for n in picked]
-            server_model = getattr(app_state.embedding_provider, "model_name", None)
-            compatible = _searched_together(picked, metas, server_model)
+            server = getattr(app_state, "embedding_provider", None)
+            compatible = _searched_together(
+                picked, metas, getattr(server, "model_name", None)
+            )
             if len(compatible) < len(picked):
                 logger.info(f"auto-route: querying {compatible} among {picked}")
             if len(compatible) == 1:

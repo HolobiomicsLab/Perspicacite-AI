@@ -46,8 +46,9 @@ GOOD = {"context": "x", "subject": "s", "qualifier": "inhibits", "relation": "r"
     [
         {"claims": ["a sentence", GOOD, None]},
         {"claims": [GOOD | {"qualifier": ["inhibits"]}, GOOD]},
+        {"claims": [GOOD | {"evidence_type": ["data"], "source_type": {}}]},
     ],
-    ids=["claims that are no objects", "a list as qualifier"],
+    ids=["claims that are no objects", "a list as qualifier", "a list as type"],
 )
 async def test_a_malformed_claim_does_not_lose_the_others(answer):
     llm = AsyncMock()
