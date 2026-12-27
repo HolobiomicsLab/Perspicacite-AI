@@ -19,11 +19,11 @@ def _app_state():
     kb.chunk_count = 0
     kb.name = "kb1"
     s.session_store.get_kb_metadata = AsyncMock(return_value=kb)
-    s.session_store.save_kb_metadata = AsyncMock()
+    s.session_store.save_kb_counts = AsyncMock()
     s.embedding_provider.embed = AsyncMock(
         side_effect=lambda texts: [[0.0, 0.1, 0.2] for _ in texts]
     )
-    s.vector_store.add_documents = AsyncMock()
+    s.vector_store.add_documents = AsyncMock(return_value=1)
     s.config.knowledge_base.chunk_size = 500
     s.config.knowledge_base.chunk_overlap = 50
     s.config.capsule.auto_build_on_ingest = False

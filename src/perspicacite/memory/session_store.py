@@ -371,6 +371,16 @@ class SessionStore:
                     break
             return out
 
+    async def save_kb_counts(self, kb: KnowledgeBase, vector_store: Any) -> None:
+        """Save a KB with the papers and chunks that its collection holds.
+
+        Counted there, and not added to the former numbers: a paper added twice is one paper.
+        """
+        stats = await vector_store.get_collection_stats(kb.collection_name)
+        if "unique_papers" in stats:  # absent when the collection could not be read
+            kb.paper_count, kb.chunk_count = stats["unique_papers"], stats["count"]
+        await self.save_kb_metadata(kb)
+
     async def save_kb_metadata(self, kb: KnowledgeBase) -> None:
         """Save KB metadata; an existing KB keeps its creation date."""
         async with aiosqlite.connect(self.db_path) as db:
