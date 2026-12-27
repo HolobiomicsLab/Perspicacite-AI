@@ -8,17 +8,14 @@ abstract: >-
   Zotero and local documents, and answers research questions in several
   retrieval-augmented generation modes. It runs as a web app, a REST API and
   an MCP server for AI agents.
-version: 2.2.0
-date-released: 2026-12-26
+version: 2.3.0
+date-released: 2026-12-27
 license: Apache-2.0
 doi: 10.5281/zenodo.24627158
 identifiers:
   - type: doi
     value: 10.5281/zenodo.24627158
     description: "Concept DOI: all versions, resolves to the latest release"
-  - type: doi
-    value: 10.5281/zenodo.25656702
-    description: "Version 2.2.0"
 repository-code: "https://github.com/HolobiomicsLab/Perspicacite-AI"
 keywords:
   - scientific literature

@@ -138,7 +138,7 @@ app at `http://localhost:3000` (streaming chat, KB management, database picker).
 
 ## Status and limits
 
-Perspicacité is research software in active use in the lab, at version 2.2.0 (see
+Perspicacité is research software in active use in the lab, at version 2.3.0 (see
 [`CHANGELOG.md`](CHANGELOG.md)). Known limits:
 
 - Install is from source for now; PyPI, an MCP Registry entry, a Claude Code / Codex plugin and a
