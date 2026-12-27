@@ -637,8 +637,6 @@ async def test_an_older_kb_is_filled_with_its_own_embedding_model(
     tmp_path: Path, deterministic_embedder, monkeypatch
 ):
     """The model of the server would mix its vectors with the stored ones."""
-    from types import SimpleNamespace
-
     from perspicacite.models.kb import KnowledgeBase, chroma_collection_name_for_kb
     from perspicacite.pipeline import github_kb
     from perspicacite.rag import kb_compat
@@ -650,13 +648,15 @@ async def test_an_older_kb_is_filled_with_its_own_embedding_model(
     )
     asked: list[str] = []
 
-    async def embed(texts):
-        asked.extend(texts)
-        return await deterministic_embedder.embed(texts)
+    class ModelA:
+        model_name = "model-A"
+        dimension = deterministic_embedder.dimension
 
-    own = SimpleNamespace(
-        model_name="model-A", dimension=deterministic_embedder.dimension, embed=embed
-    )
+        async def embed(self, texts):
+            asked.extend(texts)
+            return await deterministic_embedder.embed(texts)
+
+    own = ModelA()
     monkeypatch.setattr(kb_compat, "_load_provider", lambda name: {"model-A": own}[name])
     vs = _make_chroma_store(tmp_path, deterministic_embedder)
     await vs.create_collection(collection)
