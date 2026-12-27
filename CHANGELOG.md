@@ -22,6 +22,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The figures of a PDF are cut out of its pages whole, with their axes, panels and legend. PyMuPDF,
   which was never installed, is no longer needed. In the web page, the simple and advanced modes
   show under the answer the figures that the passages read mention.
+- A search in a knowledge base finds the papers that hold the words of the question, and no longer
+  only those that the vectors bring. On 216 questions about 525 metabolomics papers, with
+  `text-embedding-3-large`, the right paper comes first for 91 % of them, instead of 79 % in the
+  advanced mode and `search_fused_passages`, and of 71 % in the basic mode and the other search
+  tools. The scores of the passages change scale: they are the mean of the similarity and of the
+  share of the question's words held. `use_hybrid: false` leaves the words out.
 
 ### Fixed
 
@@ -125,6 +131,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - With a local model, a text without words no longer shifts the vectors of the texts that follow.
 - `knowledge_base.embedding_timeout_s` holds for each batch of a local model, so a long document is
   no longer refused.
+- The basic mode and `rag_modes.basic.use_hybrid: true` use the words of the question, as the
+  documentation said. Only a request with explicit weights did, to reorder papers already chosen.
+- Words next to a sign, such as "(FBMN)" or "networking?", are recognised in the searches by words.
+- `list_knowledge_bases` no longer advises agents to leave the words out with large embedding models.
 
 ## [2.2.0] - 2026-12-26
 

@@ -7,7 +7,6 @@ Advanced RAG adds:
 - Optional response refinement
 """
 
-import contextlib
 import copy
 import math
 from collections import Counter, OrderedDict
@@ -17,7 +16,6 @@ from typing import Any
 
 from perspicacite.config.schema import MultimodalMode
 from perspicacite.llm.client import LLMCallResult
-from perspicacite.llm.embeddings import EmbeddingFailedError
 from perspicacite.logging import get_logger
 from perspicacite.models.kb import chroma_collection_name_for_kb
 from perspicacite.models.rag import RAGMode, RAGRequest, RAGResponse, SourceReference, StreamEvent
@@ -61,8 +59,9 @@ from perspicacite.rag.web_search import describe_search_warning
 from perspicacite.rag.wrrf_v1 import doc_page_content, select_wrrf_merged_documents
 from perspicacite.retrieval.hybrid import (
     determine_weights_with_llm,
-    hybrid_retrieval,
     resolve_hybrid_weights,
+    search_collections,
+    vector_weight_of,
 )
 from perspicacite.retrieval.multi_kb import get_chunks_by_paper_ids_across
 from perspicacite.retrieval.recency import apply_recency_weighting_to_papers
@@ -1101,7 +1100,7 @@ Don't deviate the topic of the queries and questions. Do not use bullet points o
 
         WRRF formula: score = sum(normalized_score / (k + rank))
 
-        If use_hybrid is enabled, also applies BM25 scoring to combine with vector scores.
+        If use_hybrid is enabled, the words of each query count too (see ``search_collections``).
 
         When `collection_names` is provided with more than one entry, the search
         is fanned out across all listed collections and each retrieved result is
@@ -1123,93 +1122,32 @@ Don't deviate the topic of the queries and questions. Do not use bullet points o
             # Use embed_query() so instruct models (stella, gte-Qwen2) apply
             # the task-specific query prompt for correct retrieval alignment.
             query_embedding = await embedding_provider.embed_query([query])
-            if len(effective_collections) == 1:
-                results = await vector_store.search(
-                    collection=effective_collections[0],
-                    query_embedding=query_embedding[0],
-                    top_k=self.initial_docs,
-                )
-            else:
-                # Fan out across collections and tag each hit with its source kb.
-                results = []
-                for coll in effective_collections:
-                    try:
-                        coll_results = await vector_store.search(
-                            collection=coll,
-                            query_embedding=query_embedding[0],
-                            top_k=self.initial_docs,
-                        )
-                    except EmbeddingFailedError:
-                        raise  # a degenerate query fails against every collection
-                    except Exception as e:
-                        logger.warning(
-                            "advanced_wrrf_fanout_search_failed",
-                            collection=coll,
-                            error=str(e),
-                        )
-                        continue
-                    for r in coll_results:
-                        # RetrievedChunk allows extra fields; tag with kb_name.
-                        with contextlib.suppress(Exception):
-                            r.kb_name = coll
-                    results.extend(coll_results)
-                # Re-sort by score and clip so WRRF rank assignments stay meaningful.
-                results.sort(key=lambda r: getattr(r, "score", 0.0), reverse=True)
-                results = results[: self.initial_docs]
 
+            # A per-request override wins over the mode's default, so that a strong
+            # instruction-tuned embedder can leave the words out (use_hybrid=False).
+            vector_weight = vector_weight_of(request, self.use_hybrid)
+            if vector_weight < 1 and use_llm_hybrid_weights and llm is not None:
+                chosen = await determine_weights_with_llm(query, llm)
+                vector_weight = resolve_hybrid_weights(request, default=chosen)[0]
+            results = await search_collections(
+                vector_store,
+                effective_collections,
+                query,
+                query_embedding[0],
+                top_k=self.initial_docs,
+                vector_weight=vector_weight,
+            )
+            # With words, the best chunk of each query counts the same in the fusion.
+            best_score = 1.0
+            if vector_weight < 1:
+                best_score = max((r.score for r in results), default=0.0) or 1.0
             scores_per_query[q_idx] = {}
-
-            # v1: hybrid for every query when advanced_mode + use_hybrid.
-            # Per-request override wins over the mode/config default so a strong
-            # instruction-tuned embedder can disable hybrid for this call
-            # (use_hybrid=False) without reconfiguring the server.
-            _req_hybrid = getattr(request, "use_hybrid", None)
-            effective_use_hybrid = (
-                self.use_hybrid if _req_hybrid is None else _req_hybrid
-            )
-            can_apply_hybrid = effective_use_hybrid and results and (
-                llm is not None or not use_llm_hybrid_weights
-            )
-            if can_apply_hybrid:
-                try:
-                    logger.info("advanced_applying_hybrid", query=query[:100])
-
-                    vector_scores = [getattr(r, "score", 0.5) for r in results]
-
-                    if use_llm_hybrid_weights:
-                        default_weights = await determine_weights_with_llm(query, llm)
-                    else:
-                        default_weights = (0.5, 0.5)
-                    final_vw, final_bw = resolve_hybrid_weights(
-                        request,
-                        default=default_weights,
-                    )
-
-                    hybrid_results = await hybrid_retrieval(
-                        query=query,
-                        documents=results,
-                        vector_scores=vector_scores,
-                        vector_weight=final_vw,
-                        bm25_weight=final_bw,
-                        use_llm_weights=False,
-                        llm=llm if use_llm_hybrid_weights else None,
-                    )
-
-                    results = [doc for doc, _ in hybrid_results]
-                    for doc, hybrid_score in hybrid_results:
-                        doc.score = hybrid_score
-
-                    logger.info("advanced_hybrid_applied", num_results=len(results))
-
-                except Exception as e:
-                    logger.warning("advanced_hybrid_error", error=str(e))
 
             # Process results for this query
             for rank, doc in enumerate(results, start=1):
                 doc_id = doc_page_content(doc)
 
-                # Get relevance score (normalized)
-                score = getattr(doc, "score", 0.5)
+                score = getattr(doc, "score", 0.5) / best_score
 
                 # Apply sigmoid normalization (from release package)
                 # norm_score = 1 / (1 + exp(-(score - pth) * stp))

@@ -1509,11 +1509,10 @@ async def get_paper_references(
 # =============================================================================
 
 
-# Embedding families strong enough that a general cross-encoder reranker and a
-# BM25 hybrid blend tend to HURT rather than help (the embedder already produces
-# a near-perfect top-k). See docs/concepts/embeddings-and-reranking.md. Heuristic
-# substring match on the embedding model id — conservative: anything not matched
-# is treated as a "standard" embedder where rerank + hybrid help.
+# Embedding families strong enough that a general cross-encoder reranker tends to
+# HURT rather than help (the embedder already produces a near-perfect top-k). See
+# docs/concepts/embeddings-and-reranking.md. Heuristic substring match on the
+# embedding model id: anything not matched is treated as a "standard" embedder.
 _STRONG_EMBEDDING_MARKERS = (
     "qwen3-embedding", "codestral-embed", "text-embedding-3-large",
     "gemini-embedding", "e5-mistral", "gte-qwen", "embed-v",  # cohere embed-v*
@@ -1521,23 +1520,23 @@ _STRONG_EMBEDDING_MARKERS = (
 
 
 def _retrieval_hint(embedding_model: str) -> dict:
-    """Derive a reranker/hybrid recommendation from the KB's embedding model.
+    """Derive a reranker recommendation from the KB's embedding model.
 
     Heuristic, backed by docs/concepts/embeddings-and-reranking.md: strong
-    instruction-tuned / large API embedders should NOT be reranked or
-    BM25-blended; weaker local embedders (MiniLM, base BGE, SPECTER2, PubMedBERT)
-    benefit from both.
+    instruction-tuned / large API embedders should NOT be reranked; weaker local
+    embedders (MiniLM, base BGE, SPECTER2, PubMedBERT) benefit from it. The words
+    of the question help all of them.
     """
     m = (embedding_model or "").lower()
     strong = any(marker in m for marker in _STRONG_EMBEDDING_MARKERS)
     return {
         "embedding_strength": "strong" if strong else "standard",
         "recommended_reranker": not strong,
-        "recommended_hybrid": not strong,
+        "recommended_hybrid": True,
         "note": (
-            "strong embedder — prefer pure vector (rerank + BM25 hybrid tend to hurt)"
+            "strong embedder — search with words and vectors, without reranking"
             if strong else
-            "standard embedder — cross-encoder rerank + BM25 hybrid usually help"
+            "standard embedder — words and vectors, and the cross-encoder rerank, help"
         ),
     }
 
@@ -1644,7 +1643,7 @@ async def search_knowledge_base(
     year_max: int | None = None,
 ) -> str:
     """
-    Search within a specific knowledge base (or multiple KBs) using semantic similarity.
+    Search within a specific knowledge base (or multiple KBs), by meaning and by words.
 
     Each paper is returned once, with its best passage: use this to find papers.
     To read several passages of a paper, use ``get_relevant_passages``.
@@ -2260,24 +2259,19 @@ async def generate_report(
             Multiple IDs are composed into a CompositeAdapter; applies when
             ``extract_claims=True``. Requires indicium-adapters; silently ignored
             if not available.
-        bm25_weight: Override BM25 retrieval weight in [0.0, 1.0] for hybrid
-            retrieval modes (advanced, deep_research). None uses the config
-            default (0.5). Set to 1.0 for pure keyword retrieval, 0.0 for
-            pure vector retrieval. Complementary to vector_weight.
-        vector_weight: Override vector (semantic) retrieval weight in [0.0, 1.0]
-            for hybrid retrieval modes. None uses the config default (0.5).
-            Complementary to bm25_weight. Both can be set independently for
-            asymmetric hybrid weighting.
-        use_hybrid: Override hybrid (vector+BM25) retrieval for this call.
-            None = mode default. False = pure vector. Set False for KBs built
-            with a strong instruction-tuned embedder (Qwen3-Embedding,
-            codestral-embed, text-embedding-3-large) — BM25 blending hurts them.
-            Check list_knowledge_bases' retrieval_hint.recommended_hybrid.
+        bm25_weight: What the words of the question count for in the search of
+            the KB, from 0.0 (meaning only) to 1.0 (words only), in the basic
+            and advanced modes. None: 0.5 in basic; advanced lets the LLM
+            choose for each question. Complementary to vector_weight.
+        vector_weight: What the meaning counts for, from 0.0 to 1.0.
+            Complementary to bm25_weight; one of the two is enough.
+        use_hybrid: None = mode default (rag_modes.<mode>.use_hybrid). False
+            leaves the words out and searches by meaning only.
         use_reranker: Override cross-encoder reranking of web-search results.
-            None = server default. False = no rerank. Set False for the same
-            strong-embedder KBs (see retrieval_hint.recommended_reranker). Both
-            help weak embedders (MiniLM) and hurt strong ones — see
-            docs/concepts/embeddings-and-reranking.md.
+            None = server default. False = no rerank. Set False for KBs built
+            with a strong embedder (Qwen3-Embedding, codestral-embed,
+            text-embedding-3-large), see retrieval_hint.recommended_reranker
+            and docs/concepts/embeddings-and-reranking.md.
 
     Returns:
         JSON object with the following keys:
@@ -6466,8 +6460,9 @@ async def search_by_passage(
             must share the same embedding model; when len > 1 it supersedes
             ``kb_name``.
         k: Top-k matches to return (default 5, max 50).
-        min_score: Optional similarity floor in [0, 1] (default None); matches
-            scoring below it are dropped.
+        min_score: Optional floor in [0, 1] (default None); matches scoring
+            below it are dropped. The score is the mean of the similarity in
+            meaning and of the share of the text's words that the passage holds.
         max_per_paper: Passages of one paper to return at most. By default
             each paper gives 3, and more when that does not make ``k``.
 
@@ -6828,7 +6823,8 @@ async def search_fused_passages(
         kb_names: Optional compatible knowledge bases to search together.
         max_passages: WRRF selection cap from 1 to 50. Protection may add one.
         max_per_paper: Maximum selected passages per paper, from 1 to 10.
-        use_hybrid: None uses the Advanced mode configuration; False uses vectors.
+        use_hybrid: None uses the Advanced mode configuration; False leaves the
+            words of the queries out and searches by meaning only.
         bm25_weight: Fixed keyword weight in [0, 1]; None uses 0.5.
         vector_weight: Fixed semantic weight in [0, 1]; None uses 0.5.
         max_chars_per_passage: Optional response-only text limit, at least 200.

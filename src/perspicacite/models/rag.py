@@ -265,18 +265,16 @@ class RAGRequest(BaseModel):
 
     # === Per-call retrieval-strategy overrides ===
     # None = use the mode/config default; True/False overrides for this call.
-    # Rationale: the optimal choice depends on the KB's embedding strength —
-    # weak embedders (MiniLM) benefit from BM25 hybrid + cross-encoder rerank,
+    # Rationale: weak embedders (MiniLM) benefit from the cross-encoder rerank,
     # strong instruction-tuned embedders (Qwen3, codestral-embed, OpenAI-3-large)
-    # are hurt by both. A single server hosting mixed-strength KBs can flip these
+    # are hurt by it. A single server hosting mixed-strength KBs can flip this
     # per request instead of needing one server per profile.
     # See docs/concepts/embeddings-and-reranking.md.
     use_hybrid: bool | None = Field(
         default=None,
         description=(
-            "Override hybrid (vector+BM25) retrieval for this call. None = mode "
-            "default (rag_modes.<mode>.use_hybrid). False = pure vector — "
-            "recommended for strong instruction-tuned embedders."
+            "Search the KB by the words of the question as well as by meaning. "
+            "None = mode default (rag_modes.<mode>.use_hybrid). False = meaning only."
         ),
     )
     use_reranker: bool | None = Field(

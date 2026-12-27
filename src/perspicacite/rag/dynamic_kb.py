@@ -18,6 +18,7 @@ from perspicacite.rag.query_scope import (
     merge_scope_with_candidates,
 )
 from perspicacite.retrieval.chroma_store import _metadata_to_chunk
+from perspicacite.retrieval.hybrid import search_collections
 from perspicacite.retrieval.passage_search import best_passages, candidates_for
 
 if TYPE_CHECKING:
@@ -343,9 +344,10 @@ DOI: {paper.doi or 'Unknown'}"""
         min_score: float | None = None,
         filters: "SearchFilters | None" = None,
         max_per_paper: int | None = 1,
+        vector_weight: float = 0.5,
     ) -> list[dict[str, Any]]:
         """
-        Search the knowledge base.
+        Search the knowledge base by meaning and by words (see ``search_collections``).
 
         Args:
             query: Search query
@@ -357,6 +359,7 @@ DOI: {paper.doi or 'Unknown'}"""
             max_per_paper: Passages of one paper to return at most. The RAG
                 modes look for papers and keep 1. None gives 3, then more
                 when there is room (see ``best_passages``).
+            vector_weight: What the meaning counts for. 1 leaves the words out.
 
         Returns:
             List of search results with text and metadata
@@ -374,11 +377,14 @@ DOI: {paper.doi or 'Unknown'}"""
         query_embedding = query_embeddings[0]
 
         # Search
-        results = await self.vector_store.search(
-            collection=self.collection_name,
-            query_embedding=query_embedding,
+        results = await search_collections(
+            self.vector_store,
+            [self.collection_name],
+            query,
+            query_embedding,
             top_k=candidates_for(top_k, max_per_paper),
             filters=filters,
+            vector_weight=vector_weight,
         )
 
         # Filter by score, then keep the best passages of each paper
@@ -416,6 +422,7 @@ DOI: {paper.doi or 'Unknown'}"""
         *,
         paper_scope: PaperScopeResult | None = None,
         max_papers_cap: int | None = None,
+        vector_weight: float = 0.5,
     ) -> list[dict[str, Any]]:
         """Two-pass retrieval: identify relevant papers, then fetch all their chunks.
 
@@ -438,7 +445,9 @@ DOI: {paper.doi or 'Unknown'}"""
         hard_cap = min(max_papers_cap or top_k, 50)  # was 5; cap controlled by max_papers_retrieval
 
         # ── Pass 1: identify relevant papers ───────────────────────────
-        hit_chunks = await self.search(query, top_k=top_k, min_score=min_score)
+        hit_chunks = await self.search(
+            query, top_k=top_k, min_score=min_score, vector_weight=vector_weight
+        )
 
         paper_scores: dict[str, float] = {}
         paper_meta: dict[str, Any] = {}
