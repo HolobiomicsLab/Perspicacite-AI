@@ -2370,7 +2370,8 @@ def init(force: bool) -> None:
     \b
     Writes a commented config.yml that serves on 127.0.0.1:8000 and embeds
     with a small local model (no API key needed), and creates data/ and logs/.
-    API keys go in the environment or in a .env file in the data home.
+    API keys go in the environment or in a .env file in the data home. The
+    server needs the key of llm.default_provider to start.
     """
     from perspicacite.config.home import HomeExistsError, data_home, init_home
 
@@ -2381,7 +2382,11 @@ def init(force: bool) -> None:
         sys.exit(1)
     click.echo(f"Data home: {data_home()}")
     click.echo(f"Config:    {path}")
-    click.echo("Next: `perspicacite serve`, or `perspicacite mcp` from an AI harness.")
+    click.echo(
+        "Next: put the key of a language model (DEEPSEEK_API_KEY, or that of another "
+        f"llm.default_provider) in the environment or in {data_home() / '.env'},"
+    )
+    click.echo("then `perspicacite serve`, or `perspicacite mcp` from an AI harness.")
 
 
 @cli.command()

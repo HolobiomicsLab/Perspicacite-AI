@@ -222,3 +222,20 @@ def test_mcp_command_no_start_reports_on_stderr(home, monkeypatch):
     assert "no Perspicacité daemon" in result.output
     # --no-start never creates a data home.
     assert not (home / "config.yml").exists()
+
+
+def test_a_daemon_that_stops_is_explained_by_its_error(tmp_path):
+    from perspicacite.bridge import _why_it_stopped
+
+    log = tmp_path / "serve.log"
+    assert _why_it_stopped(log) == ""
+    log.write_text("INFO: starting\n\nkilled\n")
+    assert _why_it_stopped(log) == "killed"
+    log.write_text(
+        "KeyError: 'an older one'\n"
+        "Traceback (most recent call last):\n"
+        "    raise RuntimeError(\n"
+        "RuntimeError: LLM preflight failed: DEEPSEEK_API_KEY is not set\n\n"
+        "ERROR:    Application startup failed. Exiting.\n"
+    )
+    assert _why_it_stopped(log) == "RuntimeError: LLM preflight failed: DEEPSEEK_API_KEY is not set"

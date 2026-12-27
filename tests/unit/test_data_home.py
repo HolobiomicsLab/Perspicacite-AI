@@ -201,3 +201,18 @@ def test_every_registered_command_is_data_home_aware():
                 yield cmd
 
     assert all(isinstance(c, _DataHomeCommand) for c in leaves(cli))
+
+
+def test_init_names_the_key_that_the_server_needs(home):
+    from click.testing import CliRunner
+
+    from perspicacite.cli import cli
+    from perspicacite.config.schema import LLMConfig
+
+    said = CliRunner().invoke(cli, ["init"]).output
+
+    assert "DEEPSEEK_API_KEY" in said and str(home / ".env") in said
+    written = yaml.safe_load((home / "config.yml").read_text())["llm"]
+    defaults = LLMConfig()
+    assert written["default_provider"] == defaults.default_provider == "deepseek"
+    assert written["default_model"] == defaults.default_model

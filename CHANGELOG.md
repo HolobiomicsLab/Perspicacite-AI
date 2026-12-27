@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `perspicacite init` says that the server needs the key of a language model, and writes the
+  provider and model in `config.yml`. When the server does not start, `perspicacite mcp` gives the
+  error itself, as a missing key, instead of "Application startup failed".
+
 ## [2.2.0] - 2026-12-26
 
 The question modes and the passage tools read what answers the question, wherever it stands in a

@@ -19,6 +19,7 @@ from __future__ import annotations
 import contextlib
 import fcntl
 import os
+import re
 import subprocess
 import sys
 import time
@@ -40,6 +41,7 @@ Probe = Literal["up", "starting", "down", "foreign"]
 DEFAULT_WAIT_S = 120.0
 LOCK_NAME = "daemon.lock"
 LOG_NAME = "serve.log"
+_ERROR_LINE = re.compile(r"[\w.]*(?:Error|Exception): ")
 
 
 class DaemonUnavailableError(RuntimeError):
@@ -105,8 +107,11 @@ def spawn_daemon(config_file: Path | None) -> subprocess.Popen:
         log.close()
 
 
-def _last_log_line(path: Path, limit: int = 300) -> str:
-    """The daemon log's last non-empty line: usually why it stopped."""
+def _why_it_stopped(path: Path, limit: int = 500) -> str:
+    """Return the last error of the daemon log, or its last line when no error is named.
+
+    The server ends its log with "Application startup failed", after the error itself.
+    """
     try:
         with open(path, "rb") as handle:
             handle.seek(0, os.SEEK_END)
@@ -114,10 +119,9 @@ def _last_log_line(path: Path, limit: int = 300) -> str:
             lines = handle.read().decode("utf-8", "replace").splitlines()
     except OSError:
         return ""
-    for line in reversed(lines):
-        if line.strip():
-            return line.strip()[:limit]
-    return ""
+    written = [line.strip() for line in lines if line.strip()]
+    errors = [line for line in written if _ERROR_LINE.match(line)]
+    return (errors or written or [""])[-1][:limit]
 
 
 @contextlib.contextmanager
@@ -157,7 +161,7 @@ def ensure_daemon(
                 )
             if proc is not None and proc.poll() is not None:
                 log_path = data_home() / "logs" / LOG_NAME
-                last = _last_log_line(log_path)
+                last = _why_it_stopped(log_path)
                 raise DaemonUnavailableError(
                     f"perspicacite serve exited with code {proc.returncode}"
                     + (f": {last}" if last else "")
