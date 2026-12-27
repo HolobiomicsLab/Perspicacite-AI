@@ -10,7 +10,7 @@ from perspicacite.models.documents import ChunkMetadata, DocumentChunk
 from perspicacite.models.kb import chroma_collection_name_for_kb
 from perspicacite.rag.agentic.context import agentic_request_overrides
 from perspicacite.rag.agentic.orchestrator import AgenticOrchestrator, AgentSession
-from perspicacite.rag.agentic.planner import Step, StepType
+from perspicacite.rag.agentic.planner import Plan, Step, StepType
 from perspicacite.retrieval.chroma_store import ChromaVectorStore
 
 pytestmark = pytest.mark.asyncio
@@ -157,3 +157,36 @@ async def test_two_questions_at_once_keep_their_papers_apart(monkeypatch):
     await asyncio.gather(ask("first"), ask("second"))
 
     assert sorted(seen) == [["first"], ["second"]]
+
+
+async def test_the_answer_reads_the_closest_papers_first(monkeypatch):
+    orchestrator = _orchestrator(MagicMock())
+    given = []
+
+    async def classify(query, **_):
+        return SimpleNamespace(
+            intent=SimpleNamespace(name="QUESTION"), confidence=1, reasoning="", suggested_tools=[]
+        )
+
+    async def score(query, papers, min_score):
+        return papers
+
+    async def answer(papers, **_):
+        given.extend(paper["title"] for paper in papers)
+        raise StopHereError
+
+    grades = {"far": 3, "near": 5, "half": 4, "half too": 4}
+    papers = [{"title": title, "relevance_score": grade} for title, grade in grades.items()]
+    monkeypatch.setattr(orchestrator.intent_classifier, "classify", classify)
+    plan = Plan(steps=[], reasoning="", estimated_steps=0)
+    monkeypatch.setattr(orchestrator.planner, "create_plan", AsyncMock(return_value=plan))
+    monkeypatch.setattr(orchestrator, "_extract_papers_from_results", lambda results: papers)
+    monkeypatch.setattr(orchestrator, "_score_papers_for_relevance", score)
+    monkeypatch.setattr(orchestrator, "_download_single_paper", AsyncMock(side_effect=dict))
+    monkeypatch.setattr(orchestrator, "_generate_answer", answer)
+
+    with pytest.raises(StopHereError):
+        async for _ in orchestrator.chat("q"):
+            pass
+
+    assert given == ["near", "half", "half too", "far"]

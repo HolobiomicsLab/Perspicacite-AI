@@ -1111,6 +1111,9 @@ class AgenticOrchestrator:
                 "message": f"Relevance filtering: {included_count}/{len(papers)} papers included",
             }
 
+        # The first papers of the list are downloaded and read most closely.
+        papers = sorted(papers, key=lambda p: p.get("relevance_score") or 0, reverse=True)
+
         # Download full text for relevant papers (threshold-based, not hard limit)
         # For literature surveys, comprehensive coverage is important - download ALL relevant papers
         # up to a safety cap. Configurable via relevance_threshold and max_papers_to_download.

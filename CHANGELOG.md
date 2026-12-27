@@ -87,6 +87,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The agentic mode reads in each paper what answers the question, as the basic and advanced modes do.
   It read the first 14,000 characters of a paper, and answered that the evidence was missing when it
   stood further.
+- The agentic mode reads first the papers that it judged closest to the question. It read closely the
+  first eight in the order they were found, among twenty or more.
 - The agentic mode reads every paper that its search in a knowledge base returns. It scored them
   again against each other and dropped those under the middle, often half of them.
 - The sources of the agentic mode say in `kb_name` which knowledge base they come from.
