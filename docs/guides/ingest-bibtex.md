@@ -78,6 +78,18 @@ The command names them at the end, with the reason:
 
 The web page shows the first ones. The REST API lists them all in `failed`.
 
+### Entries without a DOI
+
+BibTeX entries copied from Google Scholar have no DOI, and so no text. Ask for a lookup from the
+title:
+
+```bash
+perspicacite -c config.yml create-kb my-kb --from-bibtex refs.bib --resolve-missing-dois
+```
+
+A DOI is taken only when the title, an author and the year match. The command shows each one, so
+that you can check it. A lookup takes a few seconds.
+
 ---
 
 ## Adding papers to an existing KB
