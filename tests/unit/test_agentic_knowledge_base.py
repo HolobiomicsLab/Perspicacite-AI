@@ -122,6 +122,12 @@ async def test_the_end_of_a_long_paper_is_read_when_it_answers():
     assert "recovered 386 verified peaks" in orchestrator.llm.complete.await_args.args[0]
     assert "recovered 386 verified peaks" in orchestrator._get_recent_found_papers()[0]["content"]
 
+    # A download gives another text of the same paper, where the passages stand elsewhere.
+    paper["full_text"] = f"{filler} {filler} The program recovered 387 verified peaks. {filler}"
+    await orchestrator._find_best_passages(question, [paper])
+    await orchestrator._per_paper_extraction_bullet(question, paper, 1)
+    assert "recovered 387 verified peaks" in orchestrator.llm.complete.await_args.args[0]
+
 
 class StopHereError(Exception):
     """Ends a question once its papers have been looked at."""

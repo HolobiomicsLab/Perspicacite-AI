@@ -2109,11 +2109,17 @@ class AgenticOrchestrator:
         return docs
 
     async def _find_best_passages(self, query: str, papers: list[dict[str, Any]]) -> None:
-        """Mark in each long paper the passages that answer the question, once."""
-        waiting = [p for p in papers if p.get("full_text") and "best_passages" not in p]
-        if waiting:
+        """Mark in each long paper the passages that answer the question.
+
+        They are looked for before each reading: a download can have replaced the text since.
+        The vectors of a text already read come from the embedding cache.
+        """
+        long = [paper for paper in papers if paper.get("full_text")]
+        for paper in long:
+            paper.pop("best_passages", None)
+        if long:
             await add_best_passages(
-                waiting,
+                long,
                 query,
                 collections=[],
                 vector_store=self.vector_store,
