@@ -2056,7 +2056,7 @@ async def export_claim_graph(
     except ImportError:
         raise HTTPException(
             status_code=501,
-            detail="indicium is not installed; it is a private, maintainer-only package",
+            detail="indicium is not installed: uv pip install indicium-standard indicium-adapters",
         ) from None
 
     _valid = ("nquads", "turtle", "jsonld", "rocrate")

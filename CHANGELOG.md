@@ -226,6 +226,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   For one query, the order of the papers is the same and their scores are lower.
   `search_literature`, `build_kb_from_search` and `expand_kb_via_citations` use the same score when
   asked to screen.
+- `perspicacite://info` and `get_usage_guide` list the 55 tools of the server and not 51. They left
+  out `general_web_search`, `ingest_url`, `ingest_urls_to_kb` and `zotero_get_attachment_bytes`.
+- Without `pyoxigraph`, the claim graph tools say that it is missing. They stopped on an unexplained
+  error.
+- Without `indicium`, the messages say how to install it. They called it a private package, and it is
+  on PyPI since November 2026.
 
 ### Removed
 

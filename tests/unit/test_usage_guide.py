@@ -25,6 +25,11 @@ def test_usage_guide_covers_every_registered_tool():
     assert not missing, f"undocumented tools: {sorted(missing)}"
 
 
+async def test_the_list_of_tools_is_that_of_the_server():
+    served = {tool.name for tool in await mcp_server.mcp.list_tools()}
+    assert set(_TOOL_NAMES) == served
+
+
 def test_each_tool_entry_is_well_formed():
     guide = build_usage_guide()
     for entry in guide["tools"]:

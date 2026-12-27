@@ -28,10 +28,11 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import importlib.util
 import json
 import re
 import uuid
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
@@ -7327,7 +7328,7 @@ async def extract_claims_from_passages(
     try:
         from perspicacite.pipeline.claims import extract_claims, validate_claims
     except ImportError:
-        return _json_error("indicium is not installed; it is a private, maintainer-only package")
+        return _json_error("indicium is not installed: uv pip install indicium-standard indicium-adapters")
 
     # Resolve domain adapter(s) — compose if multiple (best-effort; skip if not installed)
     adapter = None
@@ -7409,7 +7410,25 @@ async def export_astra(claims: list[dict]) -> str:
     return _json_ok(build_analysis(claims))
 
 
+def _claim_graph_tool(tool: Callable[..., Awaitable[str]]) -> Callable[..., Awaitable[str]]:
+    """Make a tool answer with the package that the claim graph lacks here, if any."""
+
+    @functools.wraps(tool)
+    async def answer(*args: Any, **kwargs: Any) -> str:
+        if importlib.util.find_spec("indicium") is None:
+            return _json_error(
+                "indicium is not installed: uv pip install indicium-standard indicium-adapters"
+            )
+        try:
+            return await tool(*args, **kwargs)
+        except ImportError as error:
+            return _json_error(f"{error}. The claim graph needs the [graph] extra")
+
+    return answer
+
+
 @mcp.tool()
+@_claim_graph_tool
 async def build_claim_graph(
     kb_name: str,
     *,
@@ -7436,11 +7455,6 @@ async def build_claim_graph(
     state = _require_state()
     if isinstance(state, str):
         return state
-    try:
-        import indicium  # noqa: F401
-    except ImportError:
-        return _json_error("indicium is not installed; it is a private, maintainer-only package")
-
     import pathlib
 
     from perspicacite.indicium_layer.builder import build_claim_graph as _build
@@ -7513,6 +7527,7 @@ async def build_claim_graph(
 
 
 @mcp.tool()
+@_claim_graph_tool
 async def claim_graph_status(kb_name: str) -> str:
     """Return the claim-graph manifest + last build summary for a KB.
 
@@ -7520,10 +7535,6 @@ async def claim_graph_status(kb_name: str) -> str:
         JSON: ``{success, kb_name, paper_count, indicium_schema_version,
                  builder_version, last_build_iso, schema_drift}``.
     """
-    try:
-        import indicium  # noqa: F401
-    except ImportError:
-        return _json_error("indicium is not installed; it is a private, maintainer-only package")
     from perspicacite.indicium_layer.invalidation import schema_version_changed
     from perspicacite.indicium_layer.manifest import read_manifest
 
@@ -7551,6 +7562,7 @@ def _open_claim_graph_store_for_kb(kb_name: str):
 
 
 @mcp.tool()
+@_claim_graph_tool
 async def query_claim_graph(
     kb_name: str,
     query_name: str,
@@ -7573,11 +7585,6 @@ async def query_claim_graph(
     Returns:
         JSON: ``{success, query, kb_name, rows: [{...}, ...]}``.
     """
-    try:
-        import indicium  # noqa: F401
-    except ImportError:
-        return _json_error("indicium is not installed; it is a private, maintainer-only package")
-
     from perspicacite.indicium_layer import queries as _q
 
     _query_table = {
@@ -7605,6 +7612,7 @@ async def query_claim_graph(
 
 
 @mcp.tool()
+@_claim_graph_tool
 async def get_claim_figures(
     kb_name: str,
     claim_iri: str,
@@ -7624,11 +7632,6 @@ async def get_claim_figures(
         JSON ``{success, kb_name, claim_iri, figures: [{figure, figure_id,
         caption, figure_type, source_doi}]}``
     """
-    try:
-        import indicium  # noqa: F401
-    except ImportError:
-        return _json_error("indicium is not installed; it is a private, maintainer-only package")
-
     from perspicacite.indicium_layer.queries import figures_for_claim
 
     store = _open_claim_graph_store_for_kb(kb_name)
@@ -7645,6 +7648,7 @@ async def get_claim_figures(
 
 
 @mcp.tool()
+@_claim_graph_tool
 async def get_claim_links(
     kb_name: str,
     claim_iri: str,
@@ -7670,11 +7674,6 @@ async def get_claim_links(
         to_claim, link_type, direction}]}`` where direction is "outgoing" or
         "incoming".
     """
-    try:
-        import indicium  # noqa: F401
-    except ImportError:
-        return _json_error("indicium is not installed; it is a private, maintainer-only package")
-
     from perspicacite.indicium_layer.queries import claim_links_for_claim
 
     store = _open_claim_graph_store_for_kb(kb_name)
@@ -7691,6 +7690,7 @@ async def get_claim_links(
 
 
 @mcp.tool()
+@_claim_graph_tool
 async def claim_graph_export(
     kb_name: str,
     format: str = "nquads",
@@ -7711,11 +7711,6 @@ async def claim_graph_export(
         JSON ``{success, kb_name, format, data}`` where ``data`` is a string
         (nquads/turtle) or a list/dict (jsonld/rocrate).
     """
-    try:
-        import indicium  # noqa: F401
-    except ImportError:
-        return _json_error("indicium is not installed; it is a private, maintainer-only package")
-
     _valid_formats = ("nquads", "turtle", "jsonld", "rocrate")
     if format not in _valid_formats:
         return _json_error(
@@ -7986,13 +7981,17 @@ _TOOL_NAMES: list[str] = [
     "enrich_kb_from_cite_graph_tool",
     "zotero_list_collections",
     "zotero_get_collection_items",
+    "zotero_get_attachment_bytes",
     "zotero_get_paper_resources",
     "zotero_ingest_collection_to_kb",
+    "ingest_url",
+    "ingest_urls_to_kb",
     "ingest_asb_run",
     "ingest_github_repo",
     "get_job_status",
     "ingest_skill_bundle",
     "web_search",
+    "general_web_search",
     "cancel_task",
     "suggest_databases",
     "build_claim_graph",
