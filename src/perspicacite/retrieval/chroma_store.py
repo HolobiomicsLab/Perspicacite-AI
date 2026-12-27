@@ -796,11 +796,12 @@ class ChromaVectorStore:
                     "title": m.get("title"),
                     "authors": m.get("authors"),
                     "year": m.get("year"),
+                    "journal": m.get("journal"),
                     "doi": m.get("doi"),
                     "abstract": m.get("abstract"),
                 }
             else:
-                for k in ("title", "authors", "doi", "abstract"):
+                for k in ("title", "authors", "journal", "doi", "abstract"):
                     if m.get(k) and not cur.get(k):
                         cur[k] = m[k]
                 if m.get("year") is not None and cur.get("year") is None:
@@ -1118,7 +1119,7 @@ def _chunk_to_metadata(metadata: ChunkMetadata) -> dict[str, Any]:
 
     # Scalar identity / metadata fields
     scalar_fields = (
-        "section", "page_number", "title", "authors", "year", "doi", "url",
+        "section", "page_number", "title", "authors", "year", "journal", "doi", "url",
         "abstract", "license_id",
         "content_type", "language", "source_file_path",
         "source_section", "page", "parent_paper_id",
@@ -1187,6 +1188,7 @@ def _metadata_to_chunk(metadata: dict[str, Any]) -> ChunkMetadata:
         title=metadata.get("title"),
         authors=metadata.get("authors"),
         year=metadata.get("year"),
+        journal=metadata.get("journal"),
         doi=metadata.get("doi"),
         url=metadata.get("url"),
         abstract=metadata.get("abstract"),

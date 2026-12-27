@@ -66,6 +66,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   figures of the PDF. They were empty, because neither the text nor the PDF was given to them.
   `build-capsules` completes the empty ones.
 - A capsule of several sections can be added with `ingest-local`. It failed for the same reason.
+- Titles, authors, journals and abstracts of a BibTeX file are kept as plain text: `Louis-Félix`, not
+  `Louis-F{\'e}lix`. Searches, answers and citations showed the LaTeX. The name of an organisation
+  stays whole, and `and others` is no longer an author.
+- A paper of a BibTeX file whose text is closed is added with the abstract that was found, as the
+  documentation says. The command and the web page dropped it without a word.
+- `create-kb`, `add-to-kb`, the web page and the REST API name the entries that are not added, with
+  the reason. The commands counted them as papers, and an entry with a missing comma or brace
+  disappeared.
+- Every type of BibTeX entry is read, `@online` and `@software` included. An abbreviation that no
+  `@string` defines no longer stops the import. DOIs written `http://dx.doi.org/…` or with `\_` are
+  understood, and an entry with an arXiv number and no DOI gets the DOI of its preprint.
+- The journal of a paper is kept in the knowledge base. Exports, citations and the statistics page
+  had none. Papers already there get it when they are added again.
+- On the web page, the card of a knowledge base shows its new numbers after an import.
+- The RIS and CSL exports list every author. They wrote the whole list as one name. In BibTeX, `&`,
+  `_`, `#` and `$` are escaped, and two papers of the same author and year get different keys.
+- An author whose name came as `Lopez, R.` is one author. Such names were joined with commas, and
+  exports made two authors of each. New papers hold `R. Lopez`; older ones are read correctly.
+- `export-kb --with-supplementary` copies the files. It looked for them in a folder that never exists.
 
 ## [2.2.0] - 2026-12-26
 

@@ -2,9 +2,10 @@
 
 import pytest
 
+from perspicacite.models.papers import Paper
 from perspicacite.models.rag import SourceReference
 from perspicacite.models.source_status import publication_type, text_tier
-from perspicacite.pipeline.bibtex_kb import entries_to_papers
+from perspicacite.pipeline.bibtex_kb import bibtexparser_entry_to_paper_dict
 
 
 @pytest.mark.parametrize(
@@ -93,6 +94,6 @@ def test_source_reference_states_its_type_and_keeps_an_explicit_one():
     ],
 )
 def test_bibtex_entry_type_reaches_the_source(entry, expected):
-    (paper,) = entries_to_papers([{"ID": "k", "title": "T", **entry}])
+    paper = Paper.from_bibtex(bibtexparser_entry_to_paper_dict({"ID": "k", "title": "T", **entry}))
     source = SourceReference(title=paper.title, journal=paper.journal, metadata=paper.metadata)
     assert source.publication_type == expected
