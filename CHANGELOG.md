@@ -288,7 +288,7 @@ spending limit included.
 - `search_by_passage` and `get_relevant_passages` name the knowledge base when it is the only one;
   the `chunk_id` began with `None:`.
 - A web page that refuses the browser name, as Wikipedia does, is asked again as `Perspicacite`.
-- `perspicacite://info` and `get_usage_guide` list the 55 tools of the server and not 51. They left
+- `perspicacite://info` and `get_usage_guide` list the 59 tools of the server and not 55. They left
   out `general_web_search`, `ingest_url`, `ingest_urls_to_kb` and `zotero_get_attachment_bytes`.
 - Without `pyoxigraph`, the claim graph tools say that it is missing. They stopped on an unexplained
   error.
