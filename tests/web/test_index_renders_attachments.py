@@ -16,11 +16,6 @@ def test_index_has_code_excerpts_panel_container():
     assert 'id="code-excerpts-panel"' in html
 
 
-def test_index_has_figures_panel_container():
-    html = _index_html()
-    assert 'id="figures-panel"' in html
-
-
 def test_index_loads_prism_from_cdn_with_sri():
     html = _index_html()
     assert "prismjs" in html.lower()

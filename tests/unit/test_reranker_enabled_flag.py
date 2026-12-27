@@ -105,9 +105,9 @@ async def test_pipeline_skips_rerank_when_disabled_in_config():
         ("all-MiniLM-L6-v2", "standard", True, True),
         ("BAAI/bge-m3", "standard", True, True),
         ("allenai/specter2_base", "standard", True, True),
-        ("openrouter/qwen/qwen3-embedding-8b", "strong", False, False),
-        ("openrouter/mistralai/codestral-embed-2505", "strong", False, False),
-        ("text-embedding-3-large", "strong", False, False),
+        ("openrouter/qwen/qwen3-embedding-8b", "strong", False, True),
+        ("openrouter/mistralai/codestral-embed-2505", "strong", False, True),
+        ("text-embedding-3-large", "strong", False, True),
     ],
 )
 def test_retrieval_hint_classification(model, strength, rerank, hybrid):

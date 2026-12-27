@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from perspicacite.config.schema import KnowledgeBaseConfig
 from perspicacite.integrations.zotero_ingest import (
     ZoteroKBPlanEntry,
     build_kbs_from_zotero,
@@ -51,7 +52,7 @@ async def test_worker_dedups_by_doi_and_attaches_notes(monkeypatch):
     seen: dict = {}
 
     class _DKB:
-        def __init__(self, **kw):
+        def __init__(self, *args, **kw):
             pass
 
         async def add_papers(self, papers, include_full_text=True):
@@ -59,7 +60,7 @@ async def test_worker_dedups_by_doi_and_attaches_notes(monkeypatch):
             return len(papers)
 
     monkeypatch.setattr(
-        "perspicacite.integrations.zotero_ingest.DynamicKnowledgeBase",
+        "perspicacite.rag.dynamic_kb.DynamicKnowledgeBase",
         _DKB,
     )
 
@@ -73,6 +74,7 @@ async def test_worker_dedups_by_doi_and_attaches_notes(monkeypatch):
 
     fake_state = SimpleNamespace(
         config=SimpleNamespace(
+            knowledge_base=KnowledgeBaseConfig(),
             pdf_download=None,
             capsule=SimpleNamespace(auto_build_on_ingest=False),
         ),
@@ -86,7 +88,7 @@ async def test_worker_dedups_by_doi_and_attaches_notes(monkeypatch):
                 chunk_count=0,
             )),
             create_kb_metadata=AsyncMock(),
-            save_kb_metadata=AsyncMock(),
+            save_kb_counts=AsyncMock(),
         ),
     )
     plan = [ZoteroKBPlanEntry(
@@ -108,14 +110,14 @@ async def test_worker_dedups_by_doi_and_attaches_notes(monkeypatch):
 @pytest.mark.asyncio
 async def test_worker_skips_existing_doi(monkeypatch):
     class _DKB:
-        def __init__(self, **kw):
+        def __init__(self, *args, **kw):
             pass
 
         async def add_papers(self, papers, include_full_text=True):
             return len(papers)
 
     monkeypatch.setattr(
-        "perspicacite.integrations.zotero_ingest.DynamicKnowledgeBase", _DKB,
+        "perspicacite.rag.dynamic_kb.DynamicKnowledgeBase", _DKB,
     )
 
     async def _retrieve(doi, **_):
@@ -127,6 +129,7 @@ async def test_worker_skips_existing_doi(monkeypatch):
 
     fake_state = SimpleNamespace(
         config=SimpleNamespace(
+            knowledge_base=KnowledgeBaseConfig(),
             pdf_download=None,
             capsule=SimpleNamespace(auto_build_on_ingest=False),
         ),
@@ -137,7 +140,7 @@ async def test_worker_skips_existing_doi(monkeypatch):
             get_kb_metadata=AsyncMock(return_value=SimpleNamespace(
                 collection_name="perspicacite_TestKB", paper_count=0, chunk_count=0,
             )),
-            save_kb_metadata=AsyncMock(),
+            save_kb_counts=AsyncMock(),
         ),
     )
     plan = [ZoteroKBPlanEntry(
