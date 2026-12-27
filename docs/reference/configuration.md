@@ -146,8 +146,8 @@ LLM configuration.
 | `providers_per_stage` | dict[str, str or list[str]] | `{}` | Per-stage provider override. Value may be a single provider string (today's behaviour) or a list of providers — the client tries each in order on failure (see fallback-chain spec Wave 3.2). Same keys as `models`. Falls back to `default_provider`. |
 | `use_mcp_sampling` | bool | `false` | Try MCP sampling/createMessage first; fall back to default_provider on capability error. Only effective inside MCP tools that wrap their body with use_mcp_context. |
 | `default_timeout_s` | float (≥ 1.0) | `60.0` | Global LiteLLM call timeout in seconds, applied when the per-provider config has no timeout set and the caller does not pass a timeout= kwarg. Per-call kwargs always win. |
-| `budget` | BudgetConfig | see section | Per-process token / dollar caps. See BudgetConfig. See [`llm.budget`](#llmbudget). |
-| `pricing_overrides` | dict[str, dict[str, list[float] or tuple[float, float]]] | `{}` | Optional per-(provider, model) pricing overrides in $/M tokens as [input, output]. Falls through to the default PRICING_TABLE in perspicacite.llm.budget. |
+| `budget` | BudgetConfig | see section | Limits in tokens or in dollars, for the whole process. See [`llm.budget`](#llmbudget). |
+| `pricing_overrides` | dict[str, dict[str, list[float] or tuple[float, float]]] | `{}` | Prices by provider and model, in dollars per million tokens, as [input, output]. They serve llm.budget, and come before the prices that the software and LiteLLM know. |
 | `free_auto_mode` | bool | `false` | When True, complete() without an explicit model uses free_tier_fallback_models as the primary rotation chain instead of default_model. Ideal for zero-cost deployments or as a safe default when no paid API key is available. |
 | `free_tier_fallback_models` | list[str] | `[]` | Ordered list of OpenRouter free-tier model IDs. Used as the primary rotation chain when free_auto_mode=True, or as a fallback chain when the primary model fails with a quota, invalid-model-ID, or auth error. All entries routed via 'openrouter'. Requires OPENROUTER_API_KEY (free account ok). |
 | `cache_enabled` | bool | `true` | Cache LLM responses on disk so repeated identical calls return instantly. Default on; bypass per-call with client.complete(..., cache=False). |
@@ -158,15 +158,15 @@ LLM configuration.
 
 ### `llm.budget`
 
-Per-process LLM spend caps (Wave 2.4).
+Limits on what language models may use, over the life of a server or of a command.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `enabled` | bool | `false` | Master on/off switch. |
 | `max_input_tokens` | int or null | `null` | Total input tokens across all calls. None = no cap. |
 | `max_output_tokens` | int or null | `null` | Total output tokens. None = no cap. |
-| `max_usd` | float or null | `null` | Estimated dollar spend. None = no cap. |
-| `action` | "abort" or "warn" | `"abort"` | 'abort' raises BudgetExceededError; 'warn' logs and continues. |
+| `max_usd` | float or null | `null` | Estimated dollar spend. None = no cap. A model whose price is not known is refused: give its price in llm.pricing_overrides. |
+| `action` | "abort" or "warn" | `"abort"` | 'abort' refuses the calls over a limit; 'warn' logs and continues. |
 
 ### `llm.providers.<name>`
 

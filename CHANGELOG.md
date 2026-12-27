@@ -9,23 +9,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `create-kb` and `add-to-kb` take `--resolve-missing-dois`. BibTeX entries without a DOI, as Google
+  Scholar writes them, get the one of their title, author and year. The command shows each one.
+
 ### Changed
 
-- The figures of a PDF are cut out of its pages whole, with their axes, panels and legend. PyMuPDF,
-  which was never installed, is no longer needed. In the web page, the simple and advanced modes
-  show under the answer the figures that the passages read mention.
 - The text of PDFs is read with PDFium, in 0.1 s instead of 2.8 s for a typical paper. The server
   answers other requests in the meantime. Papers already in a knowledge base keep their text: create
   it again to read them anew.
+- The figures of a PDF are cut out of its pages whole, with their axes, panels and legend. PyMuPDF,
+  which was never installed, is no longer needed. In the web page, the simple and advanced modes
+  show under the answer the figures that the passages read mention.
 
 ### Fixed
 
-- A passage is linked to the figure it mentions when it names a panel ("Fig. 2a"), several figures
-  ("Figs. 3 and 4"), a supplementary figure or a scheme. "Supplementary Fig. 2" was linked to
-  Figure 2 of the paper.
-- The addresses of the figures of a capsule (`/api/capsule/…/figures` and `/figure/…`) work. The
-  server answered with an error 500.
-- `multimodal.vision_allowlist` is obeyed. The list was fixed in the code.
+- Some models think before they answer, such as Mistral 5 and GPT-5, and their thoughts count in
+  the limit of the answer. The short calls of the server, for a query, a score or a list, could
+  come back empty: 800 tokens of thoughts and no word. A call cut before its first word is now
+  sent again with 4,096 more tokens, and the next calls to that model have this room at once. Where
+  the provider refuses more, the model is asked to think less. A model that does not think is
+  called as before.
+- `extract_parameters_from_passages`, `extract_failure_modes_from_passages` and
+  `extract_claims_from_passages` gave an empty list and `success` when the answer of the model
+  could not be read. They now say it. The first two read three passages per call instead of
+  eight, four calls at a time. They keep what is read within 80 s, and report the rest in
+  `warnings`; the limit used to end the call without a result. All three keep what precedes a cut
+  in the answer.
+- `llm.budget` limits what the language models use. The setting was documented and nothing read it:
+  whoever had set a limit in tokens or in dollars had none. All the requests of a server now share
+  one count, streamed answers included. The answer that goes over a limit is given, since it is
+  paid, and the next calls are refused with the reason. Prices come from `llm.pricing_overrides`,
+  from the software, then from LiteLLM. With a limit in dollars, a model without a known price is
+  refused before it is called. `get_server_info` tells what was used.
 - Papers, files and web pages added to a knowledge base get the vectors of the embedding model it
   was indexed with. They got those of the server's current model. When the sizes differed the
   addition failed; when they were equal, as for `all-MiniLM-L6-v2` and `all-MiniLM-L12-v2`, the two
@@ -63,6 +80,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   figures of the PDF. They were empty, because neither the text nor the PDF was given to them.
   `build-capsules` completes the empty ones.
 - A capsule of several sections can be added with `ingest-local`. It failed for the same reason.
+- Titles, authors, journals and abstracts of a BibTeX file are kept as plain text: `Louis-Félix`, not
+  `Louis-F{\'e}lix`. Searches, answers and citations showed the LaTeX. The name of an organisation
+  stays whole, and `and others` is no longer an author.
+- A paper of a BibTeX file whose text is closed is added with the abstract that was found, as the
+  documentation says. The command and the web page dropped it without a word.
+- `create-kb`, `add-to-kb`, the web page and the REST API name the entries that are not added, with
+  the reason. The commands counted them as papers, and an entry with a missing comma or brace
+  disappeared.
+- Every type of BibTeX entry is read, `@online` and `@software` included. An abbreviation that no
+  `@string` defines no longer stops the import. DOIs written `http://dx.doi.org/…` or with `\_` are
+  understood, and an entry with an arXiv number and no DOI gets the DOI of its preprint.
+- The journal of a paper is kept in the knowledge base. Exports, citations and the statistics page
+  had none. Papers already there get it when they are added again.
+- On the web page, the card of a knowledge base shows its new numbers after an import.
+- The RIS and CSL exports list every author. They wrote the whole list as one name. In BibTeX, `&`,
+  `_`, `#` and `$` are escaped, and two papers of the same author and year get different keys.
+- An author whose name came as `Lopez, R.` is one author. Such names were joined with commas, and
+  exports made two authors of each. New papers hold `R. Lopez`; older ones are read correctly.
+- `export-kb --with-supplementary` copies the files. It looked for them in a folder that never exists.
+- The DOI of a reference is looked up from its title at the pace that Crossref asks for. One search
+  in three was refused, and the reference stayed without a DOI.
+- A DOI found from a title is that of the same work. The rule was loose enough to accept another
+  paper with an author of the same name, or the response of the authors to the reviewers. Well-known
+  papers were missed, because the supporting files of others filled the first answers.
+- `search_literature` keeps the abstracts and DOIs that Crossref gave within its ten seconds. When
+  the time ran out, it dropped them all.
 - The text of PDFs is closer to what the pages show. Words cut at the end of a line are joined,
   names such as PubChem stay whole, accented letters are kept and line numbers are left out. A sign
   that cannot be read shows as `�`.
@@ -70,6 +113,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   letters. The abstract is used instead.
 - A web page that a publisher served in place of a PDF no longer stays in the cache as the PDF of
   the paper, and a damaged PDF no longer hides the abstract.
+- A passage is linked to the figure it mentions when it names a panel ("Fig. 2a"), several figures
+  ("Figs. 3 and 4"), a supplementary figure or a scheme. "Supplementary Fig. 2" was linked to
+  Figure 2 of the paper.
+- The addresses of the figures of a capsule (`/api/capsule/…/figures` and `/figure/…`) work. The
+  server answered with an error 500.
+- `multimodal.vision_allowlist` is obeyed. The list was fixed in the code.
 
 ## [2.2.0] - 2026-12-26
 
