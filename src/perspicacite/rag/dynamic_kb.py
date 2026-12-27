@@ -343,11 +343,12 @@ DOI: {paper.doi or 'Unknown'}"""
         # chunks — the original list is not mutated.
         chunks = stamp_embedding_models_on_chunks(chunks, embedder=self.embedding_service)
 
-        # Add to vector store (embeddings generated internally)
+        # The store makes the vectors, with the model of this KB rather than its own.
         await self.vector_store.add_documents(
             collection=self.collection_name,
             chunks=chunks,
             per_chunk_context=per_chunk_context,
+            embedding_provider=self.embedding_service,
         )
 
         return len(chunks)

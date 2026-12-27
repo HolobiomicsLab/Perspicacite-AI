@@ -28,6 +28,7 @@ from perspicacite.models.kb import (
     KnowledgeBase,
     chroma_collection_name_for_kb,
 )
+from perspicacite.rag.kb_compat import provider_for_kb
 from perspicacite.web.state import app_state
 
 logger = logging.getLogger(__name__)
@@ -245,7 +246,9 @@ async def _bibtex_ingest_worker(
         if papers_to_add:
             dkb = DynamicKnowledgeBase(
                 vector_store=app_state.vector_store,
-                embedding_service=app_state.embedding_provider,
+                embedding_service=provider_for_kb(
+                    kb, app_state.embedding_provider, app_state.config
+                ),
             )
             dkb.collection_name = kb.collection_name
             dkb._initialized = True
@@ -403,7 +406,9 @@ async def _dois_ingest_worker(
         if papers_to_add:
             dkb = DynamicKnowledgeBase(
                 vector_store=app_state.vector_store,
-                embedding_service=app_state.embedding_provider,
+                embedding_service=provider_for_kb(
+                    kb, app_state.embedding_provider, app_state.config
+                ),
             )
             dkb.collection_name = kb.collection_name
             dkb._initialized = True
@@ -887,7 +892,7 @@ async def add_papers_to_kb(name: str, request: KBAddPapersRequest):
     # Use DynamicKnowledgeBase to add papers to the collection
     dkb = DynamicKnowledgeBase(
         vector_store=app_state.vector_store,
-        embedding_service=app_state.embedding_provider,
+        embedding_service=provider_for_kb(kb, app_state.embedding_provider, app_state.config),
     )
     # Override with the real KB collection
     dkb.collection_name = kb.collection_name
@@ -1366,7 +1371,7 @@ async def add_bibtex_to_kb(name: str, request: Request):
     # Add papers to KB
     dkb = DynamicKnowledgeBase(
         vector_store=app_state.vector_store,
-        embedding_service=app_state.embedding_provider,
+        embedding_service=provider_for_kb(kb, app_state.embedding_provider, app_state.config),
     )
     dkb.collection_name = kb.collection_name
     dkb._initialized = True
@@ -1530,7 +1535,7 @@ async def add_dois_to_kb(name: str, request: KBAddDOIsRequest):
 
     dkb = DynamicKnowledgeBase(
         vector_store=app_state.vector_store,
-        embedding_service=app_state.embedding_provider,
+        embedding_service=provider_for_kb(kb, app_state.embedding_provider, app_state.config),
     )
     dkb.collection_name = kb.collection_name
     dkb._initialized = True
@@ -1825,7 +1830,8 @@ async def add_pmc_supplementary(name: str, doi: str = Query(...)) -> dict:
         ))
     if not papers:
         return {"si_files": 0, "si_chunks": 0}
-    dkb = DynamicKnowledgeBase(app_state.vector_store, app_state.embedding_provider)
+    embedding = provider_for_kb(kb, app_state.embedding_provider, app_state.config)
+    dkb = DynamicKnowledgeBase(app_state.vector_store, embedding)
     dkb.collection_name = kb.collection_name
     dkb._initialized = True
     added = await dkb.add_papers(papers, include_full_text=True)

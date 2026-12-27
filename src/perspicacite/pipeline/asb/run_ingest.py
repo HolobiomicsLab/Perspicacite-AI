@@ -427,6 +427,7 @@ async def _make_or_get_kb(name: str, *, description: str = "", app_state: Any = 
     # Construct the in-memory DynamicKnowledgeBase backed by that metadata.
     from perspicacite.models.kb import chroma_collection_name_for_kb
     from perspicacite.rag.dynamic_kb import DynamicKnowledgeBase, KnowledgeBaseConfig
+    from perspicacite.rag.kb_compat import provider_for_kb
 
     config = KnowledgeBaseConfig(
         collection_prefix=chroma_collection_name_for_kb(name) + "_",
@@ -436,7 +437,9 @@ async def _make_or_get_kb(name: str, *, description: str = "", app_state: Any = 
         # Both AppState and MCPState expose `embedding_provider`; there is no
         # `embedding_service` attribute. Reading it broke ingest_asb_run on
         # every path ("'MCPState' object has no attribute 'embedding_service'").
-        embedding_service=app_state.embedding_provider,
+        embedding_service=provider_for_kb(
+            kb_meta, app_state.embedding_provider, getattr(app_state, "config", None)
+        ),
         config=config,
     )
     # Pin the collection to the KB's CANONICAL name, exactly as the read path

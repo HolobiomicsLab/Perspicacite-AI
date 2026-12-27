@@ -436,25 +436,14 @@ async def _create_kb_if_missing(
 ) -> tuple[Any, bool]:
     """Return (kb_meta, created). Mirrors the create_knowledge_base
     MCP tool's logic so callers don't have to.
-
-    Raises :class:`~perspicacite.rag.kb_compat.EmbeddingModelConflictError`
-    if the KB exists but was built with a different embedding model
-    than the current ``app_state.embedding_provider``.
     """
     from perspicacite.models.kb import (
         ChunkConfig,
         KnowledgeBase,
         chroma_collection_name_for_kb,
     )
-    from perspicacite.rag.kb_compat import check_embedding_compat_for_ingest
 
     existing = await app_state.session_store.get_kb_metadata(kb_name)
-    # Catch embedding-model mismatch at ingest time so multi-KB
-    # queries don't fail surprisingly later. See 2026-05-16 backlog.
-    check_embedding_compat_for_ingest(
-        kb_meta=existing,
-        embedding_service=app_state.embedding_provider,
-    )
     if existing:
         return existing, False
     collection_name = chroma_collection_name_for_kb(kb_name)
@@ -526,6 +515,7 @@ async def ingest_dois_into_kb(
     from perspicacite.pipeline.download.article_xml import incomplete_texts
     from perspicacite.pipeline.download.cookies import build_authenticated_client
     from perspicacite.rag.dynamic_kb import DynamicKnowledgeBase
+    from perspicacite.rag.kb_compat import provider_for_kb
 
     # ---- checkpoint setup (Wave 3.3) -----------------------------------
     ck_dir = _Path(getattr(app_state.config.knowledge_base, "checkpoint_dir", "data/checkpoints"))
@@ -549,16 +539,11 @@ async def ingest_dois_into_kb(
     kb_meta = await app_state.session_store.get_kb_metadata(kb_name)
     if not kb_meta:
         raise ValueError(f"Knowledge base '{kb_name}' not found")
-    # Catch embedding-model mismatch before embedding any new chunks.
-    # 2026-05-16: previously this site silently re-embedded with the
-    # currently-configured provider, so the KB ended up with chunks
-    # from two different models.
-    from perspicacite.rag.kb_compat import check_embedding_compat_for_ingest
-    check_embedding_compat_for_ingest(
-        kb_meta=kb_meta,
-        embedding_service=app_state.embedding_provider,
-    )
     collection_name = chroma_collection_name_for_kb(kb_name)
+    # Before any download: a model that cannot be loaded ends the call here.
+    embedding_provider = provider_for_kb(
+        kb_meta, app_state.embedding_provider, app_state.config
+    )
 
     from perspicacite.config.credentials import download_kwargs
 
@@ -677,10 +662,7 @@ async def ingest_dois_into_kb(
 
     added_chunks = 0
     if papers_to_add:
-        dkb = DynamicKnowledgeBase(
-            app_state.vector_store,
-            app_state.embedding_provider,
-        )
+        dkb = DynamicKnowledgeBase(app_state.vector_store, embedding_provider)
         dkb.collection_name = collection_name
         dkb._initialized = True
         try:

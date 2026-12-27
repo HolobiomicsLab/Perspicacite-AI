@@ -10,6 +10,7 @@ from perspicacite.integrations.capsule_reader import (
     ingest_capsule,
     is_capsule_dir,
 )
+from perspicacite.llm.embeddings import embed_to_store
 from perspicacite.logging import get_logger
 from perspicacite.models.documents import ChunkMetadata
 from perspicacite.models.papers import Paper, PaperSource
@@ -132,7 +133,10 @@ async def _ingest_files(
         if kb is None:
             await registry.fail(job_id, f"KB '{kb_name}' not found")
             return {}
+        from perspicacite.rag.kb_compat import provider_for_kb
+
         kb_cfg = app_state.config.knowledge_base
+        embedding = provider_for_kb(kb, app_state.embedding_provider, app_state.config)
         total_chunks = 0
         for idx, fp in enumerate(files):
             content_type, language = infer_content_type(fp)
@@ -205,7 +209,7 @@ async def _ingest_files(
                 )
             if chunks:
                 texts = [c.text for c in chunks]
-                embeds = await app_state.embedding_provider.embed(texts)
+                embeds = await embed_to_store(embedding, texts)
                 for c, e in zip(chunks, embeds, strict=True):
                     c.embedding = e
                 await app_state.vector_store.add_documents(kb.collection_name, chunks)
