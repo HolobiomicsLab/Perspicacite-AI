@@ -71,6 +71,9 @@ class DynamicKnowledgeBase:
         self.collection_name = f"{self.config.collection_prefix}{self.session_id}"
         self._initialized = False
         self._paper_ids: set[str] = set()
+        # The ``knowledge_base`` settings and the model that put context before a chunk.
+        self.context_settings: Any = None
+        self.llm_client: Any = None
 
     async def initialize(self) -> None:
         """Create the session collection."""
@@ -118,6 +121,12 @@ class DynamicKnowledgeBase:
                 continue  # Skip duplicates
 
             try:
+                # A paper keeps the id under which the KB holds it.
+                row = await self.vector_store.peek_paper_metadata_row(
+                    self.collection_name, paper.id
+                )
+                if row and row["paper_id"] != paper.id:
+                    paper = paper.model_copy(update={"id": row["paper_id"]})
                 docs_added = await self._add_paper(paper, include_full_text)
                 total_added += docs_added
                 self._paper_ids.add(paper.id)
@@ -172,36 +181,36 @@ class DynamicKnowledgeBase:
 
         chunks: list[DocumentChunk] = []
 
+        authors_str = ", ".join(author.given_first for author in paper.authors) or None
+
         # Create metadata chunk (header only — the abstract is embedded as its
         # own chunk below, so passage similarity matches clean prose, not the
         # metadata envelope).
         metadata_text = f"""Title: {paper.title}
-Authors: {', '.join(str(a) for a in paper.authors)}
+Authors: {authors_str or ''}
 Year: {paper.year or 'Unknown'}
 DOI: {paper.doi or 'Unknown'}"""
 
-        # Format authors as comma-separated string for metadata
-        authors_str = ", ".join(str(a) for a in paper.authors) if paper.authors else None
-
         paper_content_type = getattr(paper, "content_type", None)
         paper_license = getattr(paper, "license", None)
+        about_paper: dict[str, Any] = {
+            "paper_id": paper.id,
+            "source": paper.source,
+            "title": paper.title,
+            "authors": authors_str,
+            "year": paper.year,
+            "journal": paper.journal,
+            "doi": paper.doi,
+            "url": paper.url,
+            "content_type": paper_content_type,
+            "license_id": paper_license,
+            "paper_metadata_json": paper_md_json,
+        }
         chunks.append(DocumentChunk(
             id=f"{paper.id}_metadata",
             text=metadata_text,
             metadata=ChunkMetadata(
-                paper_id=paper.id,
-                chunk_index=0,
-                source=paper.source,
-                title=paper.title,
-                authors=authors_str,
-                year=paper.year,
-                doi=paper.doi,
-                url=paper.url,
-                abstract=paper.abstract,
-                content_type=paper_content_type,
-                license_id=paper_license,
-                section="metadata",
-                paper_metadata_json=paper_md_json,
+                **about_paper, chunk_index=0, section="metadata", abstract=paper.abstract
             ),
         ))
 
@@ -213,19 +222,7 @@ DOI: {paper.doi or 'Unknown'}"""
                 id=f"{paper.id}_abstract",
                 text=paper.abstract,
                 metadata=ChunkMetadata(
-                    paper_id=paper.id,
-                    chunk_index=1,
-                    source=paper.source,
-                    title=paper.title,
-                    authors=authors_str,
-                    year=paper.year,
-                    doi=paper.doi,
-                    url=paper.url,
-                    abstract=paper.abstract,
-                    content_type=paper_content_type,
-                    license_id=paper_license,
-                    section="abstract",
-                    paper_metadata_json=paper_md_json,
+                    **about_paper, chunk_index=1, section="abstract", abstract=paper.abstract
                 ),
             ))
 
@@ -247,19 +244,8 @@ DOI: {paper.doi or 'Unknown'}"""
                 chunks.append(DocumentChunk(
                     id=f"{paper.id}_chunk_{i}",
                     text=chunk_text,
-                    metadata=ChunkMetadata(
-                        paper_id=paper.id,
-                        chunk_index=i + 1,  # +1 because metadata is chunk 0
-                        source=paper.source,
-                        title=paper.title,
-                        authors=authors_str,
-                        year=paper.year,
-                        doi=paper.doi,
-                        url=paper.url,
-                        content_type=paper_content_type,
-                        license_id=paper_license,
-                        paper_metadata_json=paper_md_json,
-                    ),
+                    # +1 because metadata is chunk 0
+                    metadata=ChunkMetadata(**about_paper, chunk_index=i + 1),
                 ))
 
         # Contextual retrieval — dispatch by tier:
@@ -270,14 +256,12 @@ DOI: {paper.doi or 'Unknown'}"""
         # Stored chunk.text is never modified — only the embedding sees
         # the prefix.
         per_chunk_context: list[str] | None = None
-        kb_cfg = getattr(self.config, "_kb_config", None) or getattr(self.config, "kb_config", None)
-        if kb_cfg is None:
-            kb_cfg = self.config
+        kb_cfg = self.context_settings
         tier = getattr(kb_cfg, "contextual_retrieval_tier", "none")
         # Legacy shorthand: contextual_retrieval=True ⇒ tier="chunk"
         if getattr(kb_cfg, "contextual_retrieval", False) and tier == "none":
             tier = "chunk"
-        llm_client = getattr(self, "llm_client", None)
+        llm_client = self.llm_client
         doc_text = paper.full_text or paper.abstract or ""
 
         if tier == "abstract" and doc_text:
@@ -343,14 +327,14 @@ DOI: {paper.doi or 'Unknown'}"""
         # chunks — the original list is not mutated.
         chunks = stamp_embedding_models_on_chunks(chunks, embedder=self.embedding_service)
 
-        # Add to vector store (embeddings generated internally)
-        await self.vector_store.add_documents(
+        # The store makes the vectors, with the model of this KB rather than its own.
+        return await self.vector_store.add_documents(
             collection=self.collection_name,
             chunks=chunks,
             per_chunk_context=per_chunk_context,
+            embedding_provider=self.embedding_service,
+            replace=include_full_text and has_full_text,
         )
-
-        return len(chunks)
 
     async def search(
         self,
@@ -523,9 +507,7 @@ DOI: {paper.doi or 'Unknown'}"""
         # Remove chunk overlaps
         from perspicacite.rag.utils import deduplicate_chunk_overlaps
 
-        deduped = deduplicate_chunk_overlaps(
-            all_chunks, overlap_words=self.config.chunk_overlap
-        )
+        deduped = deduplicate_chunk_overlaps(all_chunks)
 
         # Group by paper_id and build result
         from collections import OrderedDict
@@ -585,6 +567,32 @@ DOI: {paper.doi or 'Unknown'}"""
     async def __aexit__(self, exc_type, exc_val, exc_tb):
         """Async context manager exit."""
         await self.cleanup()
+
+
+def open_for_adding(
+    vector_store: Any,
+    embedding_service: Any,
+    collection_name: str,
+    config: Any = None,
+    llm_client: Any = None,
+) -> DynamicKnowledgeBase:
+    """Open an existing collection to add papers, with the settings of ``config.yml``.
+
+    ``knowledge_base`` says how papers are cut and what context goes before each chunk.
+    ``llm_client`` serves the settings that ask a model.
+    """
+    settings = getattr(config, "knowledge_base", None)
+    cut = KnowledgeBaseConfig()
+    if settings is not None:
+        cut.chunk_size = settings.chunk_size
+        cut.chunk_overlap = settings.chunk_overlap
+        cut.chunking_method = settings.chunking_method
+    kb = DynamicKnowledgeBase(vector_store, embedding_service, config=cut)
+    kb.collection_name = collection_name
+    kb._initialized = True
+    kb.context_settings = settings
+    kb.llm_client = llm_client
+    return kb
 
 
 def stamp_embedding_models_on_chunks(

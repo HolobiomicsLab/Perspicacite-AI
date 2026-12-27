@@ -21,19 +21,23 @@ def _state(tmp_root: Path):
                 enabled=True, auto_build_on_ingest=True,
                 root=tmp_root, min_version="0.1",
             ),
+            pdf_download=SimpleNamespace(cache_dir=str(tmp_root / "papers")),
             knowledge_base=SimpleNamespace(
                 chunk_size=1000, chunk_overlap=200,
                 markdown_heading_aware=True, code_language_aware=True,
             ),
         ),
         embedding_provider=SimpleNamespace(embed=AsyncMock(return_value=[[0.1]*3])),
-        vector_store=SimpleNamespace(add_documents=AsyncMock()),
+        vector_store=SimpleNamespace(
+            add_documents=AsyncMock(return_value=1),
+            get_chunks_by_paper_ids=AsyncMock(return_value=[]),
+        ),
         pdf_parser=SimpleNamespace(parse=AsyncMock()),
         session_store=SimpleNamespace(
             get_kb_metadata=AsyncMock(return_value=SimpleNamespace(
                 collection_name="kb_test", paper_count=0, chunk_count=0,
             )),
-            save_kb_metadata=AsyncMock(),
+            save_kb_counts=AsyncMock(),
         ),
     )
 
@@ -102,8 +106,10 @@ async def test_idempotent_when_capsule_exists(tmp_path):
     (cap / "metadata.json").write_text(
         json.dumps({"capsule_version": "0.1", "producer": "perspicacite"}),
     )
+    (cap / "text").mkdir()
+    (cap / "text" / "blocks.jsonl").write_text('{"section": "results", "content": "A text."}')
     result = await build_capsule(
-        paper=paper, pdf_path=None, kb_name="kb_test", app_state=state,
+        paper=paper, kb_name="kb_test", app_state=state, ingest_chunks=False,
     )
     assert result["status"] == "skipped"
     state.vector_store.add_documents.assert_not_called()

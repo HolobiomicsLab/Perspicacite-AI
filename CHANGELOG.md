@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `create-kb` and `add-to-kb` take `--resolve-missing-dois`. BibTeX entries without a DOI, as Google
+  Scholar writes them, get the one of their title, author and year. The command shows each one.
+
 ### Changed
 
 - The text of PDFs is read with PDFium, in 0.1 s instead of 2.8 s for a typical paper. The server
@@ -17,6 +22,87 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Some models think before they answer, such as Mistral 5 and GPT-5, and their thoughts count in
+  the limit of the answer. The short calls of the server, for a query, a score or a list, could
+  come back empty: 800 tokens of thoughts and no word. A call cut before its first word is now
+  sent again with 4,096 more tokens, and the next calls to that model have this room at once. Where
+  the provider refuses more, the model is asked to think less. A model that does not think is
+  called as before.
+- `extract_parameters_from_passages`, `extract_failure_modes_from_passages` and
+  `extract_claims_from_passages` gave an empty list and `success` when the answer of the model
+  could not be read. They now say it. The first two read three passages per call instead of
+  eight, four calls at a time. They keep what is read within 80 s, and report the rest in
+  `warnings`; the limit used to end the call without a result. All three keep what precedes a cut
+  in the answer.
+- `llm.budget` limits what the language models use. The setting was documented and nothing read it:
+  whoever had set a limit in tokens or in dollars had none. All the requests of a server now share
+  one count, streamed answers included. The answer that goes over a limit is given, since it is
+  paid, and the next calls are refused with the reason. Prices come from `llm.pricing_overrides`,
+  from the software, then from LiteLLM. With a limit in dollars, a model without a known price is
+  refused before it is called. `get_server_info` tells what was used.
+- Papers, files and web pages added to a knowledge base get the vectors of the embedding model it
+  was indexed with. They got those of the server's current model. When the sizes differed the
+  addition failed; when they were equal, as for `all-MiniLM-L6-v2` and `all-MiniLM-L12-v2`, the two
+  kinds were mixed without a word and searches ranked by chance. The three ways that refused
+  the addition (from a search, from GitHub and from an ASB run) now accept it.
+- When this model does not answer, nothing is added and the error names it. The commands
+  that read a BibTeX file no longer go on with a local model whose vectors do not match.
+- `chunk_size`, `chunk_overlap` and `chunking_method` serve whatever way a paper comes in. Only the
+  BibTeX command and two MCP tools used them. The others, by DOI, from a search, from Zotero and from
+  the web page, cut every paper in chunks of 1,000 words.
+- `contextual_retrieval_tier` had no effect, although the documentation describes it: nothing gave
+  this setting to the code that reads it. It now serves the papers added from then on. If you have
+  set `summary` or `chunk`, additions now call a language model.
+- The words that two chunks of a paper share are removed for any `chunk_overlap`. With the default
+  settings, one paper in four was read with up to 199 of its last words twice.
+- The web chat refuses an unknown `mode` and lists the modes. It ran `basic` under the unknown name.
+- A file added again after a change replaces its former text. The knowledge base kept the old text,
+  while the tool reported the addition. This also holds for the files of a code repository, and for
+  a paper given again with its `full_text`.
+- What is already in a knowledge base is not embedded a second time. `add-to-kb` and
+  `add_papers_to_kb` skip the papers whose text is there, as the other imports do.
+- The numbers of papers and chunks of a knowledge base are counted in it. Each addition added to the
+  former numbers, so papers or files added twice counted twice, files did not count as papers, and
+  skills were not counted at all. The next addition corrects the numbers of an existing one.
+- A paper is found by its DOI with or without `doi:`. Those of BibTeX files had it in their id, so
+  importing the same DOI another way stored the paper twice. New ones have the DOI alone.
+- A knowledge base of more than 32,766 chunks can be read. It showed no paper, could not be
+  exported, and its papers could not be found by title, without an error.
+- The chunks of local files and of code are embedded with their title and their section, as those of
+  papers and as the documentation says.
+- `build_capsule` and `build-capsules` work for a paper whose PDF was downloaded. They stopped on an
+  error of the store as soon as the text had two paragraphs. They no longer add the text a second
+  time: the chunks of the knowledge base that mention a figure or a cited resource are marked.
+- The capsules built at each import hold the text, the cited repositories and datasets, and the
+  figures of the PDF. They were empty, because neither the text nor the PDF was given to them.
+  `build-capsules` completes the empty ones.
+- A capsule of several sections can be added with `ingest-local`. It failed for the same reason.
+- Titles, authors, journals and abstracts of a BibTeX file are kept as plain text: `Louis-Félix`, not
+  `Louis-F{\'e}lix`. Searches, answers and citations showed the LaTeX. The name of an organisation
+  stays whole, and `and others` is no longer an author.
+- A paper of a BibTeX file whose text is closed is added with the abstract that was found, as the
+  documentation says. The command and the web page dropped it without a word.
+- `create-kb`, `add-to-kb`, the web page and the REST API name the entries that are not added, with
+  the reason. The commands counted them as papers, and an entry with a missing comma or brace
+  disappeared.
+- Every type of BibTeX entry is read, `@online` and `@software` included. An abbreviation that no
+  `@string` defines no longer stops the import. DOIs written `http://dx.doi.org/…` or with `\_` are
+  understood, and an entry with an arXiv number and no DOI gets the DOI of its preprint.
+- The journal of a paper is kept in the knowledge base. Exports, citations and the statistics page
+  had none. Papers already there get it when they are added again.
+- On the web page, the card of a knowledge base shows its new numbers after an import.
+- The RIS and CSL exports list every author. They wrote the whole list as one name. In BibTeX, `&`,
+  `_`, `#` and `$` are escaped, and two papers of the same author and year get different keys.
+- An author whose name came as `Lopez, R.` is one author. Such names were joined with commas, and
+  exports made two authors of each. New papers hold `R. Lopez`; older ones are read correctly.
+- `export-kb --with-supplementary` copies the files. It looked for them in a folder that never exists.
+- The DOI of a reference is looked up from its title at the pace that Crossref asks for. One search
+  in three was refused, and the reference stayed without a DOI.
+- A DOI found from a title is that of the same work. The rule was loose enough to accept another
+  paper with an author of the same name, or the response of the authors to the reviewers. Well-known
+  papers were missed, because the supporting files of others filled the first answers.
+- `search_literature` keeps the abstracts and DOIs that Crossref gave within its ten seconds. When
+  the time ran out, it dropped them all.
 - The text of PDFs is closer to what the pages show. Words cut at the end of a line are joined,
   names such as PubChem stay whole, accented letters are kept and line numbers are left out. A sign
   that cannot be read shows as `�`.
