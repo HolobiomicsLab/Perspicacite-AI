@@ -1,6 +1,8 @@
 """Main agentic orchestrator with session management."""
 
 import asyncio
+import contextlib
+import copy
 import json
 import re
 import time
@@ -17,7 +19,6 @@ from perspicacite.pipeline.download.biorxiv import is_biorxiv_doi
 from perspicacite.provenance.context import get_collector
 from perspicacite.rag.dynamic_kb import DynamicKnowledgeBase
 from perspicacite.rag.utils import format_references_academic
-from perspicacite.retrieval.hybrid import hybrid_retrieval
 from perspicacite.retrieval.recency import apply_recency_weighting
 
 # SciLEx integration
@@ -602,6 +603,34 @@ class AgenticOrchestrator:
         Yields:
             Dict with type: "thinking", "tool_call", "tool_result", "answer", "papers_found"
         """
+        # Many questions share this object, so each one collects its papers in its own copy.
+        own = copy.copy(self)
+        own._keeper = self
+        own._found_papers = []
+        events = own._answer(
+            query,
+            session_id=session_id,
+            kb_name=kb_name,
+            stream=stream,
+            max_papers_to_download=max_papers_to_download,
+            databases=databases,
+            task_id=task_id,
+        )
+        async with contextlib.aclosing(events):
+            async for event in events:
+                yield event
+
+    async def _answer(
+        self,
+        query: str,
+        session_id: str | None = None,
+        kb_name: str | None = None,
+        stream: bool = True,
+        max_papers_to_download: int | None = None,
+        databases: list[str] | None = None,
+        task_id: str | None = None,
+    ) -> AsyncGenerator[dict[str, Any], None]:
+        """Answer one question. ``chat`` describes the arguments and the events."""
         logger.info(
             "agentic_new_chat_request",
             query=query,
@@ -631,8 +660,6 @@ class AgenticOrchestrator:
 
         logger.info("agentic_session_message_count", count=len(session.messages))
 
-        # Clear accumulated papers from previous requests
-        self._found_papers = []
         if not hasattr(session, "found_papers_archive"):
             session.found_papers_archive = []
         # Pre-populate with papers from previous turns
@@ -1499,61 +1526,10 @@ class AgenticOrchestrator:
                         retriever=type(dkb).__name__,
                     )
 
-                    results = await dkb.search(kb_query, top_k=top_k)
+                    results = await dkb.search(
+                        kb_query, top_k=top_k, vector_weight=0.5 if self.use_hybrid else 1.0
+                    )
                     logger.info("agentic_kb_search_vector_hits", hit_count=len(results))
-
-                    # Apply hybrid retrieval if enabled
-                    if self.use_hybrid and results:
-                        try:
-                            logger.info("agentic_kb_search_hybrid_retrieval")
-                            # Convert results to format expected by hybrid_retrieval
-                            vector_scores = [r.get("score", 0.5) for r in results]
-
-                            # Create document objects with proper attributes
-                            doc_objects = []
-                            for r in results:
-                                doc = type("Doc", (), {})()
-                                doc.metadata = r.get("metadata")
-                                doc.page_content = r.get("text", "")
-                                doc.score = r.get("score", 0.5)
-                                doc_objects.append(doc)
-
-                            hybrid_results = await hybrid_retrieval(
-                                query=kb_query,
-                                documents=doc_objects,
-                                vector_scores=vector_scores,
-                                use_llm_weights=True,
-                                llm=self.llm,
-                            )
-
-                            # Update results with hybrid scores
-                            results = []
-                            for doc, hybrid_score in hybrid_results:
-                                results.append(
-                                    {
-                                        "text": doc.page_content,
-                                        "metadata": doc.metadata,
-                                        "score": hybrid_score,
-                                    }
-                                )
-
-                            logger.info("agentic_kb_search_hybrid_complete", result_count=len(results))
-                        except Exception as e:
-                            logger.warning("agentic_kb_search_hybrid_failed", error=str(e), exc_info=True)
-
-                    # Filter results by minimum relevance score (0.5 = medium relevance)
-                    min_relevance_threshold = 0.5
-                    filtered_results = [
-                        r for r in results if r.get("score", 0) >= min_relevance_threshold
-                    ]
-                    if len(filtered_results) < len(results):
-                        logger.info(
-                            "agentic_kb_search_relevance_filtered",
-                            filtered_out=len(results) - len(filtered_results),
-                            kept=len(filtered_results),
-                            threshold=min_relevance_threshold,
-                        )
-                        results = filtered_results
                     results = apply_recency_weighting(
                         results, get_current_recency_weight(), get_current_recency_half_life()
                     )
@@ -1649,6 +1625,7 @@ class AgenticOrchestrator:
                                             meta_obj = clist[0]["metadata"] if clist else None
                                             # Find score from pass-1 results
                                             score = 0.5
+                                            found_in = None
                                             for r in results:
                                                 m = r.get("metadata")
                                                 rp = (
@@ -1658,6 +1635,7 @@ class AgenticOrchestrator:
                                                 )
                                                 if rp == pid:
                                                     score = r.get("score", 0.5)
+                                                    found_in = r.get("kb_name")
                                                     break
                                             paper_results.append(
                                                 {
@@ -1676,6 +1654,7 @@ class AgenticOrchestrator:
                                                     if meta_obj
                                                     else None,
                                                     "full_text": full_text,
+                                                    "kb_name": found_in,
                                                     "content_type": getattr(
                                                         meta_obj, "content_type", None
                                                     ),
@@ -1766,6 +1745,7 @@ class AgenticOrchestrator:
                                             "full_text": joined_full,
                                             "content_type": tier,
                                             "source": "kb_search",
+                                            "kb_name": item.get("kb_name") or session.kb_name,
                                             "relevance_score": 4,
                                             "_step_id": step.id,
                                         }
@@ -3038,12 +3018,13 @@ Generate your answer:"""
             return papers[:top_k]
         try:
             from perspicacite.retrieval.reranker import CrossEncoderReranker
-            if getattr(self, "_relevance_reranker", None) is None:
-                self._relevance_reranker = CrossEncoderReranker(model_name=_reranker_model)
+            keeper = getattr(self, "_keeper", self)
+            if getattr(keeper, "_relevance_reranker", None) is None:
+                keeper._relevance_reranker = CrossEncoderReranker(model_name=_reranker_model)
             texts = [
                 f"{p.title or ''}. {(p.abstract or '')[:1000]}" for p in papers
             ]
-            scores = await self._relevance_reranker.score_texts(query, texts)
+            scores = await keeper._relevance_reranker.score_texts(query, texts)
             # Sort by index to avoid comparing Paper objects on score ties.
             order = sorted(range(len(papers)), key=lambda i: scores[i], reverse=True)
             logger.info(
@@ -3153,10 +3134,11 @@ Generate your answer:"""
             if _cfg is not None:
                 try:
                     from perspicacite.search.domain_aggregator import build_aggregator
-                    if getattr(self, "_aggregator", None) is None:
-                        self._aggregator = build_aggregator(_cfg)
-                    if self._aggregator.available:
-                        papers = await self._aggregator.search(
+                    keeper = getattr(self, "_keeper", self)
+                    if getattr(keeper, "_aggregator", None) is None:
+                        keeper._aggregator = build_aggregator(_cfg)
+                    if keeper._aggregator.available:
+                        papers = await keeper._aggregator.search(
                             query=effective_query,
                             max_results=_overfetch,
                             databases=_selected_dbs,

@@ -20,6 +20,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Two questions asked at the same time in the agentic mode no longer share their papers. The second
+  one emptied the list of the first, whose answer then cited the papers of the other.
+- The agentic mode reads every paper that its search in a knowledge base returns. It scored them
+  again against each other and dropped those under the middle, often half of them.
+- The sources of the agentic mode say in `kb_name` which knowledge base they come from.
 - The basic mode and `rag_modes.basic.use_hybrid: true` use the words of the question, as the
   documentation said. Only a request with explicit weights did, to reorder papers already chosen.
 - Words next to a sign, such as "(FBMN)" or "networking?", are recognised in the searches by words.
