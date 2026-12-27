@@ -59,7 +59,7 @@ class ADSSearchProvider:
                 data = resp.json()
             except Exception as exc:
                 logger.warning("ads_search_error", error=str(exc), query=query[:80])
-                return []
+                raise  # the aggregator reports it
 
         papers: list[Paper] = []
         for doc in (data.get("response") or {}).get("docs") or []:

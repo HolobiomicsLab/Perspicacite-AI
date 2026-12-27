@@ -26,6 +26,7 @@ import pandas as pd
 from perspicacite.config.credentials import credential_source, get_credential, redact
 from perspicacite.logging import get_logger
 from perspicacite.models.papers import Paper, PaperSource
+from perspicacite.search.article_types import is_of_type
 from perspicacite.search.openalex_search import search_openalex
 from perspicacite.search.source_pause import pause_source
 
@@ -35,7 +36,7 @@ logger = get_logger("perspicacite.search.scilex")
 # Authoritative list of database/provider names callers can request. The
 # names mirror the SciLEx dispatch table inside ``_scilex_search_sync`` plus
 # the additional non-SciLEx providers wired into the domain aggregator
-# (europepmc, ads, pubchem, inspire, google_scholar). The MCP layer filters
+# (europepmc, ads, core, pubchem, inspire, google_scholar). The MCP layer filters
 # user-supplied ``databases`` against this set before forwarding, so an
 # unrecognised name is silently dropped rather than reaching providers.
 KNOWN_DATABASES: frozenset[str] = frozenset({
@@ -46,6 +47,9 @@ KNOWN_DATABASES: frozenset[str] = frozenset({
     "openalex",
     "europepmc",
     "ads",
+    "core",
+    "ieee",
+    "springer",
     "pubchem",
     "inspire",
     "dblp",
@@ -66,6 +70,8 @@ _SCILEX_API_NAMES: dict[str, str] = {
     "dblp": "DBLP",
 }
 _DATABASE_NAMES = {collector: name for name, collector in _SCILEX_API_NAMES.items()}
+# These collectors get no answer without a key.
+_NEED_A_KEY = ("ieee", "springer")
 
 
 # Registry credential whose value each SciLEx API receives as its ``api_key``.
@@ -604,9 +610,20 @@ class SciLExAdapter:
             return False
 
     @property
-    def available(self) -> bool:
-        """True if the SciLEx package is importable."""
-        return self._scilex_available
+    def not_searchable(self) -> dict[str, str]:
+        """Say what each database that cannot be searched here needs.
+
+        OpenAlex is asked directly, so it needs no package.
+        """
+        needs: dict[str, list[str]] = {}
+        if not self._scilex_available:
+            for name in _SCILEX_API_NAMES:
+                if name != "openalex":
+                    needs[name] = ["the scilex extra (uv sync --extra scilex)"]
+        for name in _NEED_A_KEY:
+            if not get_credential(name, self._config):
+                needs.setdefault(name, []).append(f"a key (keys.{name})")
+        return {name: "needs " + " and ".join(missing) for name, missing in needs.items()}
 
     async def search(
         self,
@@ -621,9 +638,8 @@ class SciLExAdapter:
         """Public search entry point. Retries once with normalised title
         when a title-like query returns zero results.
 
-        Returns an empty list when the optional SciLEx package isn't
-        installed. Callers should check ``self.available`` first to
-        distinguish "SciLEx missing" from "search returned zero hits".
+        Without the optional SciLEx package only OpenAlex answers. See
+        ``not_searchable`` for the other databases.
 
         ``collect_deadline_s`` caps how long we wait for the per-backend
         fan-out before returning whatever the *completed* backends produced.
@@ -718,14 +734,7 @@ class SciLExAdapter:
         report: dict | None = None,
         include_openalex: bool = True,
     ) -> list[Paper]:
-        """Internal: do one actual search pass without normalize-retry.
-
-        Returns an empty list when the optional SciLEx package isn't
-        installed.
-        """
-        if not self._scilex_available:
-            logger.warning("scilex_not_available_fallback")
-            return []
+        """Internal: do one actual search pass without normalize-retry."""
         requested = list(_DEFAULT_SEARCH_APIS if apis is None else apis)
         use_openalex = include_openalex and "openalex" in requested
         scilex_apis = [api for api in requested if api != "openalex"]
@@ -734,10 +743,12 @@ class SciLExAdapter:
         openalex_task = None
         if use_openalex:
             openalex_task = self._search_openalex_direct(
-                query, max_results, low_year, high_year
+                query, max_results, low_year, high_year, article_type
             )
 
         scilex_task = None
+        if scilex_apis and not self._scilex_available:
+            logger.warning("scilex_not_available_fallback", not_searched=scilex_apis)
         if scilex_apis and self._scilex_available:
             scilex_task = asyncio.to_thread(
                 self._scilex_search_sync,
@@ -755,7 +766,7 @@ class SciLExAdapter:
         )
         papers = self._merge_search_results(direct, collected)
         if article_type:
-            papers = self._filter_by_article_type(papers, article_type)
+            papers = [paper for paper in papers if is_of_type(paper, article_type)]
         return papers[:max_results]
 
     @staticmethod
@@ -773,7 +784,12 @@ class SciLExAdapter:
         return [], []
 
     async def _search_openalex_direct(
-        self, query: str, max_results: int, year_min: int, year_max: int
+        self,
+        query: str,
+        max_results: int,
+        year_min: int,
+        year_max: int,
+        article_type: str | None = None,
     ) -> list[Paper]:
         """Run one free-text OpenAlex request and retain structured failures."""
         cooldown = _get_backend_cooldown("OpenAlex")
@@ -787,6 +803,7 @@ class SciLExAdapter:
             year_min,
             year_max,
             config=self._config,
+            article_type=article_type,
         )
         if result.error:
             self._record_openalex_error(result)
@@ -1159,7 +1176,7 @@ class SciLExAdapter:
 
                 # Post-filter by article_type
                 if article_type:
-                    papers = self._filter_by_article_type(papers, article_type)
+                    papers = [paper for paper in papers if is_of_type(paper, article_type)]
 
                 logger.info("scilex_collection_complete", query=query, found=len(papers))
                 return papers[:max_results]
@@ -1561,47 +1578,6 @@ class SciLExAdapter:
                 ),
             )
             failed_backends.append(api_name)
-
-    def _filter_by_article_type(self, papers: list[Paper], article_type: str) -> list[Paper]:
-        """Post-filter papers by article type.
-
-        Uses metadata.type (from SciLex itemType) when available, falls back to
-        title/journal keyword heuristics.
-        """
-        type_lower = article_type.lower().strip()
-
-        # Map user-friendly type names to Zotero itemType values
-        type_map = {
-            "review": ["journalarticle"],  # Reviews are journalArticle + keyword match
-            "article": ["journalarticle"],
-            "conference": ["conferencepaper", "proceedings-article"],
-            "preprint": ["preprint", "manuscript"],
-        }
-        match_types = type_map.get(type_lower, [type_lower])
-
-        # Keyword heuristics for reviews
-        review_kw = {"review", "reviews", "survey", "surveys", "systematic review"}
-
-        filtered = []
-        for p in papers:
-            meta_type = (p.metadata.get("type") or "").lower()
-
-            # For "review": match journalArticle + review keyword
-            if type_lower == "review":
-                if any(t in meta_type for t in match_types):
-                    title_lower = (p.title or "").lower()
-                    journal_lower = (p.journal or "").lower()
-                    if any(kw in title_lower for kw in review_kw) or any(
-                        kw in journal_lower for kw in review_kw
-                    ):
-                        filtered.append(p)
-                continue
-
-            # For other types: match by itemType
-            if any(t in meta_type for t in match_types):
-                filtered.append(p)
-
-        return filtered
 
     @staticmethod
     def _normalize_title_for_dedupe(title: str | None) -> str:

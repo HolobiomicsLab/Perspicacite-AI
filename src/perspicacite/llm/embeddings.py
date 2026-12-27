@@ -6,6 +6,8 @@ import sqlite3
 from pathlib import Path
 from typing import Any, Protocol
 
+import numpy as np
+
 from perspicacite.logging import get_logger
 
 logger = get_logger("perspicacite.llm.embeddings")
@@ -92,6 +94,20 @@ class EmbeddingProvider(Protocol):
     def model_name(self) -> str:
         """Return the model name."""
         ...
+
+
+async def embed_to_store(provider: EmbeddingProvider, texts: list[str]) -> list[list[float]]:
+    """Return one vector per text, or an error that names the model that did not give them.
+
+    A KB keeps its model, which may not be the one the server is configured with.
+    """
+    try:
+        return await provider.embed(texts)
+    except Exception as exc:
+        model = getattr(provider, "model_name", "unknown")
+        raise EmbeddingFailedError(
+            f"the embedding model {model!r} gave no vector for {len(texts)} text(s): {exc}"
+        ) from exc
 
 
 class LiteLLMEmbeddingProvider:
@@ -430,64 +446,67 @@ class SentenceTransformerEmbeddingProvider:
             return dimensions.get(self.model_name, 768)
         return self._model.get_sentence_embedding_dimension()
 
-    async def embed(self, texts: list[str]) -> list[list[float]]:
+    def _windows(self, text: str) -> tuple[list[str], list[int]]:
+        """Cut a text into parts that the model reads whole. Return them with their lengths.
+
+        A model ignores what comes after its limit, 256 tokens for all-MiniLM-L6-v2, while a stored
+        chunk has 1,000 words.
         """
-        Embed texts locally.
+        model = self._get_model()
+        limit = getattr(model, "max_seq_length", None)
+        if not limit or not getattr(model.tokenizer, "is_fast", False):
+            return [text], [1]
+        size = limit - model.tokenizer.num_special_tokens_to_add()
+        if len(text) <= size:  # a token has at least one character
+            return [text], [1]
+        places = model.tokenizer(
+            text, add_special_tokens=False, return_offsets_mapping=True, verbose=False
+        )["offset_mapping"]
+        parts = [places[start : start + size] for start in range(0, len(places), size)]
+        return [text[part[0][0] : part[-1][1]] for part in parts], [len(part) for part in parts]
 
-        Args:
-            texts: List of texts to embed
-
-        Returns:
-            List of embedding vectors
-        """
-        if not texts:
-            return []
-
-        # Filter out empty texts
-        valid_texts = [t for t in texts if t and t.strip()]
-        if not valid_texts:
-            return [[0.0] * self.dimension for _ in texts]
-
-        logger.debug(
-            "local_embedding_start",
-            text_count=len(valid_texts),
-            model=self.model_name,
+    def _encode(self, texts: list[str]) -> list[list[float]]:
+        """Return one vector per text: for a long one, the mean of those of its windows."""
+        windows = [self._windows(text) for text in texts]
+        vectors = self._get_model().encode(
+            [part for parts, _ in windows for part in parts],
+            batch_size=self.batch_size,
+            show_progress_bar=False,
+            convert_to_numpy=True,
         )
+        out, start = [], 0
+        for parts, lengths in windows:
+            own = vectors[start : start + len(parts)]
+            start += len(parts)
+            if len(parts) > 1:
+                own = own / np.linalg.norm(own, axis=1, keepdims=True)
+                mean = np.average(own, axis=0, weights=lengths)
+                own = [mean / np.linalg.norm(mean)]
+            out.append(own[0].tolist())
+        return out
 
+    async def embed(self, texts: list[str]) -> list[list[float]]:
+        """Embed texts locally, one vector per text. An empty text gets a null vector.
+
+        The time limit holds for each batch of texts, so that a long document is not refused.
+        """
+        full = [text for text in texts if text and text.strip()]
+        logger.debug("local_embedding_start", text_count=len(full), model=self.model_name)
+        loop = asyncio.get_running_loop()
+        vectors: list[list[float]] = []
         try:
-            import asyncio
-
-            # Run in thread pool since sentence-transformers is CPU-bound
-            loop = asyncio.get_running_loop()
-            worker = loop.run_in_executor(
-                None,
-                lambda: self._get_model().encode(
-                    valid_texts,
-                    batch_size=self.batch_size,
-                    show_progress_bar=False,
-                    convert_to_numpy=True,
-                ),
-            )
-            embeddings = await _await_local_embedding(worker, self.timeout_s)
-
-            # Convert to list of lists
-            embeddings_list = embeddings.tolist()
-
-            logger.debug(
-                "local_embedding_complete",
-                text_count=len(valid_texts),
-                dimension=len(embeddings_list[0]) if embeddings_list else 0,
-            )
-
-            return embeddings_list
-
+            for start in range(0, len(full), self.batch_size):
+                batch = full[start : start + self.batch_size]
+                # In a thread, because sentence-transformers keeps the processor busy.
+                worker = loop.run_in_executor(None, self._encode, batch)
+                vectors += await _await_local_embedding(worker, self.timeout_s)
         except Exception as e:
-            logger.error(
-                "local_embedding_error",
-                model=self.model_name,
-                error=str(e),
-            )
+            logger.error("local_embedding_error", model=self.model_name, error=str(e))
             raise
+        given = iter(vectors)
+        return [
+            next(given) if text and text.strip() else [0.0] * self.dimension for text in texts
+        ]
 
     async def embed_query(self, texts: list[str]) -> list[list[float]]:
         """Embed query texts using a model-specific query prompt when available.

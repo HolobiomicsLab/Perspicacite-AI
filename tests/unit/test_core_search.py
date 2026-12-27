@@ -119,7 +119,7 @@ async def test_year_filter_in_payload(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_http_error_returns_empty(monkeypatch):
+async def test_an_error_reaches_the_aggregator(monkeypatch):
     from perspicacite.search.core_search import CORESearchProvider
 
     async def mock_post(self, url, **kwargs):
@@ -128,14 +128,14 @@ async def test_http_error_returns_empty(monkeypatch):
     monkeypatch.setattr(httpx.AsyncClient, "post", mock_post)
 
     provider = CORESearchProvider()
-    papers = await provider.search("test")
-    assert papers == []
+    with pytest.raises(Exception, match=r"network error|connection refused|auth failed"):
+        await provider.search("test")
 
 
 def test_provider_metadata():
     from perspicacite.search.core_search import CORESearchProvider
     p = CORESearchProvider()
     assert p.name == "core"
-    assert "general" in p.domains
+    assert p.domains == []  # asked only when named
     assert p.tier == "reliable"
     assert p.retry == 0

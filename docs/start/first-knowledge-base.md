@@ -52,7 +52,7 @@ From an agent, the MCP tools `create_knowledge_base` and `add_dois_to_kb` do the
 ## From a literature search
 
 `search-to-kb` runs a multi-database search, filters the hits and ingests them in one command.
-It needs the SciLEx extra (`uv sync --extra scilex`).
+It needs no extra. With `uv sync --extra scilex`, it can also search Semantic Scholar and arXiv.
 
 ```bash
 uv run perspicacite -c config.yml search-to-kb \
