@@ -28,6 +28,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   advanced mode and `search_fused_passages`, and of 71 % in the basic mode and the other search
   tools. The scores of the passages change scale: they are the mean of the similarity and of the
   share of the question's words held. `use_hybrid: false` leaves the words out.
+- A search in several databases merges their lists by adding ranks. The lists were put end to end,
+  so the first database filled the answer: with twenty results asked, all came from PubMed, and
+  what Valency and OpenAlex had found was cut off. On twelve topics, 12.3 of the first 20 papers
+  are now about the topic, against 9.2.
+- Europe PMC is searched in titles and abstracts first, and in the full text when they give too
+  few papers. On the same topics, 8 of its first 20 papers are about the topic, against 3.
+- A search without named databases always asks the documented defaults, asks DBLP for computer
+  science only, and no longer waits for CORE, which is still searched when named.
 
 ### Fixed
 
@@ -156,6 +164,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `search_by_passage` and `get_relevant_passages` name the knowledge base when it is the only one;
   the `chunk_id` began with `None:`.
 - A web page that refuses the browser name, as Wikipedia does, is asked again as `Perspicacite`.
+- OpenAlex is searched on a plain install. It needed the `scilex` extra, against what the
+  documentation says, so most searches relied on Europe PMC alone.
+- A named database that cannot be searched comes back with its reason: a key, a contact address, a
+  setting or the `scilex` extra. `suggest_databases` no longer recommends such a database, and
+  the web page says why it is greyed.
+- The web page offered CORE, IEEE and Springer, which the search did not know. DBLP works from the
+  page with the `scilex` extra.
+- `article_type` had no effect in `search_literature`, `build_kb_from_search` and
+  `search-to-kb`. OpenAlex, PubMed and Europe PMC are now asked for this type only (`review`,
+  `article`, `conference` or `preprint`), and what the other databases return is sorted. Another
+  word is refused.
+- A search for more than 25 papers asks each database for that many. It asked for 25.
+- The failure of Europe PMC, CORE, INSPIRE, ADS, DBLP or Google Scholar is in
+  `errors_by_database` or `warnings`. It passed for a search without result.
 
 ## [2.2.0] - 2026-12-26
 

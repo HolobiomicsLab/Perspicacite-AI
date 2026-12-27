@@ -9,6 +9,7 @@ import httpx
 
 from perspicacite.config.credentials import openalex_params
 from perspicacite.models.papers import Author, Paper, PaperSource
+from perspicacite.search.article_types import OPENALEX_TYPES
 
 OPENALEX_WORKS_URL = "https://api.openalex.org/works"
 OPENALEX_MAX_PAGE_SIZE = 200
@@ -179,13 +180,15 @@ async def search_openalex(
     year_max: int,
     *,
     config: Any = None,
+    article_type: str | None = None,
 ) -> OpenAlexSearchResult:
     """Search OpenAlex once and return mapped papers plus response metadata."""
+    kind = f",type:{OPENALEX_TYPES[article_type]}" if article_type else ""
     registry_params = openalex_params(config)
     params: dict[str, Any] = {
         **registry_params,
         "search": query,
-        "filter": f"publication_year:{year_min}-{year_max}",
+        "filter": f"publication_year:{year_min}-{year_max}{kind}",
         "per-page": max(1, min(max_results, OPENALEX_MAX_PAGE_SIZE)),
     }
     contact = registry_params.get("mailto")
