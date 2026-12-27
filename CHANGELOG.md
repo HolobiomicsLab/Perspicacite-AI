@@ -16,6 +16,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Some models think before they answer, such as Mistral 5 and GPT-5, and their thoughts count in
+  the limit of the answer. The short calls of the server, for a query, a score or a list, could
+  come back empty: 800 tokens of thoughts and no word. A call cut before its first word is now
+  sent again with 4,096 more tokens, and the next calls to that model have this room at once. Where
+  the provider refuses more, the model is asked to think less. A model that does not think is
+  called as before.
+- `extract_parameters_from_passages`, `extract_failure_modes_from_passages` and
+  `extract_claims_from_passages` gave an empty list and `success` when the answer of the model
+  could not be read. They now say it. The first two read three passages per call instead of
+  eight, four calls at a time. They keep what is read within 80 s, and report the rest in
+  `warnings`; the limit used to end the call without a result. All three keep what precedes a cut
+  in the answer.
+- `llm.budget` limits what the language models use. The setting was documented and nothing read it:
+  whoever had set a limit in tokens or in dollars had none. All the requests of a server now share
+  one count, streamed answers included. The answer that goes over a limit is given, since it is
+  paid, and the next calls are refused with the reason. Prices come from `llm.pricing_overrides`,
+  from the software, then from LiteLLM. With a limit in dollars, a model without a known price is
+  refused before it is called. `get_server_info` tells what was used.
 - Papers, files and web pages added to a knowledge base get the vectors of the embedding model it
   was indexed with. They got those of the server's current model. When the sizes differed the
   addition failed; when they were equal, as for `all-MiniLM-L6-v2` and `all-MiniLM-L12-v2`, the two
@@ -46,6 +64,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   exported, and its papers could not be found by title, without an error.
 - The chunks of local files and of code are embedded with their title and their section, as those of
   papers and as the documentation says.
+- `build_capsule` and `build-capsules` work for a paper whose PDF was downloaded. They stopped on an
+  error of the store as soon as the text had two paragraphs. They no longer add the text a second
+  time: the chunks of the knowledge base that mention a figure or a cited resource are marked.
+- The capsules built at each import hold the text, the cited repositories and datasets, and the
+  figures of the PDF. They were empty, because neither the text nor the PDF was given to them.
+  `build-capsules` completes the empty ones.
+- A capsule of several sections can be added with `ingest-local`. It failed for the same reason.
 - Titles, authors, journals and abstracts of a BibTeX file are kept as plain text: `Louis-Félix`, not
   `Louis-F{\'e}lix`. Searches, answers and citations showed the LaTeX. The name of an organisation
   stays whole, and `and others` is no longer an author.

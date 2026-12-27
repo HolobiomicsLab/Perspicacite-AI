@@ -4504,7 +4504,6 @@ async def build_capsule(
         build_capsule as _build,
     )
     from perspicacite.pipeline.capsule_builder import (
-        locate_cached_pdf,
         resolve_paper_from_metadata,
         row_of_paper,
     )
@@ -4517,10 +4516,8 @@ async def build_capsule(
     if row is None:
         return {"error": f"paper '{paper_id}' not found in KB '{kb_name}'"}
     paper = resolve_paper_from_metadata(row)
-    pdf_path = locate_cached_pdf(row)
     return await _build(
         paper=paper,
-        pdf_path=pdf_path,
         kb_name=kb_name,
         app_state=mcp_state,
         force=force,
@@ -4542,7 +4539,6 @@ async def build_capsules_for_kb(
         build_capsule as _build,
     )
     from perspicacite.pipeline.capsule_builder import (
-        locate_cached_pdf,
         resolve_paper_from_metadata,
     )
 
@@ -4561,11 +4557,9 @@ async def build_capsules_for_kb(
     counts = {"built": 0, "skipped": 0, "errored": 0}
     for row in rows:
         paper = resolve_paper_from_metadata(row)
-        pdf_path = locate_cached_pdf(row)
         try:
             res = await _build(
                 paper=paper,
-                pdf_path=pdf_path,
                 kb_name=kb_name,
                 app_state=mcp_state,
                 force=force,
@@ -7008,7 +7002,8 @@ async def extract_parameters_from_passages(
     Args:
         passages: List of {text, source_doi, license_id?, source_url?} dicts —
             the shape returned by the passage-search tools. Passages with no
-            ``text`` are skipped.
+            ``text`` are skipped. Send about a dozen at a time: what is not read
+            within 80 s is reported in ``warnings``, the rest is returned.
         context: Optional domain/skill hint to focus extraction (default None).
         parameter_families: Optional list of family names to bias the LLM
             toward (default None), e.g. ["threshold","concentration","pH",
@@ -7061,31 +7056,17 @@ async def extract_parameters_from_passages(
             _resolve_mcp_model(state, model) if model is not None else (None, None)
         )
 
-        # Hard cap: entire extraction (all batches) must finish within 80s.
-        try:
-            async with asyncio.timeout(80.0):
-                records = await extract_structured(
-                    llm_client=state.llm_client,
-                    passages=passage_objs,
-                    prompt_template=prompt,
-                    schema={},
-                    what="parameters",
-                    context=context,
-                    dedup_key=lambda r: (r.get("name"), r.get("units")),
-                    model=resolved_model,
-                    provider=provider,
-                )
-        except TimeoutError:
-            logger.warning(
-                "mcp_extract_parameters_timeout",
-                n_passages=len(passage_objs),
-                timeout_s=80.0,
-            )
-            return _llm_error(
-                "LLM extraction failed",
-                TimeoutError(),
-                parameters=[],
-            )
+        records = await extract_structured(
+            llm_client=state.llm_client,
+            passages=passage_objs,
+            prompt_template=prompt,
+            schema={},
+            what="parameters",
+            context=context,
+            dedup_key=lambda r: (r.get("name"), r.get("units")),
+            model=resolved_model,
+            provider=provider,
+        )
 
         failures = list(getattr(records, "failures", []))
         if failures and len(failures) == getattr(records, "batch_count", 0):
@@ -7164,7 +7145,8 @@ async def extract_failure_modes_from_passages(
     Args:
         passages: List of {text, source_doi, license_id?, source_url?} dicts —
             the shape returned by the passage-search tools. Passages with no
-            ``text`` are skipped.
+            ``text`` are skipped. Send about a dozen at a time: what is not read
+            within 80 s is reported in ``warnings``, the rest is returned.
         context: Optional domain/skill hint to focus extraction (default None).
         model: Optional LiteLLM-style "provider/model" override (default None
             uses the server's configured default model).
@@ -7205,33 +7187,17 @@ async def extract_failure_modes_from_passages(
             _resolve_mcp_model(state, model) if model is not None else (None, None)
         )
 
-        # Hard cap: entire extraction (all batches) must finish within 80s.
-        # Per-batch asyncio.wait_for(50s) doesn't help when LiteLLM/tenacity
-        # retries eat CancelledError — the outer timeout is the real guard.
-        try:
-            async with asyncio.timeout(80.0):
-                records = await extract_structured(
-                    llm_client=state.llm_client,
-                    passages=passage_objs,
-                    prompt_template=prompt,
-                    schema={},
-                    what="failure_modes",
-                    context=context,
-                    dedup_key=lambda r: (str(r.get("symptom", "")).strip().lower(),),
-                    model=resolved_model,
-                    provider=provider,
-                )
-        except TimeoutError:
-            logger.warning(
-                "mcp_extract_failure_modes_timeout",
-                n_passages=len(passage_objs),
-                timeout_s=80.0,
-            )
-            return _llm_error(
-                "LLM extraction failed",
-                TimeoutError(),
-                failure_modes=[],
-            )
+        records = await extract_structured(
+            llm_client=state.llm_client,
+            passages=passage_objs,
+            prompt_template=prompt,
+            schema={},
+            what="failure_modes",
+            context=context,
+            dedup_key=lambda r: (str(r.get("symptom", "")).strip().lower(),),
+            model=resolved_model,
+            provider=provider,
+        )
 
         failures = list(getattr(records, "failures", []))
         if failures and len(failures) == getattr(records, "batch_count", 0):
@@ -7347,6 +7313,7 @@ async def extract_claims_from_passages(
             model=resolved_model,
             provider=provider,
             domain_adapter=adapter,
+            strict=True,
         )
     except Exception as exc:
         logger.warning("extract_claims_llm_failed", error_type=type(exc).__name__)
@@ -7869,7 +7836,8 @@ async def get_server_info() -> str:
         JSON {"success": True, "version", "data_home", "config_file",
         "working_directory", "serving_from_data_home", "embedding_model",
         "kb_count", "auth_token_configured", "credentials": [{"name", "source"}],
-        "llm": {"provider", "model", "last_call"}, "initialized"}.
+        "llm": {"provider", "model", "last_call", "budget"}, "initialized"}. ``budget`` holds
+        what was used since the server started and the limits of ``llm.budget``, or null.
     """
     import os
 
@@ -7877,9 +7845,11 @@ async def get_server_info() -> str:
     from perspicacite.config.credentials import credential_status
     from perspicacite.config.home import data_home, is_home_config
     from perspicacite.config.loader import resolve_config_path
+    from perspicacite.llm.budget import get_budget_tracker
     from perspicacite.web.auth import resolve_token
 
     config = mcp_state.config
+    budget = get_budget_tracker()
     config_file = os.environ.get("PERSPICACITE_CONFIG_PATH") or resolve_config_path()
     kb_count = None
     if mcp_state.initialized and mcp_state.session_store is not None:
@@ -7911,6 +7881,7 @@ async def get_server_info() -> str:
                 "provider": config.llm.default_provider if config is not None else None,
                 "model": config.llm.default_model if config is not None else None,
                 "last_call": getattr(mcp_state.llm_client, "last_call", None),
+                "budget": budget.summary() if budget is not None else None,
             },
             "initialized": mcp_state.initialized,
         }
