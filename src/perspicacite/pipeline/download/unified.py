@@ -336,8 +336,8 @@ async def _parse_pdf_bytes(pdf_bytes: bytes, pdf_parser: Any) -> str | None:
 
     Inputs: `pdf_bytes` as returned by a downloader and a `pdf_parser`
     exposing ``parse``. Returns the extracted text, or None when the body
-    is implausibly small, a bot wall, a paywall page, or yields too few
-    characters to be body text.
+    is implausibly small, a bot wall, a paywall page, a PDF that cannot be
+    opened, or yields too few characters to be body text.
     """
     if not pdf_bytes or len(pdf_bytes) < MIN_PLAUSIBLE_PDF_BYTES:
         return None
@@ -347,7 +347,12 @@ async def _parse_pdf_bytes(pdf_bytes: bytes, pdf_parser: Any) -> str | None:
         # Non-PDF bytes (e.g. text encoded as bytes)
         text = pdf_bytes.decode("utf-8", errors="replace")
         return text if len(text.strip()) > MIN_EXTRACTED_TEXT_CHARS else None
-    parsed = await pdf_parser.parse(pdf_bytes)
+    try:
+        parsed = await pdf_parser.parse(pdf_bytes)
+    except Exception as exc:
+        # A damaged or locked file must not hide what the other routes have, such as the abstract.
+        logger.warning("pdf_parse_failed", error=str(exc), size_bytes=len(pdf_bytes))
+        return None
     text = parsed.text if parsed else None
     return text if text and len(text.strip()) > MIN_EXTRACTED_TEXT_CHARS else None
 

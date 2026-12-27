@@ -37,6 +37,7 @@ async def test_reports_install_facts(state, tmp_path):
         "provider": state.llm.default_provider,
         "model": state.llm.default_model,
         "last_call": None,
+        "budget": None,
     }
     from perspicacite import __version__
 

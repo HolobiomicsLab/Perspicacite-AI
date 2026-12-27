@@ -111,8 +111,8 @@ class KnowledgeBaseConfig(BaseModel):
         default=False,
         description=(
             "Advanced: when True, run docling (CPU, slow ~min/page) to extract "
-            "structured tables + figures from PDFs IN ADDITION to the always-on "
-            "fitz text extraction. Off by default."
+            "structured tables + figures from PDFs IN ADDITION to the text, "
+            "which is always read. Off by default."
         ),
     )
     docling_max_pages: int = Field(
@@ -200,9 +200,10 @@ class KnowledgeBaseConfig(BaseModel):
     embedding_cache_enabled: bool = Field(
         default=True,
         description=(
-            "Cache embedding vectors on disk so repeated ingests don't "
-            "re-embed identical chunks. Default on; per-call bypass via "
-            "provider.embed(..., cache=False)."
+            "Keep the vectors of the embedding model on disk, so that a paper "
+            "read or ingested again is not embedded again. Default on. A paper "
+            "takes about 0.1 MB with the default local model, and 0.6 MB with "
+            "a model of 3,072 dimensions."
         ),
     )
     embedding_cache_path: Path = Field(
@@ -281,8 +282,8 @@ class KnowledgeBaseConfig(BaseModel):
     visual_extraction_enabled: bool = Field(
         default=False,
         description=(
-            "When True, run MultimodalPDFExtractor on each ingested PDF "
-            "to produce figure / table / formula chunks. Default off."
+            "Reserved for the reading of page images by a model "
+            "(MultimodalPDFExtractor). No import runs it yet."
         ),
     )
     visual_extraction_model: str = Field(
@@ -483,11 +484,11 @@ class LLMProviderConfig(BaseModel):
 
 
 class BudgetConfig(BaseModel):
-    """Per-process LLM spend caps (Wave 2.4).
+    """Limits on what language models may use, over the life of a server or of a command.
 
-    Default off — set ``enabled: true`` to activate. When enabled,
-    any breach raises ``BudgetExceededError`` (under ``action='abort'``)
-    or logs a warning (under ``action='warn'``).
+    All requests share the count, which starts from zero with the process. Embeddings are not
+    counted. The answers in progress when a limit is reached are given, since they are paid. The
+    next calls are refused with the reason.
     """
 
     enabled: bool = Field(default=False, description="Master on/off switch.")
@@ -498,11 +499,15 @@ class BudgetConfig(BaseModel):
         default=None, description="Total output tokens. None = no cap.",
     )
     max_usd: float | None = Field(
-        default=None, description="Estimated dollar spend. None = no cap.",
+        default=None,
+        description=(
+            "Estimated dollar spend. None = no cap. A model whose price is not known is "
+            "refused: give its price in llm.pricing_overrides."
+        ),
     )
     action: Literal["abort", "warn"] = Field(
         default="abort",
-        description="'abort' raises BudgetExceededError; 'warn' logs and continues.",
+        description="'abort' refuses the calls over a limit; 'warn' logs and continues.",
     )
 
 
@@ -604,14 +609,14 @@ class LLMConfig(BaseModel):
     )
     budget: BudgetConfig = Field(
         default_factory=BudgetConfig,
-        description="Per-process token / dollar caps. See BudgetConfig.",
+        description="Limits in tokens or in dollars, for the whole process.",
     )
     pricing_overrides: dict[str, dict[str, list[float] | tuple[float, float]]] = Field(
         default_factory=dict,
         description=(
-            "Optional per-(provider, model) pricing overrides in $/M tokens "
-            "as [input, output]. Falls through to the default PRICING_TABLE "
-            "in perspicacite.llm.budget."
+            "Prices by provider and model, in dollars per million tokens, as "
+            "[input, output]. They serve llm.budget, and come before the prices "
+            "that the software and LiteLLM know."
         ),
     )
 
@@ -764,7 +769,13 @@ class RAGModeSettings(BaseModel):
     enable_planning: bool = False
     enable_reflection: bool = False
     build_citation_graph: bool = False
-    use_hybrid: bool = False  # Use hybrid retrieval (vector + BM25)
+    use_hybrid: bool = Field(
+        default=False,
+        description=(
+            "Search the KB by the words of the question as well as by meaning. "
+            "On by default in the basic, advanced and contradiction modes."
+        ),
+    )
     max_papers: int = Field(
         default=10, ge=1, le=50
     )  # Max papers to include in response (agentic mode)
@@ -844,6 +855,7 @@ class RAGModesConfig(BaseModel):
             query_expansion=False,
             enable_planning=False,
             enable_reflection=False,
+            use_hybrid=True,
         )
     )
 
@@ -1060,7 +1072,7 @@ class MultimodalMode(str, Enum):
 
 
 class MultimodalConfig(BaseModel):
-    """Multimodal RAG: figures-in-prompt + inline thumbnails in answers."""
+    """Figures shown with the answers, and sent to the models that read images."""
 
     enabled: bool = True
     max_images: int = 6

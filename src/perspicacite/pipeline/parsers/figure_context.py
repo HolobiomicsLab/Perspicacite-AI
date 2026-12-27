@@ -170,12 +170,9 @@ VISION_CAPABLE_PREFIXES = (
 )
 
 
-def supports_vision(model: str) -> bool:
-    """SF-7 — return True when the model string starts with a prefix in
-    the vision-capable allowlist (Anthropic Claude, OpenAI GPT-4o)."""
-    if not model:
-        return False
-    return any(model.startswith(p) for p in VISION_CAPABLE_PREFIXES)
+def supports_vision(model: str, prefixes: Iterable[str] = VISION_CAPABLE_PREFIXES) -> bool:
+    """Tell whether a model is one of those that read images, by the start of its name."""
+    return bool(model) and model.startswith(tuple(prefixes))
 
 
 def build_multimodal_messages(

@@ -28,15 +28,9 @@ from typing import Any
 import httpx
 
 from perspicacite.logging import get_logger
+from perspicacite.pipeline.download.page_fetch import BROWSER_NAME, get_page
 
 logger = get_logger(__name__)
-
-
-_REALISTIC_UA = (
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
-    "AppleWebKit/537.36 (KHTML, like Gecko) "
-    "Chrome/131.0.0.0 Safari/537.36"
-)
 
 
 # ---------------------------------------------------------------------------
@@ -186,7 +180,7 @@ async def fetch_url_as_markdown(
     """
     client = http_client or httpx.AsyncClient(
         timeout=30.0, follow_redirects=True,
-        headers={"User-Agent": _REALISTIC_UA},
+        headers={"User-Agent": BROWSER_NAME},
     )
     should_close = http_client is None
 
@@ -211,8 +205,7 @@ async def fetch_url_as_markdown(
                 raise ValueError(f"GitHub README for {owner}/{repo} is empty")
             return md, title
 
-        r = await client.get(url, headers={"User-Agent": _REALISTIC_UA})
-        r.raise_for_status()
+        r = await get_page(client, url)
         ctype = (r.headers.get("content-type") or "").lower()
         if "html" not in ctype and "xml" not in ctype:
             # Direct markdown / plaintext / etc — return as-is

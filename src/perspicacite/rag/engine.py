@@ -31,6 +31,12 @@ from perspicacite.retrieval.chroma_store import ChromaVectorStore
 logger = get_logger("perspicacite.rag.engine")
 
 
+def _with_usage(event: StreamEvent, collector: ProvenanceCollector) -> StreamEvent:
+    """Add to the last event the tokens of the whole answer, or None when they are not known."""
+    data = json.loads(event.data) | {"usage": collector.usage()}
+    return StreamEvent(event=event.event, data=json.dumps(data))
+
+
 class RAGEngine:
     """
     Main entry point for RAG operations.
@@ -224,7 +230,7 @@ class RAGEngine:
                 tools=self.tool_registry,
             )
             async for event in retraction_watch.with_warnings(events, self._retraction_list()):
-                yield event
+                yield _with_usage(event, collector) if event.event == "done" else event
 
             await self._save_provenance(collector, message_id)
             saved = True
