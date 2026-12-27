@@ -456,8 +456,8 @@ async def test_generate_report_kb_names_mismatch(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_get_info_includes_push_to_zotero():
-    """get_info() resource must list push_to_zotero, build_kbs_from_zotero, and report 15 tools."""
-    from perspicacite.mcp.server import get_info
+    """get_info() resource must list every tool that the server registers."""
+    from perspicacite.mcp.server import get_info, mcp
 
     raw = await get_info()
     info = json.loads(raw)
@@ -467,12 +467,9 @@ async def test_get_info_includes_push_to_zotero():
     assert "build_kbs_from_zotero" in info["tools"], (
         f"build_kbs_from_zotero missing from tools list: {info['tools']}"
     )
-    # _TOOL_NAMES in server.py now lists 51 tools (grew from original 49 + ensure_kb + ground_paper).
-    # Update this assertion whenever new tools are added to _TOOL_NAMES.
-    assert len(info["tools"]) == 51, (
-        f"Expected 51 tools in get_info(), got {len(info['tools'])}: {info['tools']}"
-    )
-    assert info["tool_count"] == 51
+    registered = {tool.name for tool in await mcp.list_tools()}
+    assert set(info["tools"]) == registered
+    assert info["tool_count"] == len(registered)
 
 
 # ---------------------------------------------------------------------------

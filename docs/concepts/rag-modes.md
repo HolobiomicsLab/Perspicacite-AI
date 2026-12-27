@@ -10,7 +10,7 @@ question type is the single biggest lever on answer quality.
 
 | Mode | CLI value | Description | Best for | Typical LLM calls |
 |------|-----------|-------------|----------|-------------------|
-| Basic | `basic` | One search by vectors + synthesis | Well-curated KB, quick factual questions | 1 |
+| Basic | `basic` | One search by meaning and by words + synthesis | Well-curated KB, quick factual questions | 1 |
 | Advanced | `advanced` | Query expansion, hybrid scores and rank fusion | Broader KB search, precision over recall | 2-3 |
 | Deep research | none, see [below](#deep-research-in-your-own-agent) | Your own agent, with the search tools and a recipe | Complex questions that need several papers combined | none on the server |
 | Agentic | `agentic` | Intent-based agent with tool use, up to 5 iterations | Questions needing live discovery beyond the KB | 5-15 |

@@ -60,7 +60,7 @@ Score candidate papers by relevance to a research query.
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
-| `candidates` | array[string] or array[object] | required | Strings (DOIs or titles) OR dicts with doi/title/abstract. |
+| `candidates` | array[string or object] | required | Strings (DOIs or titles) OR dicts with doi/title/abstract. |
 | `query` | string | required | The research query / topic to screen against. |
 | `method` | string | `"bm25"` | "bm25" (fast, no LLM) or "llm" (LLM-rated 0-1 with one-line reasons). |
 | `threshold` | number | `0.3` | Keep papers scoring >= this value (0..1). |
@@ -76,8 +76,8 @@ Search academic databases for scientific papers matching a query.
 | `max_results` | integer | `20` | Maximum number of results to return (1-50) |
 | `year_min` | integer or null | `null` | Earliest publication year (inclusive) |
 | `year_max` | integer or null | `null` | Latest publication year (inclusive) |
-| `article_type` | string or null | `null` | Filter by type ("review", "article", "conference") |
-| `databases` | array[string] or null | `null` | Exact databases to search: ``valency``, ``openalex``, ``pubmed``, ``europepmc``, ``semantic_scholar``, ``arxiv``, ``crossref``, ``google_scholar``, ``pubchem``, ``inspire``, ``dblp`` and ``ads`` (legacy alias ``dblp_sparql`` is also accepted). Explicit selections never fall back to another database; unavailable names are returned in ``warnings``. Without this argument the search goes to ``valency`` when its key is set, OpenAlex, PubMed and the databases of the query's field, but not to ``semantic_scholar``. A database that refused a call is not asked again for a few minutes: it comes back as ``source_paused``. Access and quota notes: each key has one ``keys.<name>`` field in config.yml and env aliases (``perspicacite keys`` lists them; the environment wins). Reliable Semantic Scholar use needs an S2 API key (``SEMANTIC_SCHOLAR_API_KEY``). OpenAlex's free daily credits cover about 100 searches per day; set ``OPENALEX_API_KEY`` or buy prepaid credits for more. PubMed allows 3 requests/s without ``NCBI_API_KEY`` and 10 requests/s with one. ADS needs ``ADS_API_KEY``. ``valency`` searches PubMed, arXiv and the preprint servers by meaning, so a plain sentence works better than keywords; it needs ``VALENCY_API_KEY`` (free account: 100 calls a day) and sends the query to a company in the United States. Reliable Google Scholar access needs ``SERPAPI_API_KEY``; headless scraping can hit CAPTCHA, which this tool never solves or bypasses. The other databases need no key, though upstream courtesy limits still apply. ``crossref`` returns an unavailable warning unless a Crossref provider is configured. |
+| `article_type` | string or null | `null` | One type of paper: "review", "article" (in a journal, not a review), "conference" or "preprint". OpenAlex, PubMed and Europe PMC are asked for this type. What the others return is sorted by the type they state, the DOI or the title. |
+| `databases` | array[string] or null | `null` | Exact databases to search: ``valency``, ``openalex``, ``pubmed``, ``europepmc``, ``semantic_scholar``, ``arxiv``, ``crossref``, ``google_scholar``, ``pubchem``, ``inspire``, ``core``, ``ieee``, ``springer``, ``dblp`` and ``ads`` (legacy alias ``dblp_sparql`` is also accepted). Explicit selections never fall back to another database; ``warnings`` names those that could not be searched, with the reason (a key, a setting, the scilex extra). Without this argument the search goes to ``valency`` when its key is set, OpenAlex, PubMed and the databases of the query's field, but not to ``semantic_scholar``. A database that refused a call is not asked again for a few minutes: it comes back as ``source_paused``. Access and quota notes: each key has one ``keys.<name>`` field in config.yml and env aliases (``perspicacite keys`` lists them; the environment wins). Reliable Semantic Scholar use needs an S2 API key (``SEMANTIC_SCHOLAR_API_KEY``). OpenAlex's free daily credits cover about 100 searches per day; set ``OPENALEX_API_KEY`` or buy prepaid credits for more. PubMed allows 3 requests/s without ``NCBI_API_KEY`` and 10 requests/s with one. ADS needs ``ADS_API_KEY``. ``valency`` searches PubMed, arXiv and the preprint servers by meaning, so a plain sentence works better than keywords; it needs ``VALENCY_API_KEY`` (free account: 100 calls a day) and sends the query to a company in the United States. Reliable Google Scholar access needs ``SERPAPI_API_KEY``; headless scraping can hit CAPTCHA, which this tool never solves or bypasses. The other databases need no key, though upstream courtesy limits still apply. ``crossref`` returns an unavailable warning unless a Crossref provider is configured. |
 | `min_relevance` | number | `0.0` | When > 0, post-filter results so only papers with ``relevance_score >= min_relevance`` are returned. Score is normalized to ``[0, 1]``. Default 0.0 keeps every hit (current behavior). Try 0.3 to drop clearly-off-topic hits, 0.5+ for high precision. |
 | `relevance_method` | string | `"bm25"` | How to score relevance when filtering. Three tiers, in order of cost/accuracy: - ``"bm25"`` (default, nearly free) — BM25 token overlap on title+abstract vs query. Catches keyword-irrelevant hits. - ``"rerank"`` (~5ms/paper, CPU) — cross-encoder model. More accurate semantically; catches "wrong domain entirely" hits that share surface keywords. - ``"llm"`` (slowest, $ per paper) — LLM judge with reasons. Best for ambiguous topic overlap; returns ``reason`` field per paper. Each returned paper gets a ``relevance_score`` field; ``llm`` also adds ``relevance_reason``. |
 | `exclude_kb` | string or null | `null` | Optional KB name. Papers whose DOI already exists in this knowledge base are removed from the results before returning, so callers only see literature not yet ingested. |
@@ -192,19 +192,19 @@ Add papers to a knowledge base with automatic PDF download and indexing.
 
 ### `build_kb_from_search`
 
-Build or enrich a KB from a SciLEx multi-database search.
+Build or enrich a KB from a search in several databases.
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
-| `query` | string | required | Free-text research question (used verbatim by SciLEx). |
+| `query` | string | required | Free-text research question, sent as it is. |
 | `kb_name` | string | required | Target KB; created if missing and ``create_if_missing``. |
-| `max_results` | integer | `20` | Max hits to pull from SciLEx (1–100). |
+| `max_results` | integer | `20` | Max hits to keep from the search (1–100). |
 | `databases` | array[string] or null | `null` | Databases to query, by the names ``search_literature`` accepts. Default: valency when its key is set, otherwise europepmc, then openalex, and pubmed when a contact address is set. |
 | `min_year` | integer or null | `null` |  |
 | `max_year` | integer or null | `null` |  |
-| `min_citations` | integer or null | `null` | Drop hits below this citation count (uses citation_count when SciLEx provides it; treats missing as 0). |
+| `min_citations` | integer or null | `null` | Drop hits below this citation count (uses citation_count when a database provides it; treats missing as 0). |
 | `require_abstract` | boolean | `false` | Drop hits without an abstract. |
-| `article_type` | string or null | `null` | Optional "review" / "article" / "conference". |
+| `article_type` | string or null | `null` | Optional "review", "article", "conference" or "preprint", as in ``search_literature``. |
 | `create_if_missing` | boolean | `true` | When False, error if KB doesn't already exist. |
 | `description` | string or null | `null` | KB description (used only when creating). |
 | `dry_run` | boolean | `false` | Return the filtered DOI list without fetching PDFs. |
@@ -576,7 +576,7 @@ Extract structured *failure modes* (symptoms, likely causes, and mitigations) fr
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
-| `passages` | array[object] | required | List of {text, source_doi, license_id?, source_url?} dicts — the shape returned by the passage-search tools. Passages with no ``text`` are skipped. |
+| `passages` | array[object] | required | List of {text, source_doi, license_id?, source_url?} dicts — the shape returned by the passage-search tools. Passages with no ``text`` are skipped. Send about a dozen at a time: what is not read within 80 s is reported in ``warnings``, the rest is returned. |
 | `context` | string or null | `null` | Optional domain/skill hint to focus extraction (default None). |
 | `model` | string or null | `null` | Optional LiteLLM-style "provider/model" override (default None uses the server's configured default model). |
 
@@ -586,7 +586,7 @@ Extract structured *numeric* parameters (thresholds, concentrations, ranges, tem
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
-| `passages` | array[object] | required | List of {text, source_doi, license_id?, source_url?} dicts — the shape returned by the passage-search tools. Passages with no ``text`` are skipped. |
+| `passages` | array[object] | required | List of {text, source_doi, license_id?, source_url?} dicts — the shape returned by the passage-search tools. Passages with no ``text`` are skipped. Send about a dozen at a time: what is not read within 80 s is reported in ``warnings``, the rest is returned. |
 | `context` | string or null | `null` | Optional domain/skill hint to focus extraction (default None). |
 | `parameter_families` | array[string] or null | `null` | Optional list of family names to bias the LLM toward (default None), e.g. ["threshold","concentration","pH", "temperature"]. |
 | `model` | string or null | `null` | Optional LiteLLM-style "provider/model" override (default None uses the server's configured default model). |

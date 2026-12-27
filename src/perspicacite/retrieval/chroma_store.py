@@ -887,11 +887,12 @@ class ChromaVectorStore:
                     "title": m.get("title"),
                     "authors": m.get("authors"),
                     "year": m.get("year"),
+                    "journal": m.get("journal"),
                     "doi": m.get("doi"),
                     "abstract": m.get("abstract"),
                 }
             else:
-                for k in ("title", "authors", "doi", "abstract"):
+                for k in ("title", "authors", "journal", "doi", "abstract"):
                     if m.get(k) and not cur.get(k):
                         cur[k] = m[k]
                 if m.get("year") is not None and cur.get("year") is None:
@@ -1056,6 +1057,15 @@ class ChromaVectorStore:
             )
             return []
 
+    async def update_metadata(self, collection: str, chunks: list[DocumentChunk]) -> None:
+        """Write the metadata of chunks that a collection holds. Text and vectors stay."""
+        # Chroma keeps a key that is not given: an empty list has to be written.
+        empty = {f"{field}_json": "[]" for field in _LIST_FIELDS}
+        self.client.get_collection(name=collection).update(
+            ids=[chunk.id for chunk in chunks],
+            metadatas=[{**empty, **_chunk_to_metadata(chunk.metadata)} for chunk in chunks],
+        )
+
     async def delete_documents(self, collection: str, ids: list[str]) -> int:
         """Delete documents by ID."""
         try:
@@ -1203,6 +1213,9 @@ def _compose_embedding_text(
     return "\n\n".join(blocks)
 
 
+_LIST_FIELDS = ("heading_path", "figure_refs", "table_refs", "resource_refs", "imports")
+
+
 def _chunk_to_metadata(metadata: ChunkMetadata) -> dict[str, Any]:
     """Convert ChunkMetadata to Chroma metadata dict.
 
@@ -1219,7 +1232,7 @@ def _chunk_to_metadata(metadata: ChunkMetadata) -> dict[str, Any]:
 
     # Scalar identity / metadata fields
     scalar_fields = (
-        "section", "page_number", "title", "authors", "year", "doi", "url",
+        "section", "page_number", "title", "authors", "year", "journal", "doi", "url",
         "abstract", "license_id",
         "content_type", "language", "source_file_path",
         "source_section", "page", "parent_paper_id",
@@ -1242,7 +1255,7 @@ def _chunk_to_metadata(metadata: ChunkMetadata) -> dict[str, Any]:
 
     # List fields -> JSON string ("[]" omitted)
     import json as _json
-    for field in ("heading_path", "figure_refs", "table_refs", "resource_refs", "imports"):
+    for field in _LIST_FIELDS:
         val = getattr(metadata, field, None)
         if val:
             result[f"{field}_json"] = _json.dumps(list(val))
@@ -1288,6 +1301,7 @@ def _metadata_to_chunk(metadata: dict[str, Any]) -> ChunkMetadata:
         title=metadata.get("title"),
         authors=metadata.get("authors"),
         year=metadata.get("year"),
+        journal=metadata.get("journal"),
         doi=metadata.get("doi"),
         url=metadata.get("url"),
         abstract=metadata.get("abstract"),

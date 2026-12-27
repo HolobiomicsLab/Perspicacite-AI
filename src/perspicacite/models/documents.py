@@ -20,6 +20,7 @@ class ChunkMetadata(BaseModel):
     title: str | None = None
     authors: str | None = None
     year: int | None = None
+    journal: str | None = None
     doi: str | None = None
     url: str | None = None
     abstract: str | None = None

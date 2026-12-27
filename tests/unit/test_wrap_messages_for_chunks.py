@@ -10,6 +10,7 @@ def _cfg(tmp_path, enabled=True, max_images=6):
     cfg = MagicMock()
     cfg.multimodal.enabled = enabled
     cfg.multimodal.max_images = max_images
+    cfg.multimodal.vision_allowlist = ["claude-"]
     cfg.capsule.root = tmp_path
     return cfg
 
@@ -60,3 +61,21 @@ def test_vision_path(tmp_path):
     assert out is not base
     assert isinstance(out[-1]["content"], list)
     assert any(p["type"] == "image_url" for p in out[-1]["content"])
+
+
+def test_the_list_of_models_that_read_images_is_obeyed(tmp_path):
+    cfg = _cfg(tmp_path)
+    cfg.multimodal.vision_allowlist = ["mistral-"]
+    _write_capsule(tmp_path, "10.1/x", [{"filename": "f.png", "page": 1, "index": 1}], b"x")
+    chunk = DocumentChunk(id="c1", text="t",
+        metadata=ChunkMetadata(paper_id="10.1/x", chunk_index=0, figure_refs=["pdf_p1_i1"]))
+    base = [{"role": "user", "content": "q"}]
+
+    asked = {
+        model: wrap_messages_for_chunks(
+            base_messages=base, chunks=[chunk], model=model, config=cfg)
+        for model in ("mistral-5-flash", "claude-3-5-sonnet")
+    }
+
+    assert isinstance(asked["mistral-5-flash"][-1]["content"], list)
+    assert asked["claude-3-5-sonnet"] is base

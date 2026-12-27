@@ -41,7 +41,7 @@ a later plain `uv sync` removes extras it was not asked for.
 
 | Extra | What it adds |
 |---|---|
-| `scilex` | Multi-database search through [SciLEx](https://github.com/Wimmics/SciLEx) (Semantic Scholar, OpenAlex, PubMed, arXiv, HAL, DBLP, IEEE, Springer). `search-to-kb` needs it, and `search_literature` needs it for Semantic Scholar, OpenAlex and arXiv; PubMed, Europe PMC and the other standalone providers work without it. |
+| `scilex` | More databases, through [SciLEx](https://github.com/Wimmics/SciLEx): Semantic Scholar, arXiv, DBLP, IEEE and Springer. The default databases (Valency, Europe PMC, OpenAlex, PubMed) work without it. |
 | `cookies` | Browser-cookie export for [institutional PDF access](../guides/institutional-pdf-access.md). |
 | `browser` | Headless Chromium for title-to-DOI lookup, bot-walled pages and Google Scholar without SerpApi. Run `uv run playwright install chromium` afterwards. |
 | `html-ingest` | Better HTML-to-Markdown conversion when ingesting web pages. |
@@ -72,6 +72,17 @@ ANTHROPIC_API_KEY=sk-ant-...
 
 Leave no placeholder text such as `your_key_here`: it would be sent to the provider as a key.
 
+To limit what a paid model may cost, set `llm.budget` in `config.yml` ([all its
+settings](../reference/configuration.md#llmbudget)). The server then refuses the calls over the
+limit and says why. The count covers all requests and starts again with the server:
+
+```yaml
+llm:
+  budget:
+    enabled: true
+    max_usd: 5.0
+```
+
 Also set a real contact e-mail. Unpaywall, NCBI PubMed, OpenAlex and Crossref use it for their
 polite pools, and the standalone PubMed adapter and Unpaywall are skipped without it.
 Placeholder addresses such as `you@example.com` count as unset.
@@ -88,8 +99,8 @@ VALENCY_API_KEY=...   # create it in your Valency account, under Settings > Acce
 ```
 
 A free account allows 100 calls a day, for personal research. Each query is sent to Valency
-Systems, Inc. (United States). Without this key, searches use Europe PMC, OpenAlex and PubMed,
-which need none.
+Systems, Inc. (United States). Without this key, searches use Europe PMC and OpenAlex, which need
+none, and PubMed once the contact address above is set.
 
 Where keys can live, in order of precedence:
 
@@ -218,9 +229,9 @@ With the service running, the [stdio bridge](harnesses/other.md) finds it and co
 | The key is in `~/.zshrc` but the server does not see it | Non-interactive shells (agents, `nohup`, systemd, CI) do not read `~/.zshrc`. | Put the key in `.env` in the repository root. |
 | `/api/health` does not answer for a minute | First start loads the embedding model. | Wait. Logs are in `logs/web_app_*.log`. |
 | `Address already in use` on port 8000 | Another process holds the port. | `lsof -nP -i :8000` to find it, or start with `--port 8001` and use that port everywhere. |
-| `refusing to serve on '0.0.0.0' without an API token` | A non-loopback `server.host` or `mcp.host` with no token. | Keep `127.0.0.1`, or set `PERSPICACITE_AUTH_TOKEN`. The token protects `/api/*` only, not `/mcp`. |
+| `refusing to serve on '0.0.0.0' without an API token` | A non-loopback `server.host` or `mcp.host` with no token. | Keep `127.0.0.1`, or set `PERSPICACITE_AUTH_TOKEN`. The token protects `/api/*` and `/mcp`. |
 | `pdf_cookies_missing` warning | No institutional cookies. | Harmless. See [institutional PDF access](../guides/institutional-pdf-access.md) if you need paywalled PDFs. |
-| Searches return little from Semantic Scholar or OpenAlex | SciLEx extra missing, or free quotas. | `uv sync --extra scilex`; read the `warnings` list; see [Search backends](../reference/search-backends.md). |
+| Nothing comes from Semantic Scholar or arXiv | They need the `scilex` extra and are searched only when named. | `uv sync --extra scilex`; the `warnings` of a search give the reason for each database left out; see [Search backends](../reference/search-backends.md). |
 
 For offline development with a mocked LLM, `PERSPICACITE_ALLOW_MISSING_LLM_KEYS=1` skips the
 key check. LLM calls then fail.

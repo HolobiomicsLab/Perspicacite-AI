@@ -84,7 +84,7 @@ DEFAULT_HOST_POLICY = HostPolicy(
     max_attempts=DEFAULT_MAX_ATTEMPTS,
 )
 
-# Host suffix -> policy. Add a row only for a host measured to throttle us;
+# Host suffix, or host and exact path -> policy. Add a row only for a host measured to throttle us;
 # everything else uses DEFAULT_HOST_POLICY. Transport politeness only, never
 # content or domain logic.
 HOST_POLICIES: dict[str, HostPolicy] = {
@@ -94,6 +94,10 @@ HOST_POLICIES: dict[str, HostPolicy] = {
     # Wiley documents about 3 requests per second for its TDM API (see
     # wiley.py), under the default 5 per second.
     "api.wiley.com": HostPolicy(max_concurrency=2, min_interval_s=0.34, max_attempts=3),
+    # Crossref documents 5 lookups by DOI per second, but one search per second when no contact
+    # e-mail is given. It answered 429 to one search in three (measured 2026-12).
+    "api.crossref.org": HostPolicy(max_concurrency=2, min_interval_s=0.2, max_attempts=3),
+    "api.crossref.org/works": HostPolicy(max_concurrency=1, min_interval_s=1.0, max_attempts=4),
 }
 
 
@@ -143,13 +147,16 @@ def _configured_suffix(host: str) -> str | None:
 def host_key_for_url(url: str) -> str:
     """Normalised limiter key for `url`.
 
-    Returns the configured host suffix when one matches, else the
-    registrable domain, so www./api. siblings share one budget. Returns
-    UNKNOWN_HOST_KEY when `url` carries no host.
+    Returns the configured host and path, or host suffix, when one matches,
+    else the registrable domain, so www./api. siblings share one budget.
+    Returns UNKNOWN_HOST_KEY when `url` carries no host.
     """
-    host = (urlsplit(url).hostname or "").strip(".").lower()
+    parts = urlsplit(url)
+    host = (parts.hostname or "").strip(".").lower()
     if not host:
         return UNKNOWN_HOST_KEY
+    if host + parts.path in HOST_POLICIES:
+        return host + parts.path
     return _configured_suffix(host) or _registrable_domain(host)
 
 
@@ -234,31 +241,31 @@ class HostLimiter:
 # Limiters hold asyncio primitives, which bind to the loop that first awaits
 # them, so each running loop keeps its own registry and drops it with itself.
 _REGISTRIES: MutableMapping[
-    asyncio.AbstractEventLoop, dict[str, HostLimiter]
+    asyncio.AbstractEventLoop, dict[tuple[str, HostPolicy], HostLimiter]
 ] = WeakKeyDictionary()
 
 
-def get_host_limiter(url: str) -> HostLimiter:
-    """Shared limiter for `url`'s host, created once per host and loop."""
+def get_host_limiter(url: str, policy: HostPolicy | None = None) -> HostLimiter:
+    """Shared limiter for `url`'s host and policy, created once per loop."""
     registry = _REGISTRIES.setdefault(asyncio.get_running_loop(), {})
     host_key = host_key_for_url(url)
-    limiter = registry.get(host_key)
-    if limiter is None:
-        limiter = HostLimiter(host_key, policy_for_host(host_key))
-        registry[host_key] = limiter
-    return limiter
+    policy = policy or policy_for_host(host_key)
+    return registry.setdefault((host_key, policy), HostLimiter(host_key, policy))
 
 
-async def polite_get(client: httpx.AsyncClient, url: str, **kwargs: Any) -> httpx.Response:
+async def polite_get(
+    client: httpx.AsyncClient, url: str, *, policy: HostPolicy | None = None, **kwargs: Any
+) -> httpx.Response:
     """GET `url` on the caller's `client`, respecting its host's budget.
 
+    `policy` replaces the one of the host, for a caller that is allowed another pace.
     Retries only RETRYABLE_STATUSES, honouring Retry-After when parseable
     and backing off exponentially otherwise; every wait also holds sibling
     coroutines on that host. Client errors such as 403/404 are returned
     unchanged on the first attempt. Raises RateLimited when the last
     attempt is still throttled, so a 429 body never reaches the caller.
     """
-    limiter = get_host_limiter(url)
+    limiter = get_host_limiter(url, policy)
     retry_after_s: float | None = None
     for attempt in range(1, limiter.policy.max_attempts + 1):
         async with limiter.slot():
