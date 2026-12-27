@@ -97,7 +97,7 @@ async def test_search_empty_result(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_http_error_returns_empty(monkeypatch):
+async def test_an_error_reaches_the_aggregator(monkeypatch):
     from perspicacite.search.inspire_search import INSPIREHEPSearchProvider
 
     async def mock_get(self, url, **kwargs):
@@ -106,8 +106,8 @@ async def test_http_error_returns_empty(monkeypatch):
     monkeypatch.setattr(httpx.AsyncClient, "get", mock_get)
 
     provider = INSPIREHEPSearchProvider()
-    papers = await provider.search("test")
-    assert papers == []
+    with pytest.raises(Exception, match=r"network error|connection refused|auth failed"):
+        await provider.search("test")
 
 
 def test_provider_metadata():

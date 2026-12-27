@@ -1071,9 +1071,9 @@ details[open] .advanced-options-summary::before { content: '▼ '; }
 .attachments-panel {
     margin-top: 16px;
     padding: 12px;
-    background: var(--surface, #1e1e1e);
+    background: var(--bg-card);
     border-radius: 8px;
-    border: 1px solid var(--border, #333);
+    border: 1px solid var(--border);
 }
 
 .attachments-heading {
@@ -1133,33 +1133,47 @@ details[open] .advanced-options-summary::before { content: '▼ '; }
     background: transparent;
 }
 
-.figure-card {
+/* The figures of an answer, in one row under it. */
+.answer-figures {
     display: flex;
-    flex-direction: column;
-    gap: 6px;
-    padding: 8px;
-    border: 1px solid #2a2a2a;
+    flex-shrink: 0;
+    gap: 12px;
+    overflow-x: auto;
+}
+
+.figure-card {
+    flex: 0 0 210px;
+    padding: 6px;
+    background: var(--bg-card);
+    border: 1px solid var(--border);
     border-radius: 6px;
 }
 
 .figure-card .figure-thumbnail {
-    max-width: 100%;
-    max-height: 240px;
-    display: block;
-    margin-bottom: 0.5rem;
-    border-radius: 4px;
-    border: 1px solid var(--border-color, #ddd);
+    width: 100%;
+    height: 120px;
+    background: #fff;
     object-fit: contain;
+    cursor: zoom-in;
+}
+
+.figure-card .figure-label,
+.figure-card .figure-caption {
+    overflow: hidden;
+    font-size: 12px;
 }
 
 .figure-card .figure-label {
     font-weight: 600;
-    font-size: 12px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .figure-card .figure-caption {
-    font-size: 11px;
-    color: #aaa;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    color: var(--text-muted);
 }
 
 /* ─────────────────────────────────────────────────────────────────────

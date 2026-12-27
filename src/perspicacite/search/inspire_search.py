@@ -52,7 +52,7 @@ class INSPIREHEPSearchProvider:
                 data = resp.json()
             except Exception as exc:
                 logger.warning("inspire_search_error", error=str(exc), query=query[:80])
-                return []
+                raise  # the aggregator reports it
 
         papers: list[Paper] = []
         for hit in (data.get("hits") or {}).get("hits") or []:

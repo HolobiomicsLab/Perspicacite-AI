@@ -380,19 +380,27 @@ def format_references_academic(papers: list[dict]) -> str:
     return "\n".join(ref_lines)
 
 
-def deduplicate_chunk_overlaps(
-    chunks: list[Any],
-    overlap_words: int = 200,
-) -> list[dict[str, Any]]:
-    """Remove overlapping text between consecutive chunks of the same paper.
+# Fewer common words, at the end of a chunk and the start of the next, can be chance.
+_FEWEST_SHARED_WORDS = 5
 
-    The chunker uses a sliding window where the last ``overlap_words`` of chunk N
-    are identical to the first ``overlap_words`` of chunk N+1.  This function
-    detects and trims that overlap.
+
+def _shared_words(before: list[str], after: list[str]) -> int:
+    """Count the words that end a chunk and start the next one."""
+    longest = min(len(before), len(after))
+    for size in range(longest, min(longest, _FEWEST_SHARED_WORDS) - 1, -1):
+        if before[-size:] == after[:size]:
+            return size
+    return 0
+
+
+def deduplicate_chunk_overlaps(chunks: list[Any]) -> list[dict[str, Any]]:
+    """Remove the text that consecutive chunks of a paper share.
+
+    The end of a chunk is repeated at the start of the next one, over the number of words
+    set when the paper was added. A last chunk that only repeats the one before is left out.
 
     Args:
         chunks: list of DocumentChunk objects sorted by (paper_id, chunk_index)
-        overlap_words: max overlap in words (default 200 = chunk_overlap default)
 
     Returns:
         list of dicts with keys: text, paper_id, chunk_index, metadata
@@ -415,23 +423,14 @@ def deduplicate_chunk_overlaps(
             text = chunk.text if hasattr(chunk, "text") else str(chunk)
             meta = chunk.metadata if hasattr(chunk, "metadata") else None
 
-            # Check overlap with previous chunk
-            if i > 0 and overlap_words > 0:
-                prev_text = paper_chunks[i - 1].text if hasattr(paper_chunks[i - 1], "text") else ""
-                prev_words = prev_text.split()
-                # Take the tail of previous chunk
-                tail = prev_words[-overlap_words:]
-                if tail:
-                    tail_str = " ".join(tail)
-                    # Check if this tail appears at the start of current text
-                    curr_words = text.split()
-                    for match_len in range(len(tail), 0, -1):
-                        candidate = " ".join(tail[:match_len])
-                        curr_prefix = " ".join(curr_words[:match_len])
-                        if candidate and candidate == curr_prefix:
-                            # Trim the overlap from current chunk
-                            text = " ".join(curr_words[match_len:])
-                            break
+            if i > 0:
+                before = getattr(paper_chunks[i - 1], "text", "").split()
+                words = text.split()
+                shared = _shared_words(before, words) if words else 0
+                if shared and shared == len(words):
+                    continue
+                if shared:
+                    text = " ".join(words[shared:])
 
             results.append({
                 "text": text,

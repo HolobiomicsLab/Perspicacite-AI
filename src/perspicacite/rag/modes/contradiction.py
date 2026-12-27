@@ -36,6 +36,7 @@ from perspicacite.rag.telemetry import emit_phase
 from perspicacite.rag.multimodal import wrap_messages_for_chunks
 from perspicacite.rag.paper_metadata_codec import decode_paper_metadata_json
 from perspicacite.rag.web_search import describe_search_warning
+from perspicacite.retrieval.hybrid import vector_weight_of
 
 logger = get_logger("perspicacite.rag.modes.contradiction")
 
@@ -66,7 +67,10 @@ class ContradictionRAGMode(BaseRAGMode):
         """Retrieve chunks from the KB (or multiple KBs), returning raw dicts from search()."""
         dkb = self._build_kb_retriever(request, vector_store, embedding_provider)
         results = await dkb.search(
-            request.query, top_k=RETRIEVAL_TOP_K, max_per_paper=EXCERPTS_PER_PAPER
+            request.query,
+            top_k=RETRIEVAL_TOP_K,
+            max_per_paper=EXCERPTS_PER_PAPER,
+            vector_weight=vector_weight_of(request, self.config.rag_modes.contradiction.use_hybrid),
         )
         if getattr(request, "recency_weight", None):
             from perspicacite.retrieval.recency import apply_recency_weighting

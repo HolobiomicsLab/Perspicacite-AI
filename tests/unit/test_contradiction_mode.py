@@ -358,7 +358,11 @@ async def test_retrieval_asks_for_more_than_one_passage_of_a_paper(monkeypatch):
     monkeypatch.setattr(mode, "_build_kb_retriever", lambda *a: _Kb())
     await mode._retrieve(RAGRequest(query="q", kb_name="kb", mode=RAGMode.CONTRADICTION), None, None)
 
-    assert asked == {"top_k": 25, "max_per_paper": contradiction.EXCERPTS_PER_PAPER}
+    assert asked == {
+        "top_k": 25,
+        "max_per_paper": contradiction.EXCERPTS_PER_PAPER,
+        "vector_weight": 0.5,
+    }
 
 
 @pytest.mark.asyncio

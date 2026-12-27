@@ -28,6 +28,7 @@ from perspicacite.pipeline.asb.collection_parser import (
 from perspicacite.pipeline.asb.run_ingest import (
     _ingest_backing_paper_dois,
     _make_or_get_kb,
+    _save_counts,
 )
 
 logger = logging.getLogger(__name__)
@@ -95,6 +96,8 @@ async def ingest_asb_skill_collection(
                     "collection_skill_doi_ingest_failed",
                     extra={"slug": skill.slug, "error": str(e)},
                 )
+
+    await _save_counts([kb_name], app_state)
 
     # Write kb_metadata/ side-files
     kb_metadata_written = _write_kb_metadata(collection_dir, collection)
