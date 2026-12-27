@@ -245,3 +245,13 @@ def test_a_daemon_that_stops_is_explained_by_its_error(tmp_path):
     assert _why_it_stopped(log) == "killed"
     log.write_text("ValidationError: 1 error\nserver.port\n\nERROR:    Application startup failed.\n")
     assert _why_it_stopped(log) == "ValidationError: 1 error server.port"
+
+
+def test_the_reason_shows_no_part_of_a_key(tmp_path, monkeypatch):
+    from perspicacite.bridge import _why_it_stopped
+
+    monkeypatch.setenv("OPENAI_API_KEY", "quartz-violin-meadow-lantern")
+    log = tmp_path / "serve.log"
+    log.write_text("ValueError: refused quartz-violin-meadow-lantern\n")
+    for limit in range(20, 60):  # wherever the text is cut
+        assert "quartz" not in _why_it_stopped(log, limit)

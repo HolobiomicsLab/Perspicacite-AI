@@ -6,7 +6,7 @@ import logging
 import pytest
 from click.testing import CliRunner
 
-from perspicacite.config.schema import Config
+from perspicacite.config.schema import Config, LLMProviderConfig
 from perspicacite.llm.errors import no_model_to_answer
 from perspicacite.mcp import server as mcp_server
 from perspicacite.web import state as web_state
@@ -42,8 +42,10 @@ def test_free_models_stand_in_when_they_have_their_own_key(without_key, monkeypa
     assert no_model_to_answer(without_key) is None
 
 
-def test_a_provider_that_runs_as_a_command_needs_no_key(without_key):
-    without_key.llm.providers["deepseek"].executable = "my-agent"
+@pytest.mark.parametrize("name", ["deepseek", "DeepSeek"])
+def test_a_provider_that_runs_as_a_command_needs_no_key(without_key, name):
+    without_key.llm.default_provider = name
+    without_key.llm.providers = {name: LLMProviderConfig(executable="my-agent")}
     assert no_model_to_answer(without_key) is None
 
 

@@ -125,9 +125,10 @@ def _why_it_stopped(path: Path, limit: int = 500) -> str:
     if not written:
         return ""
     errors = [number for number, line in enumerate(written) if _ERROR_LINE.match(line)]
-    if errors and _STARTUP_FAILED in written[-1]:
-        return " ".join(written[errors[-1] : -1])[:limit]
-    return written[-1][:limit]
+    failed_at_start = errors and _STARTUP_FAILED in written[-1]
+    reason = " ".join(written[errors[-1] : -1]) if failed_at_start else written[-1]
+    # Masked before it is cut: the start of a key would not be recognised.
+    return redact(reason)[:limit]
 
 
 @contextlib.contextmanager
@@ -167,7 +168,7 @@ def ensure_daemon(
                 )
             if proc is not None and proc.poll() is not None:
                 log_path = data_home() / "logs" / LOG_NAME
-                last = redact(_why_it_stopped(log_path))
+                last = _why_it_stopped(log_path)
                 raise DaemonUnavailableError(
                     f"perspicacite serve exited with code {proc.returncode}"
                     + (f": {last}" if last else "")

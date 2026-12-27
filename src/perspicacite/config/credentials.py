@@ -400,8 +400,9 @@ def missing_llm_key(config: Any = None) -> str | None:
     llm = getattr(config, "llm", None)
     if llm is None:
         return None
-    provider = (llm.default_provider or "anthropic").lower()
-    name = LLM_PROVIDER_CREDENTIALS.get(provider)
+    provider = llm.default_provider or "anthropic"
+    name = LLM_PROVIDER_CREDENTIALS.get(provider.lower())
+    # The client looks for these settings under the name as it is written.
     settings = (getattr(llm, "providers", None) or {}).get(provider)
     if name is None or getattr(settings, "executable", None) or get_credential(name, config):
         return None
