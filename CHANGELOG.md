@@ -25,6 +25,8 @@ spending limit included.
   calls a language model for each addition. Check both in your `config.yml`.
 - The scores of passages change scale, and screening by words drops papers at its default threshold.
   Adjust a threshold that you had chosen.
+- The first search in a knowledge base after each start is slower, because its words are read then:
+  about 0.4 s for 1,000 chunks, more when they are long. The next searches are not.
 
 ### Added
 
