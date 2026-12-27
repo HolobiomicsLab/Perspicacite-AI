@@ -190,24 +190,27 @@ fan across several knowledge bases (they must share an embedding model).
 
 # 6.1 Embedding-aware retrieval tuning (advanced)
 
-The optimal retrieval recipe depends on the **strength of the KB's embedding
-model** — read it from `list_knowledge_bases` → `embedding_model` /
-`retrieval_hint`. Per-request knobs let you adapt without reconfiguring the
-server:
+A KB search ranks by words and by meaning together, whatever the embedding
+model: leave `use_hybrid` alone. The reranker depends on the **strength of the
+KB's embedding model** — read it from `list_knowledge_bases` →
+`embedding_model` / `retrieval_hint`. Per-request knobs let you adapt without
+reconfiguring the server:
 
 | KB embedding | `use_hybrid` | `use_reranker` | Why |
 |--------------|--------------|----------------|-----|
-| Weak/local (`all-MiniLM-L6-v2`, base BGE, SPECTER2, PubMedBERT) | leave default (on) | leave default (on) | BM25 hybrid (+~3pp) and cross-encoder rerank (+~10pp on SciFact) add signal the bi-encoder lacks. |
-| Strong instruction-tuned (`Qwen3-Embedding`, `codestral-embed`, `text-embedding-3-large`, `gemini-embedding`) | **`False`** | **`False`** | The embedder already produces a near-perfect top-k; BM25 blending and a general cross-encoder *demote* correct hits (measured: −1 to −5pp). |
+| Weak/local (`all-MiniLM-L6-v2`, base BGE, SPECTER2, PubMedBERT) | leave default (on) | leave default (on) | The words find papers that the vectors miss, and the cross-encoder rerank adds ~10pp on SciFact. |
+| Strong instruction-tuned (`Qwen3-Embedding`, `codestral-embed`, `text-embedding-3-large`, `gemini-embedding`) | leave default (on) | **`False`** | A general cross-encoder *demotes* correct hits (measured: −1 to −5pp). The words do not: on 216 questions about 525 papers with `text-embedding-3-large`, the right paper comes first for 91 % of them, against 71 % by meaning alone. Not measured with the other models of this row. |
 
 Rule of thumb: **`retrieval_hint.recommended_hybrid` → `use_hybrid`** and
 **`retrieval_hint.recommended_reranker` → `use_reranker`**. Both default to
 `None` (= the server's configured behaviour), so omit them unless you're
-overriding.
+overriding. A server older than 2.3.0 had another rule for the words, and does
+not recommend them for a strong embedder: follow its hint.
 
-Finer control: `bm25_weight` / `vector_weight` set the hybrid blend explicitly
-(e.g. `vector_weight=1.0, bm25_weight=0.0` = pure vector). For a strong embedder,
-a *light* BM25 touch (≤0.25) is at best neutral; the balanced 0.5 default hurts.
+Finer control: `bm25_weight` / `vector_weight` set the blend explicitly
+(`vector_weight=1.0, bm25_weight=0.0` = meaning only). The default is equal
+halves; in `generate_report(mode="advanced")` the server's LLM chooses them for
+each question.
 
 **KB-compatibility constraint:** the embedding model is fixed at ingest time —
 you cannot embed a query with a different model than the KB was built with
@@ -273,7 +276,7 @@ ranking — the precision multiplier that makes large skill libraries scale. Pas
 | Zero results, no error | Empty KB (ingestion failed) **or** embedding mismatch | Re-check `add_dois_to_kb` `added>=1`; confirm you queried the KB with its own embedding (single-KB path or same-embedding `kb_names`). |
 | Zero results on multi-KB | Mixed embeddings in `kb_names` | `list_knowledge_bases` → group by `embedding_model`; query compatible groups separately. |
 | Author search returns topic papers | `optimize_query` dropped the surname | Set `optimize_query=False` or filter by ORCID/OpenAlex id (§2). |
-| Strong-embedder KB recall feels off after a rerank | Cross-encoder demoting good hits | Set `use_reranker=False` (and `use_hybrid=False`) for that call (§6.1). |
+| Strong-embedder KB recall feels off after a rerank | Cross-encoder demoting good hits | Set `use_reranker=False` for that call (§6.1). |
 | `extract_*_from_passages` errors instantly | `passages` was stringified/restructured | Pass `result["passages"]` verbatim (§4). |
 | `agentic` / `deep_research` return ERR for every claim | `llm_cache.db` is a 0-byte file | Recreate the `llm_cache` table (see Perspicacité CLAUDE.md Gotcha 5). |
 | A tool answers `llm_failed: true`; on an older server `report` is an error text or empty, an extraction returns `[]`, LLM screening scores everything 0.0 | The server's LLM is unavailable (no credit, bad key, provider outage) | Keep the search tools and do the reasoning yourself (§10). |
@@ -281,10 +284,9 @@ ranking — the precision multiplier that makes large skill libraries scale. Pas
 | Very high latency | Large `max_papers_to_download`, or a server that still runs `deep_research` | Prefer `advanced`; cap `max_papers_to_download`; set `max_total_seconds`. |
 | Low recall from some papers | They're abstract-only (one chunk) | Expected; full-text papers dominate ranked results (§5). |
 
-To localise a retrieval miss: try the same query in `basic` (pure vector) vs
-`advanced` (hybrid+expansion). If `basic` finds it but `advanced` doesn't, a
-high BM25 weight is likely demoting it — set `use_hybrid=False` or lower
-`bm25_weight`.
+To localise a retrieval miss: run `search_fused_passages` as it is, then with
+`use_hybrid=False` (meaning only). If only the second finds the passage, words of
+the question pull other papers up: rephrase it, or lower `bm25_weight`.
 
 # 10. Search with Perspicacité, write the answer yourself
 
