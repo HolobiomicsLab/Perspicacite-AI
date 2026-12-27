@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from perspicacite.config.schema import KnowledgeBaseConfig
 from perspicacite.pipeline.download.unified import retrieve_paper_content
 
 
@@ -125,7 +126,7 @@ def _app_state(tmp_path: Path, ingest_mode: str = "abstract_only") -> SimpleName
     return SimpleNamespace(
         config=SimpleNamespace(
             pdf_download=None,
-            knowledge_base=SimpleNamespace(
+            knowledge_base=KnowledgeBaseConfig(
                 checkpoint_dir=tmp_path / "ckpt",
                 log_dir=tmp_path / "logs",
                 ingest_mode=ingest_mode,
@@ -133,7 +134,7 @@ def _app_state(tmp_path: Path, ingest_mode: str = "abstract_only") -> SimpleName
         ),
         session_store=MagicMock(
             get_kb_metadata=AsyncMock(return_value=SimpleNamespace(
-                paper_count=0, chunk_count=0,
+                collection_name="kb", paper_count=0, chunk_count=0,
             )),
             save_kb_metadata=AsyncMock(),
         ),

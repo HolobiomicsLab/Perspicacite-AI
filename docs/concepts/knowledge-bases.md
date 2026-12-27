@@ -98,14 +98,16 @@ curl http://127.0.0.1:8000/api/kb/my-kb/stats
 
 | Strategy | Config value | Description |
 |----------|-------------|-------------|
-| Token | `token` | Fixed-size token chunks (default, `chunk_size: 1000`, `chunk_overlap: 200`) |
-| Semantic | `semantic` | Splits at sentence/paragraph boundaries |
-| Agentic | `agentic` | AI-driven chunking, highest quality but expensive |
+| Token | `token` | Chunks of the same number of words (default, `chunk_size: 1000`, `chunk_overlap: 200`) |
+| Semantic | `semantic` | Cuts between sentences, where the subject changes according to a small local model |
+| Agentic | `agentic` | Kept for older configurations. No language model is asked: papers are cut by size |
 
 Heading-aware chunking for Markdown files and language-aware chunking for code files
 are enabled by default (`markdown_heading_aware: true`, `code_language_aware: true`).
 
-Set per-KB chunking in `config.yml` under `knowledge_base:`.
+Set them in `config.yml` under `knowledge_base:`. They apply to every paper added from then on, whatever
+its source, and leave the stored chunks as they are. Whatever this size, a report reads short pieces of the
+papers that it selects.
 
 ---
 
@@ -121,7 +123,9 @@ retrieval recall at the cost of additional compute:
 | `summary` | 1 per paper | LLM-generated 50-100 word paper summary, cached and applied to all chunks. |
 | `chunk` | 1 per chunk | Anthropic-style: one LLM call per chunk, most expensive, ~30-40% recall lift. |
 
-Configure with `knowledge_base.contextual_retrieval_tier` in `config.yml`.
+Configure with `knowledge_base.contextual_retrieval_tier` in `config.yml`. The setting applies to the papers
+added from then on, by DOI, BibTeX, Zotero, a search or their text. Local files, code and capsules keep the
+structural prefix.
 
 ---
 

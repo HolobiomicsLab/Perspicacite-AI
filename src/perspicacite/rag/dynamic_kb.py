@@ -71,6 +71,9 @@ class DynamicKnowledgeBase:
         self.collection_name = f"{self.config.collection_prefix}{self.session_id}"
         self._initialized = False
         self._paper_ids: set[str] = set()
+        # The ``knowledge_base`` settings and the model that put context before a chunk.
+        self.context_settings: Any = None
+        self.llm_client: Any = None
 
     async def initialize(self) -> None:
         """Create the session collection."""
@@ -270,14 +273,12 @@ DOI: {paper.doi or 'Unknown'}"""
         # Stored chunk.text is never modified — only the embedding sees
         # the prefix.
         per_chunk_context: list[str] | None = None
-        kb_cfg = getattr(self.config, "_kb_config", None) or getattr(self.config, "kb_config", None)
-        if kb_cfg is None:
-            kb_cfg = self.config
+        kb_cfg = self.context_settings
         tier = getattr(kb_cfg, "contextual_retrieval_tier", "none")
         # Legacy shorthand: contextual_retrieval=True ⇒ tier="chunk"
         if getattr(kb_cfg, "contextual_retrieval", False) and tier == "none":
             tier = "chunk"
-        llm_client = getattr(self, "llm_client", None)
+        llm_client = self.llm_client
         doc_text = paper.full_text or paper.abstract or ""
 
         if tier == "abstract" and doc_text:
@@ -524,9 +525,7 @@ DOI: {paper.doi or 'Unknown'}"""
         # Remove chunk overlaps
         from perspicacite.rag.utils import deduplicate_chunk_overlaps
 
-        deduped = deduplicate_chunk_overlaps(
-            all_chunks, overlap_words=self.config.chunk_overlap
-        )
+        deduped = deduplicate_chunk_overlaps(all_chunks)
 
         # Group by paper_id and build result
         from collections import OrderedDict
@@ -586,6 +585,32 @@ DOI: {paper.doi or 'Unknown'}"""
     async def __aexit__(self, exc_type, exc_val, exc_tb):
         """Async context manager exit."""
         await self.cleanup()
+
+
+def open_for_adding(
+    vector_store: Any,
+    embedding_service: Any,
+    collection_name: str,
+    config: Any = None,
+    llm_client: Any = None,
+) -> DynamicKnowledgeBase:
+    """Open an existing collection to add papers, with the settings of ``config.yml``.
+
+    ``knowledge_base`` says how papers are cut and what context goes before each chunk.
+    ``llm_client`` serves the settings that ask a model.
+    """
+    settings = getattr(config, "knowledge_base", None)
+    cut = KnowledgeBaseConfig()
+    if settings is not None:
+        cut.chunk_size = settings.chunk_size
+        cut.chunk_overlap = settings.chunk_overlap
+        cut.chunking_method = settings.chunking_method
+    kb = DynamicKnowledgeBase(vector_store, embedding_service, config=cut)
+    kb.collection_name = collection_name
+    kb._initialized = True
+    kb.context_settings = settings
+    kb.llm_client = llm_client
+    return kb
 
 
 def stamp_embedding_models_on_chunks(

@@ -56,7 +56,7 @@ from perspicacite.pipeline.github.fetcher import (
     parse_repo_url,
 )
 from perspicacite.pipeline.search_to_kb import ingest_dois_into_kb
-from perspicacite.rag.dynamic_kb import DynamicKnowledgeBase
+from perspicacite.rag.dynamic_kb import open_for_adding
 
 __all__ = [
     "IngestSummary",
@@ -581,9 +581,7 @@ async def _ingest_code_papers_symbolwise(
         added += len(code_chunks)
 
     if rest:
-        dkb = DynamicKnowledgeBase(vector_store, embedding_service)
-        dkb.collection_name = collection_name
-        dkb._initialized = True
+        dkb = open_for_adding(vector_store, embedding_service, collection_name, config)
         added += await dkb.add_papers(rest, include_full_text=True)
     return added
 

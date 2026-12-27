@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from perspicacite.config.schema import KnowledgeBaseConfig
 from perspicacite.pipeline.github_kb import (
     IngestSummary,
     ingest_skill_bundle,
@@ -59,7 +60,7 @@ def _make_bundle(tmp_path: Path, name: str = "test-bundle") -> Path:
 
 def _mock_config(tmp_path: Path):
     return SimpleNamespace(
-        knowledge_base=SimpleNamespace(
+        knowledge_base=KnowledgeBaseConfig(
             log_dir=tmp_path / "logs",
             chunk_size=500,
             chunk_overlap=50,
