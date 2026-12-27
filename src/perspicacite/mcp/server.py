@@ -7390,7 +7390,7 @@ async def extract_claims_from_passages(
     try:
         from perspicacite.pipeline.claims import extract_claims, validate_claims
     except ImportError:
-        return _json_error("indicium is not installed; it is a private, maintainer-only package")
+        return _json_error("indicium is not installed: uv pip install indicium-standard indicium-adapters")
 
     # Resolve domain adapter(s) — compose if multiple (best-effort; skip if not installed)
     adapter = None
@@ -7474,7 +7474,7 @@ def _claim_graph_tool(tool: Callable[..., Awaitable[str]]) -> Callable[..., Awai
     async def answer(*args: Any, **kwargs: Any) -> str:
         if importlib.util.find_spec("indicium") is None:
             return _json_error(
-                "indicium is not installed; it is a private, maintainer-only package"
+                "indicium is not installed: uv pip install indicium-standard indicium-adapters"
             )
         try:
             return await tool(*args, **kwargs)
