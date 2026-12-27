@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A table written in Markdown is stored with a mark after each row, as those of XML articles. The
+  line breaks are lost in a knowledge base, so a part of a long table was read without its caption
+  and its column headings. This serves the papers and files added from then on.
+
 ## [2.2.0] - 2026-12-26
 
 The question modes and the passage tools read what answers the question, wherever it stands in a

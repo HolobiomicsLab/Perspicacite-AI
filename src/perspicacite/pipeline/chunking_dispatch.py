@@ -23,6 +23,7 @@ from langchain_text_splitters import Language, RecursiveCharacterTextSplitter
 from perspicacite.models.documents import ChunkMetadata, DocumentChunk
 from perspicacite.models.kb import ChunkConfig
 from perspicacite.models.papers import Paper
+from perspicacite.pipeline.markdown_tables import mark_table_rows
 
 _EXT_TO_LANG: dict[str, str] = {
     ".py": "python",
@@ -249,6 +250,8 @@ async def chunk_document(
                                                     (falls back to splitter on None)
     - everything else → ``chunk_text``
     """
+    if content_type in ("markdown", "text"):
+        text = mark_table_rows(text)
     if content_type == "markdown" and getattr(config, "markdown_heading_aware", True):
         return _chunk_markdown(text, paper, config)
 

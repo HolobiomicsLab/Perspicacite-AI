@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 from perspicacite.llm.embeddings import EmbeddingFailedError
 from perspicacite.logging import get_logger
+from perspicacite.pipeline.markdown_tables import mark_table_rows
 from perspicacite.rag.paper_metadata_codec import decode_paper_metadata_json
 from perspicacite.rag.query_scope import (
     NAMED_PAPER_SCORE,
@@ -237,11 +238,12 @@ DOI: {paper.doi or 'Unknown'}"""
                 method=self.config.chunking_method,
             )
 
+            full_text = mark_table_rows(paper.full_text)
             # Advanced methods are async; token is sync
             if isinstance(chunker, SimpleChunker):
-                text_chunks = chunker.chunk_text(paper.full_text)
+                text_chunks = chunker.chunk_text(full_text)
             else:
-                text_chunks = await chunker.chunk_text_async(paper.full_text)
+                text_chunks = await chunker.chunk_text_async(full_text)
 
             for i, chunk_text in enumerate(text_chunks):
                 chunks.append(DocumentChunk(
