@@ -73,8 +73,8 @@ knowledge_base:
   embedding_model: {DEFAULT_LOCAL_EMBEDDING_MODEL}
 
 llm:
-  # The model that writes answers. The server starts only with the key of this
-  # provider, here DEEPSEEK_API_KEY.
+  # The model that writes answers. Reports and the web chat need the key of this
+  # provider, here DEEPSEEK_API_KEY; the search tools work without it.
   default_provider: deepseek
   default_model: deepseek-chat
 

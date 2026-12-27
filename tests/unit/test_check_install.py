@@ -70,10 +70,10 @@ def test_shell_wins_over_dotenv(check_install, tmp_path, monkeypatch):
     assert rows["chat"] == ("OK", "anthropic: ANTHROPIC_API_KEY via shell")
 
 
-def test_missing_keys_fail_and_name_the_new_fields(check_install, tmp_path):
+def test_missing_keys_warn_and_name_the_new_fields(check_install, tmp_path):
     _write_config(tmp_path, "llm:\n  default_provider: deepseek\n")
     rows = _rows(check_install)
-    assert rows["chat"][0] == "FAIL"
+    assert rows["chat"][0] == "WARN"
     assert "keys.deepseek" in rows["chat"][1] and "DEEPSEEK_API_KEY" in rows["chat"][1]
     assert rows["embed"][0] == "WARN"
     assert rows["contact"][0] == "WARN"

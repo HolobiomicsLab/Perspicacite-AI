@@ -203,7 +203,7 @@ def test_every_registered_command_is_data_home_aware():
     assert all(isinstance(c, _DataHomeCommand) for c in leaves(cli))
 
 
-def test_init_names_the_key_that_the_server_needs(home):
+def test_init_names_the_key_that_reports_need(home):
     from click.testing import CliRunner
 
     from perspicacite.cli import cli

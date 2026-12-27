@@ -32,7 +32,8 @@ Codex, Cursor, VS Code and other agent harnesses call directly.
 
 ## Install
 
-Requirements: Python 3.12+, [uv](https://docs.astral.sh/uv/), one LLM provider key.
+Requirements: Python 3.12+, [uv](https://docs.astral.sh/uv/) and, for reports and the web chat, one
+LLM provider key. The search tools need no key.
 
 ```bash
 git clone https://github.com/HolobiomicsLab/Perspicacite-AI.git

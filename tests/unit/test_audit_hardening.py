@@ -20,6 +20,8 @@ def test_suggested_action_missing_key_does_not_say_wait_for_quota():
     assert "quota" not in msg.lower()
     assert "api key" in msg.lower()
     assert "missing or invalid" in msg.lower()
+    assert "ANTHROPIC_API_KEY" in msg
+    assert "the key of this provider" in suggested_action("home", hint="missing_or_invalid_key")
 
 
 def test_suggested_action_quota_keeps_wait_wording():

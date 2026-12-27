@@ -9,11 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The server starts without the key of a language model, and its log says which key is missing. The
+  search and passage tools work. Reports, the web chat and `query` answer at once with the name of
+  the key, which `get_server_info` gives in `llm.missing_key`.
+  `PERSPICACITE_ALLOW_MISSING_LLM_KEYS`, which skipped the refusal to start, is no longer read.
+
 ### Fixed
 
-- `perspicacite init` says that the server needs the key of a language model, and writes the
-  provider and model in `config.yml`. When the server does not start, `perspicacite mcp` gives the
-  error itself, as a missing key, instead of "Application startup failed".
+- `perspicacite init` says which key the reports and the web chat need, and writes the provider and
+  model in `config.yml`. When the server does not start, `perspicacite mcp` gives the error itself
+  instead of "Application startup failed".
 - A key that DeepSeek or OpenAI refuses is reported as missing or invalid. The message said that the
   quota was exhausted and advised to wait.
 

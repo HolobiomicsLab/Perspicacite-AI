@@ -36,6 +36,7 @@ from typing import Any
 
 from perspicacite.config.paths import guard_session_db_path
 from perspicacite.integrations.retraction_watch import flag_results, import_report
+from perspicacite.llm.errors import no_model_to_answer
 from perspicacite.logging import get_logger
 from perspicacite.pipeline.asb.response import build_asb_response_metadata
 from perspicacite.pipeline.asb.run_ingest import ingest_asb_run as ingest_asb_run_pipeline
@@ -2393,6 +2394,8 @@ async def generate_report(
             next_step="Carry out the research yourself: follow the recipe below.",
             recipe=harness_research.recipe(),
         )
+    if refusal := no_model_to_answer(state.config):
+        return _json_error(refusal, llm_failed=True)
 
     import uuid as _uuid
 
@@ -7948,12 +7951,14 @@ async def get_server_info() -> str:
         JSON {"success": True, "version", "data_home", "config_file",
         "working_directory", "serving_from_data_home", "embedding_model",
         "kb_count", "auth_token_configured", "credentials": [{"name", "source"}],
-        "llm": {"provider", "model", "last_call"}, "initialized"}.
+        "llm": {"provider", "model", "missing_key", "last_call"}, "initialized"}.
+        ``missing_key`` names the variable to set when the language model has no key: the
+        search tools work without it, the tools that ask the model fail. Null otherwise.
     """
     import os
 
     from perspicacite import __version__
-    from perspicacite.config.credentials import credential_status
+    from perspicacite.config.credentials import credential_status, env_names, missing_llm_key
     from perspicacite.config.home import data_home, is_home_config
     from perspicacite.config.loader import resolve_config_path
     from perspicacite.web.auth import resolve_token
@@ -7973,6 +7978,7 @@ async def get_server_info() -> str:
             for row in credential_status(config)
             if row["source"] != "unset"
         ]
+    missing_key = missing_llm_key(config) if config is not None else None
     return _json_ok(
         {
             "version": __version__,
@@ -7989,6 +7995,7 @@ async def get_server_info() -> str:
             "llm": {
                 "provider": config.llm.default_provider if config is not None else None,
                 "model": config.llm.default_model if config is not None else None,
+                "missing_key": " or ".join(env_names(missing_key)) if missing_key else None,
                 "last_call": getattr(mcp_state.llm_client, "last_call", None),
             },
             "initialized": mcp_state.initialized,

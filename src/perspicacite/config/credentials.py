@@ -390,6 +390,20 @@ def get_credential(name: str, config: Any = None) -> str | None:
     return value
 
 
+def missing_llm_key(config: Any = None) -> str | None:
+    """Return the registry name of the key that ``llm.default_provider`` lacks.
+
+    None when the key is set, and for a provider that takes none here (an agent
+    CLI, Ollama).
+    """
+    config = _resolve_config(config)
+    llm = getattr(config, "llm", None)
+    if llm is None:
+        return None
+    name = LLM_PROVIDER_CREDENTIALS.get((llm.default_provider or "anthropic").lower())
+    return name if name and not get_credential(name, config) else None
+
+
 def contact_email(config: Any = None) -> str | None:
     """The contact e-mail for polite pools, resolved like any credential.
 

@@ -91,8 +91,8 @@ def test_daemon_that_exits_points_at_its_log(home):
 def test_exit_reason_comes_from_the_log(home):
     log = home / "logs" / "serve.log"
     log.parent.mkdir(parents=True)
-    log.write_text("Traceback ...\nRuntimeError: LLM preflight failed: key not set\n\n")
-    with pytest.raises(DaemonUnavailableError, match="LLM preflight failed"):
+    log.write_text("Traceback ...\nValueError: embedding model not found\n\n")
+    with pytest.raises(DaemonUnavailableError, match="embedding model not found"):
         ensure_daemon(
             _config(), None, poll_s=0, probe_fn=lambda u: "down", spawn_fn=lambda f: FakeProc(1)
         )
@@ -234,11 +234,11 @@ def test_a_daemon_that_stops_is_explained_by_its_error(tmp_path):
     log.write_text(
         "KeyError: 'an older one'\n"
         "Traceback (most recent call last):\n"
-        "    raise RuntimeError(\n"
-        "RuntimeError: LLM preflight failed: DEEPSEEK_API_KEY is not set\n\n"
+        "    raise ValueError(\n"
+        "ValueError: embedding model not found\n\n"
         "ERROR:    Application startup failed. Exiting.\n"
     )
-    assert _why_it_stopped(log) == "RuntimeError: LLM preflight failed: DEEPSEEK_API_KEY is not set"
+    assert _why_it_stopped(log) == "ValueError: embedding model not found"
     with log.open("a") as later:  # the log keeps the earlier starts
         later.write("INFO: starting\nkilled\n")
     assert _why_it_stopped(log) == "killed"

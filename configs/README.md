@@ -18,8 +18,8 @@ uv run perspicacite -c configs/embedders/openai_large.yml serve
 ## Keys
 
 No preset holds a key. Put keys in `.env` (copy `.env.example`) or in the shell; the
-environment wins over any `keys:` block. The startup preflight needs the key of the
-preset's `llm.default_provider`:
+environment wins over any `keys:` block. Reports and the web chat need the key of the
+preset's `llm.default_provider`; the search tools work without it:
 
 - most `embedders/` presets use `default_provider: "openrouter"`, so they need
   `OPENROUTER_API_KEY`, plus `OPENAI_API_KEY` for the `text-embedding-3-*` embedders

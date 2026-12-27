@@ -138,7 +138,8 @@ def _report_state() -> Any:
                 "default_model": "vendor/model",
                 "cache_enabled": False,
                 "providers": {"openrouter": {"timeout": 30, "max_retries": 1}},
-            }
+            },
+            keys={"openrouter": "test-llm-key"},
         ),
         llm_client=SimpleNamespace(last_call=None),
         embedding_provider=MagicMock(),

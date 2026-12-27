@@ -35,9 +35,8 @@ def _clean_env(monkeypatch):
         for var in spec.env:
             monkeypatch.setenv(var, "")
             monkeypatch.delenv(var)
-    for var in ("PERSPICACITE_ALLOW_MISSING_LLM_KEYS", "PERSPICACITE_CONFIG"):
-        monkeypatch.setenv(var, "")
-        monkeypatch.delenv(var)
+    monkeypatch.setenv("PERSPICACITE_CONFIG", "")
+    monkeypatch.delenv("PERSPICACITE_CONFIG")
     monkeypatch.setattr(cred, "_legacy_paths_logged", set())
     cred.set_active_config(None)
 
@@ -442,12 +441,11 @@ def _llm_config(provider: str) -> Config:
     return cfg
 
 
-def test_preflight_accepts_key_held_in_config_keys():
-    from perspicacite.web.state import _preflight_llm_keys
-
+def test_a_key_held_in_config_keys_is_found():
     cfg = _llm_config("anthropic")
+    assert cred.missing_llm_key(cfg) == "anthropic"
     cfg.keys.anthropic = "test-anthropic-key"
-    _preflight_llm_keys(cfg)  # must not raise
+    assert cred.missing_llm_key(cfg) is None
 
 
 @pytest.mark.parametrize(
@@ -459,25 +457,25 @@ def test_preflight_accepts_key_held_in_config_keys():
         ("minimax", "MINIMAX_API_KEY"),
     ],
 )
-def test_preflight_accepts_registry_aliases(monkeypatch, provider, env_var):
-    from perspicacite.web.state import _preflight_llm_keys
-
+def test_a_key_held_in_an_alias_is_found(monkeypatch, provider, env_var):
+    assert cred.missing_llm_key(_llm_config(provider)) is not None
     monkeypatch.setenv(env_var, "test-llm-key")
-    _preflight_llm_keys(_llm_config(provider))
+    assert cred.missing_llm_key(_llm_config(provider)) is None
 
 
-def test_preflight_error_names_env_and_keys_field_without_value():
-    from perspicacite.web.state import _preflight_llm_keys
-
-    with pytest.raises(RuntimeError) as exc:
-        _preflight_llm_keys(_llm_config("gemini"))
-    msg = str(exc.value)
-    assert "GEMINI_API_KEY" in msg
-    assert "GOOGLE_API_KEY" in msg
-    assert "keys.gemini" in msg
+@pytest.mark.parametrize("provider", ["ollama", "claude_cli", "a-name-of-ones-own"])
+def test_a_provider_without_registry_key_misses_none(provider):
+    assert cred.missing_llm_key(_llm_config(provider)) is None
 
 
-def test_preflight_and_providers_share_one_map():
+def test_the_message_names_the_variables_of_the_provider():
+    from perspicacite.llm.errors import no_model_to_answer
+
+    said = no_model_to_answer(_llm_config("google"))
+    assert "'google': GEMINI_API_KEY or GOOGLE_API_KEY is not set" in said
+
+
+def test_the_check_and_the_providers_share_one_map():
     from perspicacite.llm.providers import PROVIDER_REGISTRY
 
     for provider, info in PROVIDER_REGISTRY.items():
