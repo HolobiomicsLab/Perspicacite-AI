@@ -71,7 +71,7 @@ slugs there if you use a model not in the list (it defaults to 1536 otherwise).
 
 Perspicacité's cross-encoder reranker runs on **web-search results** (the
 `resolve_papers` enrich→rerank pipeline) and on **agentic relevance scoring** — it
-does **not** rerank KB vector retrieval (KB retrieval is pure two-pass vector). The
+does **not** rerank a search in a KB, which ranks by words and vectors (section 4). The
 new `rag_modes.reranker_enabled` flag (default `True`) is the master switch; setting
 it `False` (or leaving `reranker_model` empty) disables reranking everywhere and
 skips the boot-time model prewarm.

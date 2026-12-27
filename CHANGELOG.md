@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The `perspicacite-mcp` skill told agents to leave the words of the question out (`use_hybrid=False`)
+  in the knowledge bases made with a large embedding model. Since 2.3.0 this loses what the search by
+  words brings: the right paper first for 71 % of 216 questions instead of 91 %. The skill now says to
+  keep them.
+
 ## [2.3.0] - 2026-12-27
 
 A search in a knowledge base finds the right paper more often, because it also uses the words of the
