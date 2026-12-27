@@ -33,7 +33,7 @@ Check:
 
 ```bash
 uv run perspicacite version
-# Perspicacité v2.2.0
+# Perspicacité v2.3.0
 ```
 
 ### Optional extras
@@ -152,7 +152,7 @@ uv run perspicacite -c config.yml serve
 A clean start prints:
 
 ```text
-🚀 Starting Perspicacité v2.2.0
+🚀 Starting Perspicacité v2.3.0
    Server: http://127.0.0.1:8000
    MCP: http://127.0.0.1:8000
 ```
