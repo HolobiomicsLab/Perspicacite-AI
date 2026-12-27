@@ -327,12 +327,12 @@ says so in the envelope:
 
 | Call | What a failed LLM looks like |
 |------|------------------------------|
-| `generate_report`, any mode | `success: false`, `llm_failed: true`, `completion_reason: "llm_error"`, `error` starting with `LLM synthesis failed:`; `sources` still lists what retrieval found |
+| `generate_report`, any mode | `success: false`, `llm_failed: true`, `completion_reason: "llm_error"`, `error` starting with `LLM synthesis failed:`; `sources` still lists what retrieval found. Without a key, the `error` starts with `No key for the language model` and comes at once, without `sources` |
 | `extract_*_from_passages`, `screen_papers(method="llm")` | `success: false`, `llm_failed: true`; when only some batches failed, `success: true` with a `warnings` list |
 | LLM relevance scoring in `search_literature` / `web_search` | the papers are kept with `relevance_score: null`, and `warnings` says so |
 | `route_kbs(method="llm")` | `method_used: "bm25"` and a `warnings` entry |
 | `search_literature` | still returns papers; `query_optimization.fallback_reason` is `timeout` or `llm_error`, and the call is slower |
-| `get_server_info` | `llm.last_call.ok` is `false` after a failed call (`last_call` is `null` before any call) |
+| `get_server_info` | `llm.missing_key` names the variable to set when the model has no key; `llm.last_call.ok` is `false` after a failed call (`last_call` is `null` before any call) |
 
 An older server returns the same failures with `success: true`:
 
