@@ -43,6 +43,8 @@ def test_bibtex_kb_uses_factory_not_hardcoded_litellm():
     for fn in (bibtex_kb.create_kb_from_bibtex, bibtex_kb.add_bibtex_to_existing_kb):
         src = inspect.getsource(fn)
         assert "create_embedding_provider(" in src, f"{fn.__name__} should use the factory"
+        # A fallback would mix its vectors with those of the model of the KB.
+        assert "use_local_fallback=False" in src
         assert "LiteLLMEmbeddingProvider(" not in src, (
             f"{fn.__name__} must not hardcode LiteLLMEmbeddingProvider"
         )

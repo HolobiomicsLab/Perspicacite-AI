@@ -47,7 +47,7 @@ function startIngestionProgress(jobId, total, container) {
                     if (es) { try { es.close(); } catch (_) {} }
                     progressBar.style.width = '100%';
                     progressLabel.textContent = row.status === 'done'
-                        ? 'Done · ' + (row.result?.added_papers ?? '?') + ' papers, ' + (row.result?.added_chunks ?? '?') + ' chunks' + retractionSummary(row.result)
+                        ? 'Done · ' + (row.result?.added_papers ?? '?') + ' papers, ' + (row.result?.added_chunks ?? '?') + ' chunks' + notAddedSummary(row.result) + retractionSummary(row.result)
                         : 'Error: ' + (row.error || 'unknown');
                     if (typeof loadKBs === 'function') loadKBs();
                 }
@@ -66,7 +66,7 @@ function startIngestionProgress(jobId, total, container) {
                 progressLabel.textContent = e.done + '/' + total + (e.status ? ' · ' + e.status : '');
             } else if (e.type === 'done') {
                 progressBar.style.width = '100%';
-                progressLabel.textContent = 'Done · ' + (e.result?.added_papers ?? '?') + ' papers, ' + (e.result?.added_chunks ?? '?') + ' chunks' + retractionSummary(e.result);
+                progressLabel.textContent = 'Done · ' + (e.result?.added_papers ?? '?') + ' papers, ' + (e.result?.added_chunks ?? '?') + ' chunks' + notAddedSummary(e.result) + retractionSummary(e.result);
                 es.close();
                 if (typeof loadKBs === 'function') loadKBs();
             } else if (e.type === 'error') {
@@ -84,6 +84,14 @@ function startIngestionProgress(jobId, total, container) {
     return { close };
 }
 
+/* Entries that are not in the base, with the reason of the first ones, as plain text. */
+function notAddedSummary(result) {
+    const failed = result?.failed || [];
+    if (!failed.length) return '';
+    const first = failed.slice(0, 3).map(f => (f.title || f.key || f.doi) + ' (' + f.reason + ')');
+    return ' · ' + failed.length + ' not added: ' + first.join('; ') + (failed.length > 3 ? '…' : '');
+}
+
 /* Notices found while importing, as plain text. Nothing is removed from the import. */
 function retractionSummary(result) {
     const check = result?.retraction_check;
@@ -98,6 +106,13 @@ function retractionSummary(result) {
 }
 
 // KB management
+/* Name, description and numbers of a knowledge base. */
+function kbCard(kb) {
+    return `<strong>${escapeHtml(kb.name)}</strong><br>` +
+        (kb.description ? escapeHtml(kb.description) + '<br>' : '') +
+        `${kb.paper_count} papers, ${kb.chunk_count} chunks`;
+}
+
 async function loadKBs() {
     try {
         const resp = await fetch('/api/kb');
@@ -113,6 +128,8 @@ async function loadKBs() {
             select.appendChild(opt);
         }
         if (currentVal) select.value = currentVal;
+        const current = kbs.find(kb => kb.name === selectedKb);
+        if (current) document.getElementById('kb-info').innerHTML = kbCard(current);
         // Refresh advanced-options multi-KB checkbox list
         if (typeof refreshAdvancedKbList === 'function') {
             refreshAdvancedKbList();
@@ -143,9 +160,7 @@ function selectKB(name) {
             }
             // Show info tab content (default tab)
             infoDiv.style.display = 'block';
-            infoDiv.innerHTML = `<strong>${data.name}</strong><br>` +
-                (data.description ? data.description + '<br>' : '') +
-                `${data.paper_count} papers, ${data.chunk_count} chunks`;
+            infoDiv.innerHTML = kbCard(data);
         });
         deleteBtn.style.display = 'inline';
         addBibtexBtn.style.display = 'inline';

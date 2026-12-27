@@ -50,7 +50,7 @@ async def test_capsule_dir_routes_to_capsule_reader(tmp_path):
             kb_name="kb1", paths=[cap], app_state=None,
             registry=registry, job_id="j1",
         )
-    assert result == {"added_chunks": 7, "files": 1}
+    assert result == {"added_chunks": 7, "files": 1, "unchanged": 0}
     registry.finish.assert_awaited_once()
 
 
@@ -76,7 +76,7 @@ async def test_non_capsule_paths_route_to_files(tmp_path):
             kb_name="kb1", paths=[pdf], app_state=None,
             registry=registry, job_id="j1",
         )
-    assert result == {"added_chunks": 4, "files": 1}
+    assert result == {"added_chunks": 4, "files": 1, "unchanged": 0}
 
 
 @pytest.mark.asyncio
@@ -109,4 +109,4 @@ async def test_mixed_inputs_route_to_both(tmp_path):
         )
     assert cap_called == [cap]
     assert files_called and pdf in files_called[0]
-    assert result == {"added_chunks": 5, "files": 2}
+    assert result == {"added_chunks": 5, "files": 2, "unchanged": 0}

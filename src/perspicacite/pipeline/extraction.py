@@ -28,7 +28,12 @@ _TIER_B_PATTERNS = (
     r"^cc.?by.?nc", r"^cc.?by.?nd", r"^cc.?by.?sa",
 )
 _TIER_B_VERBATIM_MAX_CHARS = 300
-_BATCH_SIZE = 8
+# Three passages give up to about 1,500 tokens of records.
+_BATCH_SIZE = 3
+_BATCH_ANSWER_TOKENS = 3000
+_BATCHES_AT_ONCE = 4
+# Agents often stop waiting for a tool after 90 to 120 s.
+_TIME_LIMIT_S = 80.0
 
 
 def classify_license_tier(license_id: str | None) -> str:
@@ -83,6 +88,10 @@ class _LLM(Protocol):
         ...
 
 
+class UnreadableAnswerError(ValueError):
+    """The model answered, but not with the list that was asked."""
+
+
 class ExtractionResult(list[dict]):
     """Extracted records plus per-batch LLM call failures."""
 
@@ -94,16 +103,13 @@ class ExtractionResult(list[dict]):
 
 
 def _try_parse_json(raw: str) -> list[dict] | None:
-    """Two-stage parse: direct, then trivial salvage (extract first [...] block).
+    """Read the list of an answer: whole, inside other text, or cut before its end.
 
-    Strips control chars via the project-wide salvage util when available.
+    ``None`` means that there is no list to read. An empty list is an answer.
     """
-    try:
-        from perspicacite.rag.utils.json_salvage import clean_control_chars
-        raw_clean = clean_control_chars(raw)
-    except Exception:
-        raw_clean = raw
+    from perspicacite.rag.utils.json_salvage import clean_control_chars, salvage_truncated_array
 
+    raw_clean = clean_control_chars(raw or "")
     try:
         v = json.loads(raw_clean)
         return v if isinstance(v, list) else None
@@ -111,13 +117,14 @@ def _try_parse_json(raw: str) -> list[dict] | None:
         pass
     # Salvage: take first [...] block
     m = re.search(r"\[.*\]", raw_clean, re.DOTALL)
-    if not m:
-        return None
     try:
-        v = json.loads(m.group(0))
-        return v if isinstance(v, list) else None
+        v = json.loads(m.group(0)) if m else None
     except json.JSONDecodeError:
-        return None
+        v = None
+    if isinstance(v, list):
+        return v
+    start = raw_clean.find("[")
+    return salvage_truncated_array('"cut": ' + raw_clean[start:], "cut") if start >= 0 else None
 
 
 def _build_prompt(template: str, batch: list[Passage], context: str | None) -> str:
@@ -145,62 +152,57 @@ async def extract_structured(
     context: str | None = None,
     model: str | None = None,
     provider: str | None = None,
+    time_limit_s: float = _TIME_LIMIT_S,
 ) -> ExtractionResult:
     """Run LLM extraction across batches of passages with JSON salvage + dedup.
 
     The list-compatible result records failed batches for caller reporting.
+    ``time_limit_s`` holds for all the batches together. Those that are not read
+    by then count as failed, and the records of the others are kept.
     """
     if not passages:
         return ExtractionResult()
 
+    # A model that thinks first can write 7,000 tokens, about 45 s.
+    kwargs: dict[str, Any] = {
+        "temperature": 0.1,
+        "max_tokens": _BATCH_ANSWER_TOKENS,
+        "timeout": 65,
+        "reasoning_effort": "low",
+    }
+    if model:
+        kwargs["model"] = model
+    if provider:
+        kwargs["provider"] = provider
+    gate = asyncio.Semaphore(_BATCHES_AT_ONCE)
+    deadline = asyncio.get_running_loop().time() + time_limit_s
+
+    async def read(start: int) -> list[dict] | Exception:
+        prompt = _build_prompt(prompt_template, passages[start : start + _BATCH_SIZE], context)
+        try:
+            async with asyncio.timeout_at(deadline), gate:
+                raw = await llm_client.complete(
+                    messages=[{"role": "user", "content": prompt}], **kwargs
+                )
+            if (records := _try_parse_json(raw)) is None:
+                raise UnreadableAnswerError("the answer of the model holds no JSON list")
+        except Exception as exc:
+            logger.warning(
+                "extraction_batch_failed",
+                what=what, batch_start=start, error=str(exc), error_type=type(exc).__name__,
+            )
+            return exc
+        return records
+
     seen: set[tuple] = set()
     out = ExtractionResult()
-
-    for start in range(0, len(passages), _BATCH_SIZE):
-        out.batch_count += 1
-        batch = passages[start : start + _BATCH_SIZE]
-        prompt = _build_prompt(prompt_template, batch, context)
-        # timeout: HTTP-level cap per attempt (LiteLLM).
-        # max_tokens=800: large enough for JSON extraction, small enough to stay fast.
-        # The outer asyncio.timeout(80s) in the MCP tool caps the total time across all batches.
-        kwargs: dict[str, Any] = {"temperature": 0.1, "max_tokens": 800, "timeout": 40}
-        if model:
-            kwargs["model"] = model
-        if provider:
-            kwargs["provider"] = provider
-
-        try:
-            raw = await asyncio.wait_for(
-                llm_client.complete(
-                    messages=[{"role": "user", "content": prompt}], **kwargs
-                ),
-                timeout=50.0,
-            )
-        except TimeoutError:
-            out.failures.append(TimeoutError())
-            logger.warning(
-                "extraction_llm_call_timeout",
-                what=what, batch_start=start, timeout_s=45.0,
-            )
+    answers = await asyncio.gather(*(read(i) for i in range(0, len(passages), _BATCH_SIZE)))
+    out.batch_count = len(answers)
+    for records in answers:
+        if isinstance(records, Exception):
+            out.failures.append(records)
             continue
-        except Exception as exc:
-            out.failures.append(exc)
-            logger.warning(
-                "extraction_llm_call_failed",
-                what=what, batch_start=start, error=str(exc),
-            )
-            continue
-
         out.successful_batches += 1
-
-        records = _try_parse_json(raw)
-        if not records:
-            logger.warning(
-                "extraction_json_parse_failed",
-                what=what, batch_start=start, raw_preview=raw[:200],
-            )
-            continue
-
         for r in records:
             if not isinstance(r, dict):
                 continue
