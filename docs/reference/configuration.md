@@ -97,7 +97,7 @@ Knowledge base defaults.
 | `contextual_retrieval_model` | str | `"claude-haiku-4-5"` | Cheap fast model for contextual-retrieval prefix generation. |
 | `contextual_retrieval_provider` | str | `"anthropic"` | Provider for the contextual-retrieval model. |
 | `contextual_retrieval_max_chars` | int (≥ 0, ≤ 2000) | `400` | Max chars of LLM-generated context prepended per chunk. |
-| `embedding_cache_enabled` | bool | `true` | Cache embedding vectors on disk so repeated ingests don't re-embed identical chunks. Default on; per-call bypass via provider.embed(..., cache=False). |
+| `embedding_cache_enabled` | bool | `true` | Keep the vectors of the embedding model on disk, so that a paper read or ingested again is not embedded again. Default on. A paper takes about 0.1 MB with the default local model, and 0.6 MB with a model of 3,072 dimensions. |
 | `embedding_cache_path` | path | `"data/embedding_cache.db"` | SQLite file backing the embedding cache. Covered by the data/*.db .gitignore rule. |
 | `embedding_cache_ttl_days` | int (≥ 0) | `0` | Days before a cached embedding expires. 0 = forever (default — embeddings are deterministic per model+text). |
 | `checkpoint_dir` | path | `"data/checkpoints"` | Directory for ingest checkpoint files (Wave 3.3). Each multi-paper ingest writes <kb>__<op>.json here and removes it on clean completion. |

@@ -17,14 +17,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   advanced mode and `search_fused_passages`, and of 71 % in the basic mode and the other search
   tools. The scores of the passages change scale: they are the mean of the similarity and of the
   share of the question's words held. `use_hybrid: false` leaves the words out.
+- The pieces of a paper that a report or `search_fused_passages` reads are ranked by their words
+  and by their own vectors. The second order was the rank of the 1,000-word passage they come from.
+  On papers never used before, the text read now holds more of the evidence. With the default
+  local model, 136 questions of peer reviewers (PeerQA) go from 47 to 66 % at 8,000 characters
+  per paper, and from 65 to 77 % at 12,000. With `text-embedding-3-large`, 173 questions on
+  metabolomics papers go from 80 to 92 %, and from 93 to 97 %.
+- The first reading of a long paper computes the vectors of its pieces, up to about a hundred.
+  For five papers it takes 1 second with the local model and about 3 with a remote one. They are
+  kept in the embedding cache. No knowledge base has to be built again.
 
 ### Fixed
 
-- Two questions asked at the same time in the agentic mode no longer share their papers. The second
-  one emptied the list of the first, whose answer then cited the papers of the other.
-- The agentic mode reads every paper that its search in a knowledge base returns. It scored them
-  again against each other and dropped those under the middle, often half of them.
-- The sources of the agentic mode say in `kb_name` which knowledge base they come from.
 - The basic mode and `rag_modes.basic.use_hybrid: true` use the words of the question, as the
   documentation said. Only a request with explicit weights did, to reorder papers already chosen.
 - Words next to a sign, such as "(FBMN)" or "networking?", are recognised in the searches by words.
@@ -74,6 +78,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   from the visible text, without the passages sent to the model: 9 where 8,754 were read.
   The guess is now marked "≈", and stays when the provider does not tell. `POST /api/chat` gives
   the same numbers in `usage`, or null.
+- The embedding cache (`knowledge_base.embedding_cache_enabled`, on by default) had no effect: the
+  server never opened it. It now keeps the vectors that it computes in `data/embedding_cache.db`,
+  about 0.1 MB per paper with the default local model. A cache that cannot be opened or written is
+  left out, with a warning in the log.
+- Two questions asked at the same time in the agentic mode no longer share their papers. The second
+  one emptied the list of the first, whose answer then cited the papers of the other.
+- The agentic mode reads every paper that its search in a knowledge base returns. It scored them
+  again against each other and dropped those under the middle, often half of them.
+- The sources of the agentic mode say in `kb_name` which knowledge base they come from.
 
 ## [2.2.0] - 2026-12-26
 
