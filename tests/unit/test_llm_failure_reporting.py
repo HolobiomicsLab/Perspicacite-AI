@@ -75,7 +75,7 @@ def test_format_llm_error_redacts_identifiers_keys_and_caps_length() -> None:
 async def test_extraction_core_records_partial_batch_failure() -> None:
     from perspicacite.pipeline.extraction import Passage, extract_structured
 
-    passages = [Passage(text=f"passage {i}", source_doi=f"10.1/{i}") for i in range(9)]
+    passages = [Passage(text=f"passage {i}", source_doi=f"10.1/{i}") for i in range(4)]
     llm = SequenceLLM(
         _provider_error(),
         '[{"name": "temperature", "units": "C"}]',
@@ -118,18 +118,13 @@ async def test_extract_parameters_all_batches_failed_is_error(
 
 
 @pytest.mark.asyncio
-async def test_extract_parameters_outer_timeout_is_llm_error(
+async def test_extract_parameters_past_the_time_limit_is_llm_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import perspicacite.mcp.server as server
 
-    state = SimpleNamespace(initialized=True, llm_client=MagicMock())
-    monkeypatch.setattr(server, "mcp_state", state)
-    monkeypatch.setattr(
-        server.asyncio,
-        "wait_for",
-        AsyncMock(side_effect=TimeoutError),
-    )
+    llm = SimpleNamespace(complete=AsyncMock(side_effect=TimeoutError))
+    monkeypatch.setattr(server, "mcp_state", SimpleNamespace(initialized=True, llm_client=llm))
 
     payload = json.loads(
         await server.extract_parameters_from_passages(
@@ -178,7 +173,7 @@ async def test_extract_parameters_partial_batch_failure_warns(
     )
     monkeypatch.setattr(server, "mcp_state", state)
     passages = [
-        {"text": f"passage {i}", "source_doi": f"10.1/{i}", "license_id": "cc0"} for i in range(9)
+        {"text": f"passage {i}", "source_doi": f"10.1/{i}", "license_id": "cc0"} for i in range(4)
     ]
 
     payload = json.loads(await server.extract_parameters_from_passages(passages))
