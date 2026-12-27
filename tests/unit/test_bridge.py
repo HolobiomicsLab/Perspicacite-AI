@@ -239,3 +239,8 @@ def test_a_daemon_that_stops_is_explained_by_its_error(tmp_path):
         "ERROR:    Application startup failed. Exiting.\n"
     )
     assert _why_it_stopped(log) == "RuntimeError: LLM preflight failed: DEEPSEEK_API_KEY is not set"
+    with log.open("a") as later:  # the log keeps the earlier starts
+        later.write("INFO: starting\nkilled\n")
+    assert _why_it_stopped(log) == "killed"
+    log.write_text("ValidationError: 1 error\nserver.port\n\nERROR:    Application startup failed.\n")
+    assert _why_it_stopped(log) == "ValidationError: 1 error server.port"

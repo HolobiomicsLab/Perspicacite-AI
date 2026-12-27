@@ -41,7 +41,8 @@ Probe = Literal["up", "starting", "down", "foreign"]
 DEFAULT_WAIT_S = 120.0
 LOCK_NAME = "daemon.lock"
 LOG_NAME = "serve.log"
-_ERROR_LINE = re.compile(r"[\w.]*(?:Error|Exception): ")
+_ERROR_LINE = re.compile(r"[\w.]*(?:Error|Exception)(?:: |$)")
+_STARTUP_FAILED = "Application startup failed"
 
 
 class DaemonUnavailableError(RuntimeError):
@@ -108,9 +109,9 @@ def spawn_daemon(config_file: Path | None) -> subprocess.Popen:
 
 
 def _why_it_stopped(path: Path, limit: int = 500) -> str:
-    """Return the last error of the daemon log, or its last line when no error is named.
+    """Return the last line of the daemon log, or the error above it when the start failed.
 
-    The server ends its log with "Application startup failed", after the error itself.
+    The log keeps the earlier starts, so an error counts only when it ended this one.
     """
     try:
         with open(path, "rb") as handle:
@@ -120,8 +121,12 @@ def _why_it_stopped(path: Path, limit: int = 500) -> str:
     except OSError:
         return ""
     written = [line.strip() for line in lines if line.strip()]
-    errors = [line for line in written if _ERROR_LINE.match(line)]
-    return (errors or written or [""])[-1][:limit]
+    if not written:
+        return ""
+    errors = [number for number, line in enumerate(written) if _ERROR_LINE.match(line)]
+    if errors and _STARTUP_FAILED in written[-1]:
+        return " ".join(written[errors[-1] : -1])[:limit]
+    return written[-1][:limit]
 
 
 @contextlib.contextmanager

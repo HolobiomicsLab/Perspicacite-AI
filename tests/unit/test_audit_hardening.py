@@ -66,6 +66,15 @@ def test_auth_hint_detects_quota():
         assert _auth_hint(c) == "quota_exceeded", c
 
 
+def test_auth_hint_of_a_key_refused_by_deepseek_or_openai():
+    from perspicacite.llm.client import _auth_hint
+
+    deepseek = '{"error":{"message":"Authentication Fails (governor)","type":"authentication_error"}}'
+    assert _auth_hint(deepseek) == "missing_or_invalid_key"
+    assert _auth_hint("Incorrect API key provided: sk-x.") == "missing_or_invalid_key"
+    assert _auth_hint("authentication_error: usage limit reached") == "quota_exceeded"
+
+
 def test_auth_hint_unknown_falls_back():
     from perspicacite.llm.client import _auth_hint
     assert _auth_hint("some other 401 reason") == "unknown"

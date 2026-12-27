@@ -161,6 +161,9 @@ def _auth_hint(msg: str) -> str:
         return "missing_or_invalid_key"
     if any(k in lower for k in ("quota", "billing", "credit balance", "usage limit")):
         return "quota_exceeded"
+    # DeepSeek and OpenAI, for a key that is missing or wrong.
+    if any(k in lower for k in ("authentication fails", "authentication_error", "incorrect api key")):
+        return "missing_or_invalid_key"
     return "unknown"
 
 

@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `perspicacite init` says that the server needs the key of a language model, and writes the
   provider and model in `config.yml`. When the server does not start, `perspicacite mcp` gives the
   error itself, as a missing key, instead of "Application startup failed".
+- A key that DeepSeek or OpenAI refuses is reported as missing or invalid. The message said that the
+  quota was exhausted and advised to wait.
 
 ## [2.2.0] - 2026-12-26
 
