@@ -11,10 +11,11 @@ from collections.abc import Iterator
 
 from perspicacite.pipeline.download.article_xml import CELL_SEPARATOR, ROW_END
 
-# The line under the headings, as "|---|:---:|". It needs a bar: "---" alone is a rule.
-_UNDER_HEADINGS = re.compile(r"\s*\|?(?:\s*:?-+:?\s*\|)+(?:\s*:?-+:?\s*)?")
+# The line under the headings, as "|---|:---:|". It needs a bar: "---" alone is a rule. Four
+# spaces before it make a block of code.
+_UNDER_HEADINGS = re.compile(r" {0,3}\|?(?:\s*:?-+:?\s*\|)+(?:\s*:?-+:?\s*)?")
 _BAR = re.compile(r"(?<!\\)\|")
-_FENCE = re.compile(r"\s*(?:```|~~~)")
+_FENCE = re.compile(r"\s*(`{3,}|~{3,})")
 
 
 def mark_table_rows(text: str) -> str:
@@ -28,14 +29,21 @@ def mark_table_rows(text: str) -> str:
 
 
 def _marked(lines: list[str]) -> Iterator[str]:
-    in_code = in_table = False
+    fence = ""  # what opened the block of code
+    in_table = headings_above = False
     for line, below in zip(lines, [*lines[1:], ""], strict=True):
-        if _FENCE.match(line):
-            in_code = not in_code
-        holds_cells = not in_code and _BAR.search(line) is not None
-        if in_table and holds_cells and _UNDER_HEADINGS.fullmatch(line):
+        if mark := _FENCE.match(line):
+            if not fence:
+                fence = mark[1]
+            elif mark[1].startswith(fence):
+                fence = ""
+        if headings_above:
+            headings_above = False
             continue
-        in_table = holds_cells and (in_table or _UNDER_HEADINGS.fullmatch(below) is not None)
+        holds_cells = not fence and _BAR.search(line) is not None
+        if holds_cells and not in_table:
+            in_table = headings_above = _UNDER_HEADINGS.fullmatch(below) is not None
+        in_table = in_table and holds_cells
         yield _row(line) if in_table else line
 
 

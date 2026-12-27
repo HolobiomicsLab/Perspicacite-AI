@@ -39,8 +39,20 @@ def test_the_rows_of_a_table_are_marked():
         ("A heading\n---\nand a | bar", "A heading\n---\nand a | bar"),
         ("```\n| a | b |\n|---|---|\n```", "```\n| a | b |\n|---|---|\n```"),
         ("p(x | y) and no table", "p(x | y) and no table"),
+        ("|a|b|\n|--|--|\n|---|---|\n|1|2|", "a | b ||\n--- | --- ||\n1 | 2 ||"),
+        ("    |a|b|\n    |--|--|", "    |a|b|\n    |--|--|"),
+        ("````\n```\n|a|b|\n|--|--|\n````", "````\n```\n|a|b|\n|--|--|\n````"),
     ],
-    ids=["no outer bars", "empty and escaped", "a rule", "code", "a formula"],
+    ids=[
+        "no outer bars",
+        "empty and escaped",
+        "a rule",
+        "code",
+        "a formula",
+        "a row of dashes",
+        "indented code",
+        "a fence inside code",
+    ],
 )
 def test_only_tables_change(given, expected):
     assert mark_table_rows(given) == expected
