@@ -18,7 +18,7 @@ from typing import Any
 from perspicacite.llm.embeddings import embed_to_store
 from perspicacite.logging import get_logger
 from perspicacite.models.documents import ChunkMetadata
-from perspicacite.models.papers import Author, Paper, PaperSource
+from perspicacite.models.papers import Author, Paper, PaperSource, paper_id_forms
 from perspicacite.pipeline.chunking_dispatch import chunk_document
 from perspicacite.pipeline.external.accessions import mine_accessions
 from perspicacite.pipeline.external.resources import (
@@ -440,12 +440,17 @@ async def _ingest_chunks(
         for c, e in zip(all_chunks, embeds, strict=True):
             c.embedding = e
         await app_state.vector_store.add_documents(kb.collection_name, all_chunks)
-        kb.chunk_count += len(all_chunks)
-        await app_state.session_store.save_kb_metadata(kb)
+        await app_state.session_store.save_kb_counts(kb, app_state.vector_store)
     return len(all_chunks)
 
 
 _DEFAULT_PDF_CACHE = Path("./data/papers")
+
+
+def row_of_paper(rows: list[dict], paper_id: str) -> dict | None:
+    """Return the row of a paper, whichever form of its id the KB holds."""
+    forms = paper_id_forms(paper_id)
+    return next((row for row in rows if row.get("paper_id") in forms), None)
 
 
 def resolve_paper_from_metadata(row: dict) -> Paper:

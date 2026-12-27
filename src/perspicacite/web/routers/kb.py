@@ -245,9 +245,7 @@ async def _bibtex_ingest_worker(
         if papers_to_add:
             dkb = open_kb_to_add(app_state, kb)
             added = await dkb.add_papers(papers_to_add, include_full_text=True)
-            kb.paper_count += len(papers_to_add)
-            kb.chunk_count += added
-            await app_state.session_store.save_kb_metadata(kb)
+            await app_state.session_store.save_kb_counts(kb, app_state.vector_store)
 
         # Cycle A: on-disk capsule artifacts per added paper (metadata + resources + blocks).
         # Skip per-paper if capsule auto-build disabled.
@@ -397,9 +395,7 @@ async def _dois_ingest_worker(
         if papers_to_add:
             dkb = open_kb_to_add(app_state, kb)
             added = await dkb.add_papers(papers_to_add, include_full_text=True)
-            kb.paper_count += len(papers_to_add)
-            kb.chunk_count += added
-            await app_state.session_store.save_kb_metadata(kb)
+            await app_state.session_store.save_kb_counts(kb, app_state.vector_store)
 
         # Cycle A: on-disk capsule artifacts per added paper (metadata + resources + blocks).
         # Skip per-paper if capsule auto-build disabled.
@@ -879,9 +875,7 @@ async def add_papers_to_kb(name: str, request: KBAddPapersRequest):
     added = await dkb.add_papers(papers_to_add, include_full_text=True)
 
     # Update metadata counts only for new papers
-    kb.paper_count += len(papers_to_add)
-    kb.chunk_count += added
-    await app_state.session_store.save_kb_metadata(kb)
+    await app_state.session_store.save_kb_counts(kb, app_state.vector_store)
 
     logger.info(
         f"Added {len(papers_to_add)} papers ({added} chunks) to KB '{name}', skipped {len(skipped_duplicates)} duplicates. PDF stats: {download_stats}"
@@ -1350,9 +1344,7 @@ async def add_bibtex_to_kb(name: str, request: Request):
     added = await dkb.add_papers(papers_to_add, include_full_text=True)
 
     # Update metadata
-    kb.paper_count += len(papers_to_add)
-    kb.chunk_count += added
-    await app_state.session_store.save_kb_metadata(kb)
+    await app_state.session_store.save_kb_counts(kb, app_state.vector_store)
 
     logger.info(
         f"Added {len(papers_to_add)} papers from BibTeX ({added} chunks) to KB '{name}'. PDF stats: {download_stats}"
@@ -1507,9 +1499,7 @@ async def add_dois_to_kb(name: str, request: KBAddDOIsRequest):
 
     added = await dkb.add_papers(papers_to_add, include_full_text=True)
 
-    kb.paper_count += len(papers_to_add)
-    kb.chunk_count += added
-    await app_state.session_store.save_kb_metadata(kb)
+    await app_state.session_store.save_kb_counts(kb, app_state.vector_store)
 
     logger.info(f"Added {len(papers_to_add)} papers from DOI list to KB '{name}' ({added} chunks)")
     return {
@@ -1796,8 +1786,7 @@ async def add_pmc_supplementary(name: str, doi: str = Query(...)) -> dict:
         return {"si_files": 0, "si_chunks": 0}
     dkb = open_kb_to_add(app_state, kb)
     added = await dkb.add_papers(papers, include_full_text=True)
-    kb.chunk_count += added
-    await app_state.session_store.save_kb_metadata(kb)
+    await app_state.session_store.save_kb_counts(kb, app_state.vector_store)
     logger.info(f"pmc_si_added_to_kb kb={name} doi={doi} si_files={len(papers)} chunks={added}")
     return {"si_files": len(papers), "si_chunks": added, "kb": name}
 
@@ -2018,23 +2007,21 @@ async def fetch_paper_resources_async(name: str, paper_id: str, body: dict | Non
     kb_meta = await app_state.session_store.get_kb_metadata(name)
     if kb_meta is None:
         raise HTTPException(status_code=404, detail=f"KB '{name}' not found")
-    rows = await app_state.vector_store.list_paper_metadata(kb_meta.collection_name)
-    # Accept paper_id in either bare-DOI form (matches KB storage) or
-    # `doi:<doi>` form (matches the CLI --paper convention).
-    norm_id = paper_id[4:] if paper_id.startswith("doi:") else paper_id
-    row = next((r for r in rows if r.get("paper_id") == norm_id), None)
-    if row is None:
-        raise HTTPException(
-            status_code=404, detail=f"paper '{paper_id}' not in KB '{name}'",
-        )
-
     from perspicacite.pipeline.capsule_builder import (
         capsule_dir_for,
         resolve_paper_from_metadata,
+        row_of_paper,
     )
     from perspicacite.pipeline.external.fetch_orchestrator import (
         fetch_paper_resources,
     )
+
+    rows = await app_state.vector_store.list_paper_metadata(kb_meta.collection_name)
+    row = row_of_paper(rows, paper_id)
+    if row is None:
+        raise HTTPException(
+            status_code=404, detail=f"paper '{paper_id}' not in KB '{name}'",
+        )
 
     payload = body or {}
     kinds = payload.get("kinds")

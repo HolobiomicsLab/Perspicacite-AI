@@ -121,6 +121,12 @@ class DynamicKnowledgeBase:
                 continue  # Skip duplicates
 
             try:
+                # A paper keeps the id under which the KB holds it.
+                row = await self.vector_store.peek_paper_metadata_row(
+                    self.collection_name, paper.id
+                )
+                if row and row["paper_id"] != paper.id:
+                    paper = paper.model_copy(update={"id": row["paper_id"]})
                 docs_added = await self._add_paper(paper, include_full_text)
                 total_added += docs_added
                 self._paper_ids.add(paper.id)
@@ -345,14 +351,13 @@ DOI: {paper.doi or 'Unknown'}"""
         chunks = stamp_embedding_models_on_chunks(chunks, embedder=self.embedding_service)
 
         # The store makes the vectors, with the model of this KB rather than its own.
-        await self.vector_store.add_documents(
+        return await self.vector_store.add_documents(
             collection=self.collection_name,
             chunks=chunks,
             per_chunk_context=per_chunk_context,
             embedding_provider=self.embedding_service,
+            replace=include_full_text and has_full_text,
         )
-
-        return len(chunks)
 
     async def search(
         self,

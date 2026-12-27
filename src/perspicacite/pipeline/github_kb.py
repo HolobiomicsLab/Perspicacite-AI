@@ -36,7 +36,6 @@ from typing import Any, Literal
 
 from perspicacite.config.credentials import get_credential
 from perspicacite.config.schema import Config
-from perspicacite.llm.embeddings import embed_to_store
 from perspicacite.models.kb import (
     ChunkConfig,
     KnowledgeBase,
@@ -472,9 +471,7 @@ async def _add_papers_to_kb(
         vector_store=vector_store, embedding_service=embedding_service,
     )
 
-    kb_meta.paper_count = (kb_meta.paper_count or 0) + len(papers)
-    kb_meta.chunk_count = (kb_meta.chunk_count or 0) + added_chunks
-    await session_store.save_kb_metadata(kb_meta)
+    await session_store.save_kb_counts(kb_meta, vector_store)
     return added_chunks
 
 
@@ -570,15 +567,9 @@ async def _ingest_code_papers_symbolwise(
 
     added = 0
     if code_chunks:
-        texts = [c.text for c in code_chunks]
-        embeds = await embed_to_store(embedding_service, texts)
-        # strict: providers drop blank inputs, so a short list would silently
-        # shift every vector onto the wrong chunk. The store's own guard cannot
-        # see this path — these chunks arrive already embedded.
-        for c, e in zip(code_chunks, embeds, strict=True):
-            c.embedding = e
-        await vector_store.add_documents(collection=collection_name, chunks=code_chunks)
-        added += len(code_chunks)
+        added += await vector_store.add_documents(
+            collection_name, code_chunks, embedding_provider=embedding_service, replace=True
+        )
 
     if rest:
         dkb = open_for_adding(vector_store, embedding_service, collection_name, config)

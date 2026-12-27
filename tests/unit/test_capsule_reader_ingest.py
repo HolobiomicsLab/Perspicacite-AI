@@ -30,7 +30,7 @@ def _app_state(chunk_size=500, chunk_overlap=50, embed_dim=3):
 
     app_state = MagicMock()
     app_state.session_store.get_kb_metadata = AsyncMock(return_value=kb)
-    app_state.session_store.save_kb_metadata = AsyncMock()
+    app_state.session_store.save_kb_counts = AsyncMock()
     # Embed returns one vector per chunk
     app_state.embedding_provider.embed = AsyncMock(
         side_effect=lambda texts: [[0.0] * embed_dim for _ in texts]

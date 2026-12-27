@@ -33,7 +33,7 @@ def _state(tmp_root: Path):
             get_kb_metadata=AsyncMock(return_value=SimpleNamespace(
                 collection_name="kb_test", paper_count=0, chunk_count=0,
             )),
-            save_kb_metadata=AsyncMock(),
+            save_kb_counts=AsyncMock(),
         ),
     )
 

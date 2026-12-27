@@ -88,6 +88,9 @@ async def test_create_kb_from_bibtex_uses_routing_factory_for_local_model(tmp_pa
         async def save_kb_metadata(self, kb):
             return None
 
+        async def save_kb_counts(self, kb, vector_store):
+            return None
+
     class _FakeVectorStore:
         def __init__(self, *, persist_dir, embedding_provider):
             captured["chroma_provider"] = embedding_provider

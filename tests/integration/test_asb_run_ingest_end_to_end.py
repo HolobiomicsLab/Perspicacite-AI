@@ -14,6 +14,12 @@ METLINKR = Path(__file__).parent.parent / "fixtures" / "asb" / "metlinkr_subset"
 ARTICLE = Path(__file__).parent.parent / "fixtures" / "asb" / "article_878_v4_subset"
 
 
+@pytest.fixture(autouse=True)
+def _no_count(monkeypatch):
+    """These KBs are mocks: there is nothing to count in them."""
+    monkeypatch.setattr("perspicacite.pipeline.asb.run_ingest._save_counts", AsyncMock())
+
+
 @pytest.mark.asyncio
 async def test_ingest_asb_run_composite_mode_metlinkr(tmp_path):
     from perspicacite.pipeline.asb.run_ingest import ingest_asb_run

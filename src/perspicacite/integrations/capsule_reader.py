@@ -207,8 +207,7 @@ async def ingest_capsule(
         await app_state.vector_store.add_documents(kb.collection_name, all_chunks)
         total = len(all_chunks)
 
-    kb.chunk_count += total
-    await app_state.session_store.save_kb_metadata(kb)
+    await app_state.session_store.save_kb_counts(kb, app_state.vector_store)
 
     await registry.publish(
         job_id,

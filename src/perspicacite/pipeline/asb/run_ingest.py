@@ -354,6 +354,8 @@ async def ingest_asb_run(
             })
             failed.append({"id": f"asb_card:{card.task_id}", "error": str(e)})
 
+    await _save_counts(kb_names, app_state)
+
     if access_gate["redacted_n"]:
         logger.info(
             "ingest_asb_run_redacted_n=%d extra=%s",
@@ -431,6 +433,13 @@ async def _make_or_get_kb(name: str, *, description: str = "", app_state: Any = 
     kb.name = name
     kb.description = description
     return kb
+
+
+async def _save_counts(kb_names: list[str], app_state: Any) -> None:
+    """Save the numbers of papers and chunks of these KBs. Patched in tests."""
+    store = app_state.session_store
+    for name in kb_names:
+        await store.save_kb_counts(await store.get_kb_metadata(name), app_state.vector_store)
 
 
 async def _ingest_backing_paper_dois(

@@ -88,7 +88,7 @@ async def test_worker_dedups_by_doi_and_attaches_notes(monkeypatch):
                 chunk_count=0,
             )),
             create_kb_metadata=AsyncMock(),
-            save_kb_metadata=AsyncMock(),
+            save_kb_counts=AsyncMock(),
         ),
     )
     plan = [ZoteroKBPlanEntry(
@@ -140,7 +140,7 @@ async def test_worker_skips_existing_doi(monkeypatch):
             get_kb_metadata=AsyncMock(return_value=SimpleNamespace(
                 collection_name="perspicacite_TestKB", paper_count=0, chunk_count=0,
             )),
-            save_kb_metadata=AsyncMock(),
+            save_kb_counts=AsyncMock(),
         ),
     )
     plan = [ZoteroKBPlanEntry(
