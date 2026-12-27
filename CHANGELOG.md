@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The PubMed Central id that OpenAlex gives is read again. OpenAlex now writes it as an address, and
+  Europe PMC was asked for `PMChttps://www.ncbi.nlm.nih.gov/...`, which it does not know. The papers
+  that only Europe PMC gives in full came with their abstract, or from a PDF.
+- One malformed claim in the answer of a model no longer loses the others, or stops
+  `extract_claims_from_passages`.
+- The automatic choice of knowledge bases (`kb_name: "auto"` in the web chat) searches the best
+  match when none was indexed with the model of the server. It asked to restart the server.
+
 ## [2.2.0] - 2026-12-26
 
 The question modes and the passage tools read what answers the question, wherever it stands in a

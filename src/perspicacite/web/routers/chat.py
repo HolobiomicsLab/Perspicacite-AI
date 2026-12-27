@@ -768,6 +768,21 @@ async def agentic_chat_stream(request: ChatRequest, conversation_id: str | None 
             logger.warning(f"Failed to save assistant message: {e}")
 
 
+def _searched_together(names: list[str], metas: list[Any], server_model: str | None) -> list[str]:
+    """Return the KBs, given from the best match, that one embedding model can search.
+
+    This is the model of the server when one of them has it, or else that of the best match.
+    """
+    from perspicacite.retrieval.multi_kb import canonical_embedding_fingerprint
+
+    models = [
+        canonical_embedding_fingerprint(getattr(meta, "embedding_model", None)) for meta in metas
+    ]
+    wanted = canonical_embedding_fingerprint(server_model)
+    wanted = wanted if wanted in models else models[0]
+    return [name for name, model in zip(names, models, strict=True) if model == wanted]
+
+
 async def _copyright_filter_for_router(
     *, full_answer: str, sources: list[dict[str, Any]],
 ) -> str:
@@ -1076,59 +1091,17 @@ async def _stream_rag_mode(request: ChatRequest, conversation_id: str | None = N
         )
         # Auto-routing (esp. the default BM25 text router) can surface KBs
         # across embedding models — e.g. a legacy all-MiniLM KB alongside
-        # text-embedding-3-large ones. They can't be queried together, and a
-        # KB in a different family than the running embedding provider can't
-        # be queried here at all (dimension mismatch). Narrow to the family
-        # the server can actually query instead of failing outright.
+        # text-embedding-3-large ones. They can't be queried together, so one
+        # family is kept instead of failing outright.
         picked = [h.kb_name for h in hits]
         if len(picked) == 1:
             effective_kb_name = picked[0]
         else:
-            from perspicacite.retrieval.multi_kb import (
-                canonical_embedding_fingerprint,
-            )
-
             metas = [await app_state.session_store.get_kb_metadata(n) for n in picked]
-            server_fp = canonical_embedding_fingerprint(
-                getattr(getattr(app_state, "embedding_provider", None), "model_name", None)
-            )
-            # Prefer the running server's embedding family; fall back to the
-            # most-relevant (top-ranked) KB's family if the server model is
-            # unknown.
-            target_fp = server_fp or next(
-                (
-                    canonical_embedding_fingerprint(getattr(m, "embedding_model", None))
-                    for m in metas
-                    if m is not None
-                ),
-                None,
-            )
-            compatible = [
-                n
-                for n, m in zip(picked, metas)
-                if m is not None
-                and canonical_embedding_fingerprint(getattr(m, "embedding_model", None))
-                == target_fp
-            ]
-            dropped = [n for n in picked if n not in compatible]
-            if dropped:
-                logger.info(
-                    f"auto-route narrowed to embedding family {target_fp!r}: "
-                    f"querying {compatible}, dropped {dropped}"
-                )
-            if not compatible:
-                yield (
-                    "data: " + json.dumps({
-                        "type": "error",
-                        "message": (
-                            f"Auto-routing matched {picked}, but none share the "
-                            f"running server's embedding model ({target_fp}). Pick a "
-                            "knowledge base with that embedding directly, or restart "
-                            "the server with the matching embedding config."
-                        ),
-                    }) + "\n\n"
-                )
-                return
+            server_model = getattr(app_state.embedding_provider, "model_name", None)
+            compatible = _searched_together(picked, metas, server_model)
+            if len(compatible) < len(picked):
+                logger.info(f"auto-route: querying {compatible} among {picked}")
             if len(compatible) == 1:
                 effective_kb_name = compatible[0]
             else:
