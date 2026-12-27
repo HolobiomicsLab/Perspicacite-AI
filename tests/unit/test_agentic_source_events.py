@@ -85,12 +85,13 @@ def _parse_frames(chunks: list[str]) -> list[dict]:
 # ---------------------------------------------------------------------------
 
 @pytest.fixture
-def patched_state(tmp_path: Path, monkeypatch):
+async def patched_state(tmp_path: Path, monkeypatch):
     """Monkeypatch app_state with minimal stubs and return (monkeypatch, chat_router)."""
     from perspicacite.web import state as state_mod
     from perspicacite.web.routers import chat as chat_router
 
     ss = SessionStore(tmp_path / "p.db")
+    await ss.init_db()
     ps = ProvenanceStore(db_path=tmp_path / "p.db", sidecar_dir=tmp_path / "provenance")
     monkeypatch.setattr(state_mod.app_state, "session_store", ss, raising=False)
     monkeypatch.setattr(state_mod.app_state, "provenance_store", ps, raising=False)
