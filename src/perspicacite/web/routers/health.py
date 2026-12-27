@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 
 from fastapi import APIRouter
 
@@ -34,12 +35,18 @@ async def health_check():
 
 
 @router.get("/api/databases")
-async def list_databases() -> dict[str, list[str]]:
-    """Tell the page which databases to preselect and which ones lack a key."""
+async def list_databases() -> dict[str, Any]:
+    """Tell the page which databases to preselect, and why others lack a key or cannot be used."""
     from perspicacite.search.default_sources import default_databases, missing_keys
+    from perspicacite.search.domain_aggregator import build_aggregator
+    from perspicacite.search.scilex_adapter import KNOWN_DATABASES
 
     config = app_state.config
-    return {"default": default_databases(config), "missing_key": missing_keys(config)}
+    return {
+        "default": default_databases(config),
+        "missing_key": missing_keys(config),
+        "unavailable": build_aggregator(config).unavailable(sorted(KNOWN_DATABASES)),
+    }
 
 
 @router.get("/api/databases/custom")

@@ -2,8 +2,11 @@
 
 import asyncio
 import math
+import sqlite3
 from pathlib import Path
 from typing import Any, Protocol
+
+import numpy as np
 
 from perspicacite.logging import get_logger
 
@@ -91,6 +94,20 @@ class EmbeddingProvider(Protocol):
     def model_name(self) -> str:
         """Return the model name."""
         ...
+
+
+async def embed_to_store(provider: EmbeddingProvider, texts: list[str]) -> list[list[float]]:
+    """Return one vector per text, or an error that names the model that did not give them.
+
+    A KB keeps its model, which may not be the one the server is configured with.
+    """
+    try:
+        return await provider.embed(texts)
+    except Exception as exc:
+        model = getattr(provider, "model_name", "unknown")
+        raise EmbeddingFailedError(
+            f"the embedding model {model!r} gave no vector for {len(texts)} text(s): {exc}"
+        ) from exc
 
 
 class LiteLLMEmbeddingProvider:
@@ -429,64 +446,67 @@ class SentenceTransformerEmbeddingProvider:
             return dimensions.get(self.model_name, 768)
         return self._model.get_sentence_embedding_dimension()
 
-    async def embed(self, texts: list[str]) -> list[list[float]]:
+    def _windows(self, text: str) -> tuple[list[str], list[int]]:
+        """Cut a text into parts that the model reads whole. Return them with their lengths.
+
+        A model ignores what comes after its limit, 256 tokens for all-MiniLM-L6-v2, while a stored
+        chunk has 1,000 words.
         """
-        Embed texts locally.
+        model = self._get_model()
+        limit = getattr(model, "max_seq_length", None)
+        if not limit or not getattr(model.tokenizer, "is_fast", False):
+            return [text], [1]
+        size = limit - model.tokenizer.num_special_tokens_to_add()
+        if len(text) <= size:  # a token has at least one character
+            return [text], [1]
+        places = model.tokenizer(
+            text, add_special_tokens=False, return_offsets_mapping=True, verbose=False
+        )["offset_mapping"]
+        parts = [places[start : start + size] for start in range(0, len(places), size)]
+        return [text[part[0][0] : part[-1][1]] for part in parts], [len(part) for part in parts]
 
-        Args:
-            texts: List of texts to embed
-
-        Returns:
-            List of embedding vectors
-        """
-        if not texts:
-            return []
-
-        # Filter out empty texts
-        valid_texts = [t for t in texts if t and t.strip()]
-        if not valid_texts:
-            return [[0.0] * self.dimension for _ in texts]
-
-        logger.debug(
-            "local_embedding_start",
-            text_count=len(valid_texts),
-            model=self.model_name,
+    def _encode(self, texts: list[str]) -> list[list[float]]:
+        """Return one vector per text: for a long one, the mean of those of its windows."""
+        windows = [self._windows(text) for text in texts]
+        vectors = self._get_model().encode(
+            [part for parts, _ in windows for part in parts],
+            batch_size=self.batch_size,
+            show_progress_bar=False,
+            convert_to_numpy=True,
         )
+        out, start = [], 0
+        for parts, lengths in windows:
+            own = vectors[start : start + len(parts)]
+            start += len(parts)
+            if len(parts) > 1:
+                own = own / np.linalg.norm(own, axis=1, keepdims=True)
+                mean = np.average(own, axis=0, weights=lengths)
+                own = [mean / np.linalg.norm(mean)]
+            out.append(own[0].tolist())
+        return out
 
+    async def embed(self, texts: list[str]) -> list[list[float]]:
+        """Embed texts locally, one vector per text. An empty text gets a null vector.
+
+        The time limit holds for each batch of texts, so that a long document is not refused.
+        """
+        full = [text for text in texts if text and text.strip()]
+        logger.debug("local_embedding_start", text_count=len(full), model=self.model_name)
+        loop = asyncio.get_running_loop()
+        vectors: list[list[float]] = []
         try:
-            import asyncio
-
-            # Run in thread pool since sentence-transformers is CPU-bound
-            loop = asyncio.get_running_loop()
-            worker = loop.run_in_executor(
-                None,
-                lambda: self._get_model().encode(
-                    valid_texts,
-                    batch_size=self.batch_size,
-                    show_progress_bar=False,
-                    convert_to_numpy=True,
-                ),
-            )
-            embeddings = await _await_local_embedding(worker, self.timeout_s)
-
-            # Convert to list of lists
-            embeddings_list = embeddings.tolist()
-
-            logger.debug(
-                "local_embedding_complete",
-                text_count=len(valid_texts),
-                dimension=len(embeddings_list[0]) if embeddings_list else 0,
-            )
-
-            return embeddings_list
-
+            for start in range(0, len(full), self.batch_size):
+                batch = full[start : start + self.batch_size]
+                # In a thread, because sentence-transformers keeps the processor busy.
+                worker = loop.run_in_executor(None, self._encode, batch)
+                vectors += await _await_local_embedding(worker, self.timeout_s)
         except Exception as e:
-            logger.error(
-                "local_embedding_error",
-                model=self.model_name,
-                error=str(e),
-            )
+            logger.error("local_embedding_error", model=self.model_name, error=str(e))
             raise
+        given = iter(vectors)
+        return [
+            next(given) if text and text.strip() else [0.0] * self.dimension for text in texts
+        ]
 
     async def embed_query(self, texts: list[str]) -> list[list[float]]:
         """Embed query texts using a model-specific query prompt when available.
@@ -777,6 +797,22 @@ class CachedEmbeddingProvider:
     def dimension(self) -> int:
         return self.inner.dimension
 
+    async def _read(self, keys: list[str]) -> dict[str, list[float]]:
+        """Return the vectors held for these keys, none when the cache cannot be read."""
+        try:
+            return await self.cache.get_many(keys) if keys else {}
+        except Exception as error:
+            logger.warning("embedding_cache_read_failed", error=str(error))
+            return {}
+
+    async def _write(self, items: list[tuple[str, str, list[float]]]) -> None:
+        """Keep new vectors. A full disk or a locked file costs the cache, not the answer."""
+        try:
+            if items:
+                await self.cache.put_many(items)
+        except Exception as error:
+            logger.warning("embedding_cache_write_failed", error=str(error))
+
     async def embed(
         self,
         texts: list[str],
@@ -805,8 +841,7 @@ class CachedEmbeddingProvider:
             return await self.inner.embed(texts)
 
         # Batch read.
-        non_null_keys = [k for k in keys if k is not None]
-        hits = await self.cache.get_many(non_null_keys) if non_null_keys else {}
+        hits = await self._read([k for k in keys if k is not None])
 
         # Build the result list, collecting misses to send to inner.
         out: list[list[float] | None] = [None] * len(texts)
@@ -830,8 +865,7 @@ class CachedEmbeddingProvider:
                 k = keys[idx]
                 if k is not None:
                     put_items.append((k, self.inner.model_name, vec))
-            if put_items:
-                await self.cache.put_many(put_items)
+            await self._write(put_items)
 
         # Final result — every slot is filled.
         return [v if v is not None else zero for v in out]
@@ -861,8 +895,7 @@ class CachedEmbeddingProvider:
                 keys.append(build_embedding_cache_key(model=query_model_ns, text=t))
 
         # Batch read.
-        non_null_keys = [k for k in keys if k is not None]
-        hits = await self.cache.get_many(non_null_keys) if non_null_keys else {}
+        hits = await self._read([k for k in keys if k is not None])
 
         out: list[list[float] | None] = [None] * len(texts)
         miss_indices: list[int] = []
@@ -884,8 +917,7 @@ class CachedEmbeddingProvider:
                 k = keys[idx]
                 if k is not None:
                     put_items.append((k, query_model_ns, vec))
-            if put_items:
-                await self.cache.put_many(put_items)
+            await self._write(put_items)
 
         return [v if v is not None else zero for v in out]
 
@@ -915,6 +947,29 @@ def configure_embedding_bounds(
             _apply(current.inner)
 
     _apply(provider)
+
+
+def provider_from_config(config: Any) -> EmbeddingProvider:
+    """Create the provider of the configured model, with the configured cache.
+
+    There is no local fallback: its vectors have another length than those of a remote model, and
+    a collection refuses them. A cache that cannot be opened is left out, with a warning.
+    """
+    kb = config.knowledge_base
+    model: dict[str, Any] = {"model": kb.embedding_model, "use_local_fallback": False}
+    if not kb.embedding_cache_enabled:
+        return create_embedding_provider(**model)
+    try:
+        return create_embedding_provider(
+            **model,
+            cache_enabled=True,
+            cache_path=kb.embedding_cache_path,
+            cache_ttl_days=kb.embedding_cache_ttl_days,
+        )
+    except (OSError, sqlite3.Error) as error:
+        path = str(kb.embedding_cache_path)
+        logger.warning("embedding_cache_unavailable", path=path, error=str(error))
+        return create_embedding_provider(**model)
 
 
 def create_embedding_provider(

@@ -28,11 +28,12 @@ def test_abstract_absent_is_omitted_not_none():
 class _StubColl:
     def get(self, **kwargs):
         return {
+            "ids": ["p1_metadata", "p1_chunk_0", "p2_metadata"],
             "metadatas": [
                 {"paper_id": "p1", "title": "T1", "doi": "10.1/p1", "abstract": "abs one"},
                 {"paper_id": "p1", "chunk_index": 1},  # later chunk, no abstract
                 {"paper_id": "p2", "title": "T2", "doi": "10.1/p2"},  # no abstract
-            ]
+            ],
         }
 
 

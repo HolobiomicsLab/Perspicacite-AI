@@ -27,6 +27,7 @@ from perspicacite.rag.modes.base import BaseRAGMode
 from perspicacite.rag.telemetry import emit_phase
 from perspicacite.rag.utils import format_references
 from perspicacite.rag.web_search import describe_search_warning
+from perspicacite.retrieval.hybrid import vector_weight_of
 from perspicacite.retrieval.recency import apply_recency_weighting
 from perspicacite.search.scilex_adapter import SciLExAdapter
 
@@ -126,6 +127,28 @@ class SurveySession:
             "selected_count": len(self.selected_papers),
             "created_at": self.created_at.isoformat(),
         }
+
+
+def _candidates_from_hits(hits: list[dict[str, Any]]) -> list["PaperCandidate"]:
+    """Return the papers that a search in a KB found, with their abstract or the passage found."""
+    papers: dict[str, PaperCandidate] = {}
+    for hit in hits:
+        meta = hit.get("metadata")
+        about = getattr(meta, "abstract", None) or hit.get("text") or ""
+        paper_id = hit.get("paper_id") or str(uuid.uuid4())
+        if paper_id in papers or not about.strip():
+            continue
+        authors = (getattr(meta, "authors", None) or "").split(",")
+        papers[paper_id] = PaperCandidate(
+            id=paper_id,
+            title=getattr(meta, "title", None) or "Unknown title",
+            authors=[author.strip() for author in authors if author.strip()],
+            year=getattr(meta, "year", None),
+            abstract=about[:2000],
+            doi=getattr(meta, "doi", None),
+            citation_count=0,
+        )
+    return list(papers.values())
 
 
 class LiteratureSurveyRAGMode(BaseRAGMode):
@@ -433,37 +456,10 @@ class LiteratureSurveyRAGMode(BaseRAGMode):
                 _diag["kb_fallback_tried"] = True
                 try:
                     retriever = self._build_kb_retriever(request, vector_store, embedding_provider)
-                    kb_results = await retriever.search(request.query, top_k=30)
-                    # Build PaperCandidate objects from KB chunks (chunk_text as abstract)
-                    seen_pids: set[str] = set()
-                    kb_candidates: list[PaperCandidate] = []
-                    for r in kb_results:
-                        pid = r.get("paper_id") or ""
-                        if pid and pid in seen_pids:
-                            continue
-                        if pid:
-                            seen_pids.add(pid)
-                        meta = r.get("metadata")
-                        chunk_text = r.get("chunk_text") or ""
-                        if not chunk_text.strip():
-                            continue
-                        title = (getattr(meta, "title", None) or "Unknown title")
-                        year = getattr(meta, "year", None)
-                        doi = getattr(meta, "doi", None)
-                        authors_raw = getattr(meta, "authors", None) or []
-                        authors = (
-                            [a if isinstance(a, str) else getattr(a, "name", str(a)) for a in authors_raw]
-                            if authors_raw else []
-                        )
-                        kb_candidates.append(PaperCandidate(
-                            id=pid or str(uuid.uuid4()),
-                            title=title,
-                            authors=authors,
-                            year=year,
-                            abstract=chunk_text[:800],  # first 800 chars as abstract
-                            doi=doi,
-                            citation_count=0,
-                        ))
+                    kb_results = await retriever.search(
+                        request.query, top_k=30, vector_weight=vector_weight_of(request, True)
+                    )
+                    kb_candidates = _candidates_from_hits(kb_results)
                     _diag["kb_chunks_found"] = len(kb_candidates)
                     if kb_candidates:
                         session.papers = kb_candidates
@@ -835,7 +831,9 @@ class LiteratureSurveyRAGMode(BaseRAGMode):
         context_block = ""
         try:
             retriever = self._build_kb_retriever(request, vector_store, embedding_provider)
-            results = await retriever.search(request.query, top_k=top_k)
+            results = await retriever.search(
+                request.query, top_k=top_k, vector_weight=vector_weight_of(request, True)
+            )
             if results:
                 lines: list[str] = []
                 seen_pids: set[str] = set()

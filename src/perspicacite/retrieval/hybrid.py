@@ -7,14 +7,73 @@ This module implements hybrid retrieval as described in the release package:
 - Score normalization and combination
 """
 
+import asyncio
+from collections.abc import Sequence
 from typing import Any
 
 import numpy as np
 from rank_bm25 import BM25Okapi
 
+from perspicacite.llm.embeddings import EmbeddingFailedError
 from perspicacite.logging import get_logger
+from perspicacite.models.search import RetrievedChunk, SearchFilters
+from perspicacite.retrieval.words import rarity_of_words, words_of
 
 logger = get_logger("perspicacite.retrieval.hybrid")
+
+
+async def search_collections(
+    vector_store: Any,
+    collections: Sequence[str],
+    question: str,
+    embedding: list[float],
+    *,
+    top_k: int,
+    filters: SearchFilters | None = None,
+    vector_weight: float = 0.5,
+) -> list[RetrievedChunk]:
+    """Return the chunks closest to a question by meaning and by words, the best first.
+
+    Both are looked for in the whole collections: a chunk that the vectors miss is found by its
+    words. The score is the mean of the cosine and of the share of the question's words that the
+    chunk holds, rare words counting more. What a word counts for comes from all the collections
+    together, so that a KB of one paper compares with a large one.
+
+    ``vector_weight=1`` leaves the words out. Among several collections, each chunk says in
+    ``kb_name`` where it comes from, and one that cannot be read is skipped with a warning.
+    """
+    options: dict[str, Any] = {"filters": filters} if filters else {}
+    if vector_weight < 1 and getattr(vector_store, "searches_words", False) is True:
+        rarity = await _rarity_in(vector_store, collections, question)
+        options |= {"words": rarity, "vector_weight": vector_weight}
+    hits: list[RetrievedChunk] = []
+    for collection in collections:
+        try:
+            found = await vector_store.search(
+                collection=collection, query_embedding=embedding, top_k=top_k, **options
+            )
+        except EmbeddingFailedError:
+            raise  # a degenerate query fails against every collection
+        except Exception as error:
+            if len(collections) == 1:
+                raise
+            logger.warning("search_collection_failed", collection=collection, error=str(error))
+            continue
+        if len(collections) > 1:
+            for hit in found:
+                hit.kb_name = collection
+        hits += found
+    return sorted(hits, key=lambda hit: hit.score, reverse=True)[:top_k]
+
+
+async def _rarity_in(
+    vector_store: Any, collections: Sequence[str], question: str
+) -> dict[str, float]:
+    """Return what each word of a question counts for in these collections."""
+    read = await asyncio.gather(
+        *(vector_store.word_index(name) for name in collections), return_exceptions=True
+    )
+    return rarity_of_words(question, [i for i in read if not isinstance(i, BaseException)])
 
 
 def resolve_hybrid_weights(
@@ -37,6 +96,14 @@ def resolve_hybrid_weights(
     if total <= 0:
         return default
     return rv / total, rb / total
+
+
+def vector_weight_of(request: Any, use_hybrid: bool) -> float:
+    """Return what the meaning counts for in the search of a request. 1 leaves the words out."""
+    asked = getattr(request, "use_hybrid", None)
+    if not (use_hybrid if asked is None else asked):
+        return 1.0
+    return resolve_hybrid_weights(request)[0]
 
 
 def normalize_scores(scores: np.ndarray) -> np.ndarray:
@@ -174,7 +241,7 @@ def compute_bm25_scores(
         return np.array([])
 
     # Tokenize documents
-    tokenized_docs = [doc.lower().split() for doc in documents]
+    tokenized_docs = [words_of(doc) for doc in documents]
 
     # Guard: BM25Okapi raises ZeroDivisionError when every document is empty
     # (no tokens).  This happens on semantic KBs (e.g. BEIR citation-prediction)
@@ -186,7 +253,7 @@ def compute_bm25_scores(
     bm25 = BM25Okapi(tokenized_docs)
 
     # Tokenize query
-    tokenized_query = query.lower().split()
+    tokenized_query = words_of(query)
 
     # Get scores
     scores = bm25.get_scores(tokenized_query)

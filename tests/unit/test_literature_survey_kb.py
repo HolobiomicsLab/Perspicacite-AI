@@ -16,6 +16,7 @@ def _make_mode():
 
 def _fake_request(kb_names: list[str], query: str = "protein folding"):
     req = MagicMock()
+    req.use_hybrid = req.vector_weight = req.bm25_weight = None
     req.kb_names = kb_names
     req.kb_name = kb_names[0] if kb_names else "default"
     req.query = query
@@ -340,3 +341,30 @@ def test_filter_known_papers_noop_with_empty_known_ids():
     papers = [MagicMock(id="doi:10.1/a", doi="10.1/a")]
     result = mode._filter_known_papers(papers, set())
     assert len(result) == 1
+
+
+# ── the papers of a KB as the papers of the survey ───────────────────────────
+
+def test_the_hits_of_a_kb_become_the_papers_of_a_survey():
+    from perspicacite.models.documents import ChunkMetadata
+    from perspicacite.rag.modes.literature_survey import _candidates_from_hits
+
+    def hit(paper_id, index, text, **about):  # as DynamicKnowledgeBase.search returns it
+        about = {"title": "T", "authors": "Ada Lovelace, Alan Turing", "year": 2020} | about
+        meta = ChunkMetadata(paper_id=paper_id, chunk_index=index, **about)
+        return {"text": text, "score": 0.5, "paper_id": paper_id, "metadata": meta}
+
+    papers = _candidates_from_hits(
+        [
+            hit("a", 3, "a passage of a"),
+            hit("a", 4, "another passage of a"),
+            hit("b", 0, "the record of b", abstract="The abstract of b.", authors=None),
+            hit("c", 2, "  "),
+        ]
+    )
+
+    assert [(p.id, p.abstract) for p in papers] == [
+        ("a", "a passage of a"),
+        ("b", "The abstract of b."),
+    ]
+    assert [p.authors for p in papers] == [["Ada Lovelace", "Alan Turing"], []]

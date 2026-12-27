@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 
 
 @pytest.fixture
-def client(tmp_path):
+def client(tmp_path, monkeypatch):
     from perspicacite.config.schema import Config
     from perspicacite.web.routers import kb as kb_router
 
@@ -16,11 +16,9 @@ def client(tmp_path):
     cfg.capsule.root = tmp_path / "capsules"
     cfg.capsule.root.mkdir(parents=True)
 
-    class _State:
-        config = cfg
-
+    # The one that the server has.
+    monkeypatch.setattr(kb_router.app_state, "config", cfg, raising=False)
     app = FastAPI()
-    app.state.app_state = _State()
     app.include_router(kb_router.router)
     return TestClient(app), cfg.capsule.root
 

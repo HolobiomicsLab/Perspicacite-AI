@@ -37,6 +37,26 @@ async def test_extract_claims_drops_out_of_vocab_qualifier():
     assert claims == []
 
 
+GOOD = {"context": "x", "subject": "s", "qualifier": "inhibits", "relation": "r", "object": "o"}
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {"claims": ["a sentence", GOOD, None]},
+        {"claims": [GOOD | {"qualifier": ["inhibits"]}, GOOD]},
+        {"claims": [GOOD | {"evidence_type": ["data"], "source_type": {}}]},
+    ],
+    ids=["claims that are no objects", "a list as qualifier", "a list as type"],
+)
+async def test_a_malformed_claim_does_not_lose_the_others(answer):
+    llm = AsyncMock()
+    llm.complete = AsyncMock(return_value=json.dumps(answer))
+    claims = await extract_claims(llm_client=llm, passages=[{"chunk_text": "t"}], context="c")
+    assert [claim["subject"] for claim in claims] == ["s"]
+
+
 @pytest.mark.unit
 @pytest.mark.parametrize(
     "wrapper",
@@ -66,6 +86,27 @@ async def test_extract_claims_strips_markdown_json_fence(wrapper):
     assert len(claims) == 1
     assert claims[0]["qualifier"] == "inhibits"
     assert claims[0]["subject"] == "compound A"
+
+
+@pytest.mark.unit
+async def test_the_claims_before_a_cut_are_kept():
+    slots = dict.fromkeys(("context", "subject", "relation", "object"), "s")
+    whole = json.dumps({"claims": [slots | {"qualifier": "inhibits"}]})
+    llm = AsyncMock()
+    llm.complete = AsyncMock(return_value=whole.removesuffix("]}") + ', {"context": "y", "sub')
+    claims = await extract_claims(llm_client=llm, passages=[{"chunk_text": "t"}], strict=True)
+    assert [c["subject"] for c in claims] == ["s"]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("answer", ["", "No claim here.", "[1, 2]", "{}"])
+async def test_an_unreadable_answer_is_an_error_when_asked(answer):
+    llm = AsyncMock()
+    llm.complete = AsyncMock(return_value=answer)
+    call = dict(llm_client=llm, passages=[{"chunk_text": "t"}])
+    assert await extract_claims(**call) == []
+    with pytest.raises(ValueError, match="no list of claims"):
+        await extract_claims(**call, strict=True)
 
 
 @pytest.mark.unit

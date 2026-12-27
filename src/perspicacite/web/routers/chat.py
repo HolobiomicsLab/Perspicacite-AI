@@ -15,7 +15,7 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, PrivateAttr, field_validator, model_validator
 
 from perspicacite.integrations import retraction_watch
 from perspicacite.models.rag import RAGMode
@@ -37,6 +37,8 @@ RAG_MODE_MAP = {
     "contradiction": RAGMode.CONTRADICTION,
     "reasoning": RAGMode.REASONING,
 }
+# The agentic mode has its own route to the orchestrator.
+CHAT_MODES = (*RAG_MODE_MAP, "agentic")
 
 router = APIRouter()
 
@@ -350,9 +352,19 @@ class ChatRequest(BaseModel):
     mode: str = Field(
         default="basic",
         description=(
-            "RAG mode: basic, advanced, deep_research, agentic, literature_survey, contradiction (profound is a deprecated alias for deep_research)"
+            "RAG mode: basic, advanced, deep_research, agentic, literature_survey, contradiction, "
+            "reasoning (profound is a deprecated alias for deep_research)"
         ),
     )
+
+    @field_validator("mode")
+    @classmethod
+    def _known_mode(cls, mode: str) -> str:
+        """Refuse an unknown mode: the basic mode would run under its name."""
+        if mode not in CHAT_MODES:
+            raise ValueError(f"Unknown mode '{mode}'. Choose one of: {', '.join(CHAT_MODES)}")
+        return mode
+
     stream: bool = Field(default=True, description="Stream the response")
     max_papers: int = Field(
         default=3, ge=1, le=50, description="Maximum papers to display in results"
@@ -433,6 +445,19 @@ class ChatRequest(BaseModel):
             "None = LLM-determined."
         ),
     )
+    recency_weight: float | None = Field(
+        default=None,
+        ge=0.0,
+        le=1.0,
+        description="Preference for recent papers in the ranking, from 0 (none) to 1.",
+    )
+    recency_half_life_years: float | None = Field(
+        default=None,
+        gt=0.0,
+        description="Age at which recency_weight counts a paper for half. 8 years when unset.",
+    )
+    # What an earlier turn says about this question, for the search of the basic mode.
+    _resolved_context: str | None = PrivateAttr(default=None)
     use_hyde: bool = Field(
         default=False,
         description=(
@@ -493,11 +518,10 @@ async def chat_endpoint(request: ChatRequest, raw_request: Request):
             logger.info(f"Created new conversation: {conversation_id} for session {session_id}")
 
     # --- Grounding context resolution for basic mode ---
-    resolved_context: str | None = None
     if request.mode == "basic":
         if request.context is not None:
             # Explicit client-provided context (empty string = disable)
-            resolved_context = request.context or None
+            request._resolved_context = request.context or None
         else:
             # Auto-extract from last assistant turn
             prior_excerpt: str | None = None
@@ -506,7 +530,7 @@ async def chat_endpoint(request: ChatRequest, raw_request: Request):
                     prior_excerpt = msg.content
                     break
             if prior_excerpt:
-                resolved_context = await extract_grounding_context(
+                request._resolved_context = await extract_grounding_context(
                     prior_excerpt=prior_excerpt,
                     query=request.query,
                     app_state=app_state,
@@ -518,14 +542,12 @@ async def chat_endpoint(request: ChatRequest, raw_request: Request):
         )
     else:
         # Non-streaming: consume the SSE stream internally, return JSON
-        if request.mode == "basic":
-            return await _invoke_basic_rag(request, conversation_id, context=resolved_context)
-
         answer = ""
         sources = []
         papers_list = []
         answer_tokens = []
         error_message = None
+        usage = None
         event_count = 0
 
         async for event in agentic_chat_stream(request, conversation_id):
@@ -572,6 +594,9 @@ async def chat_endpoint(request: ChatRequest, raw_request: Request):
                 # Bug 1: Use "papers" key, not "count"
                 papers_list = data.get("papers", [])
 
+            elif event_type == "done":
+                usage = data.get("usage")
+
             elif event_type == "error":
                 # Bug 3: Capture error instead of swallowing
                 error_message = data.get("message", "Unknown pipeline error")
@@ -590,7 +615,29 @@ async def chat_endpoint(request: ChatRequest, raw_request: Request):
             "sources": sources,
             "papers_found": len(papers_list) or len(sources),
             "conversation_id": conversation_id,
+            "usage": usage,
         }
+
+
+def _named_kbs(request: ChatRequest) -> list[str]:
+    """Return the KBs that the question names."""
+    return request.kb_names or ([request.kb_name] if request.kb_name else [])
+
+
+async def _metas_to_query(names: list[str]) -> tuple[list[Any], str | None]:
+    """Return the records of the KBs to query, or the reason why they cannot be.
+
+    ``default`` alone is what a client sends for no KB: it can be missing.
+    """
+    from perspicacite.retrieval.multi_kb import check_embedding_compat
+
+    if not app_state.session_store:
+        return [], None
+    metas = [await app_state.session_store.get_kb_metadata(name) for name in names]
+    missing = [name for name, meta in zip(names, metas, strict=True) if meta is None]
+    if missing:
+        return [], None if names == ["default"] else f"Knowledge base not found: {missing[0]}"
+    return metas, check_embedding_compat(metas)
 
 
 async def agentic_chat_stream(request: ChatRequest, conversation_id: str | None = None):
@@ -768,6 +815,21 @@ async def agentic_chat_stream(request: ChatRequest, conversation_id: str | None 
             logger.warning(f"Failed to save assistant message: {e}")
 
 
+def _searched_together(names: list[str], metas: list[Any], server_model: str | None) -> list[str]:
+    """Return the KBs, given from the best match, that one embedding model can search.
+
+    This is the model of the server when one of them has it, or else that of the best match.
+    """
+    from perspicacite.retrieval.multi_kb import canonical_embedding_fingerprint
+
+    models = [
+        canonical_embedding_fingerprint(getattr(meta, "embedding_model", None)) for meta in metas
+    ]
+    wanted = canonical_embedding_fingerprint(server_model)
+    wanted = wanted if wanted in models else models[0]
+    return [name for name, model in zip(names, models, strict=True) if model == wanted]
+
+
 async def _copyright_filter_for_router(
     *, full_answer: str, sources: list[dict[str, Any]],
 ) -> str:
@@ -810,6 +872,29 @@ async def _copyright_filter_for_router(
     except Exception as exc:
         logger.warning(f"router_copyright_filter_inner_failed: {exc}")
         return full_answer
+
+
+async def _prepare_agentic_kbs(request: ChatRequest) -> str | None:
+    """Give the agentic mode the KBs of the question and their embedding model.
+
+    Returns the reason when they cannot be queried.
+    """
+    from perspicacite.rag.agentic.context import set_request_overrides
+    from perspicacite.rag.kb_compat import provider_for_kb
+
+    metas, refusal = await _metas_to_query(_named_kbs(request))
+    if refusal:
+        return refusal
+    model_of_the_kbs = None  # that of the server
+    if metas:
+        model_of_the_kbs = provider_for_kb(metas[0], app_state.embedding_provider, app_state.config)
+    set_request_overrides(
+        recency_weight=request.recency_weight,
+        recency_half_life_years=request.recency_half_life_years,
+        kb_metas=metas,
+        embedding_provider=model_of_the_kbs,
+    )
+    return None
 
 
 async def _stream_agentic(request: ChatRequest, conversation_id: str | None = None):
@@ -883,10 +968,15 @@ async def _stream_agentic(request: ChatRequest, conversation_id: str | None = No
     if known_retractions:
         known_retractions.refresh_in_background()
 
+    refusal = await _prepare_agentic_kbs(request)
+    if refusal:
+        yield f"data: {json.dumps({'type': 'error', 'message': refusal})}\n\n"
+        return
+
     async for event in app_state.orchestrator.chat(
         query=request.query,
         session_id=request.session_id,
-        kb_name=request.kb_name,
+        kb_name=next(iter(_named_kbs(request)), None),
         stream=True,
         max_papers_to_download=request.max_papers_to_download,
         databases=request.databases,
@@ -990,7 +1080,8 @@ async def _stream_agentic(request: ChatRequest, conversation_id: str | None = No
         )
 
     # End of stream
-    yield f"data: {json.dumps({'type': 'done', 'message_id': assistant_message_id})}\n\n"
+    done = {"type": "done", "message_id": assistant_message_id, "usage": collector.usage()}
+    yield f"data: {json.dumps(done)}\n\n"
 
     # Persist provenance record — best-effort, never raise
     if app_state.provenance_store is not None:
@@ -1006,7 +1097,7 @@ async def _stream_rag_mode(request: ChatRequest, conversation_id: str | None = N
     from perspicacite.models.rag import RAGRequest as RAGReq
 
     # Map string mode to RAGMode enum using the module-level constant
-    rag_mode = RAG_MODE_MAP.get(request.mode, RAGMode.BASIC)
+    rag_mode = RAG_MODE_MAP[request.mode]
 
     logger.info(f"Using RAGEngine with mode: {rag_mode.value}")
 
@@ -1076,79 +1167,34 @@ async def _stream_rag_mode(request: ChatRequest, conversation_id: str | None = N
         )
         # Auto-routing (esp. the default BM25 text router) can surface KBs
         # across embedding models — e.g. a legacy all-MiniLM KB alongside
-        # text-embedding-3-large ones. They can't be queried together, and a
-        # KB in a different family than the running embedding provider can't
-        # be queried here at all (dimension mismatch). Narrow to the family
-        # the server can actually query instead of failing outright.
+        # text-embedding-3-large ones. They can't be queried together, so one
+        # family is kept instead of failing outright.
         picked = [h.kb_name for h in hits]
         if len(picked) == 1:
             effective_kb_name = picked[0]
         else:
-            from perspicacite.retrieval.multi_kb import (
-                canonical_embedding_fingerprint,
-            )
-
             metas = [await app_state.session_store.get_kb_metadata(n) for n in picked]
-            server_fp = canonical_embedding_fingerprint(
-                getattr(getattr(app_state, "embedding_provider", None), "model_name", None)
+            server = getattr(app_state, "embedding_provider", None)
+            compatible = _searched_together(
+                picked, metas, getattr(server, "model_name", None)
             )
-            # Prefer the running server's embedding family; fall back to the
-            # most-relevant (top-ranked) KB's family if the server model is
-            # unknown.
-            target_fp = server_fp or next(
-                (
-                    canonical_embedding_fingerprint(getattr(m, "embedding_model", None))
-                    for m in metas
-                    if m is not None
-                ),
-                None,
-            )
-            compatible = [
-                n
-                for n, m in zip(picked, metas)
-                if m is not None
-                and canonical_embedding_fingerprint(getattr(m, "embedding_model", None))
-                == target_fp
-            ]
-            dropped = [n for n in picked if n not in compatible]
-            if dropped:
-                logger.info(
-                    f"auto-route narrowed to embedding family {target_fp!r}: "
-                    f"querying {compatible}, dropped {dropped}"
-                )
-            if not compatible:
-                yield (
-                    "data: " + json.dumps({
-                        "type": "error",
-                        "message": (
-                            f"Auto-routing matched {picked}, but none share the "
-                            f"running server's embedding model ({target_fp}). Pick a "
-                            "knowledge base with that embedding directly, or restart "
-                            "the server with the matching embedding config."
-                        ),
-                    }) + "\n\n"
-                )
-                return
+            if len(compatible) < len(picked):
+                logger.info(f"auto-route: querying {compatible} among {picked}")
             if len(compatible) == 1:
                 effective_kb_name = compatible[0]
             else:
                 effective_kb_names = compatible
 
-    elif request.kb_names and len(request.kb_names) > 1 and app_state.session_store:
-        from perspicacite.retrieval.multi_kb import check_embedding_compat
-
-        metas = [await app_state.session_store.get_kb_metadata(n) for n in request.kb_names]
-        missing = next((request.kb_names[i] for i, m in enumerate(metas) if m is None), None)
-        if missing is not None:
-            yield f"data: {json.dumps({'type': 'error', 'message': f'Knowledge base not found: {missing}'})}\n\n"
+    else:
+        named = _named_kbs(request)
+        _, refusal = await _metas_to_query(named)
+        if refusal:
+            yield f"data: {json.dumps({'type': 'error', 'message': refusal})}\n\n"
             return
-        compat_msg = check_embedding_compat(metas)
-        if compat_msg:
-            yield f"data: {json.dumps({'type': 'error', 'message': compat_msg})}\n\n"
-            return
-        effective_kb_names = request.kb_names
-    elif request.kb_names and len(request.kb_names) == 1:
-        effective_kb_name = request.kb_names[0]
+        if len(named) > 1:
+            effective_kb_names = named
+        elif named:
+            effective_kb_name = named[0]
 
     # Resolve provider/model from server-side config so the chat router
     # respects llm.default_provider / llm.default_model from config.yml
@@ -1179,6 +1225,8 @@ async def _stream_rag_mode(request: ChatRequest, conversation_id: str | None = N
         ),
         bm25_weight=request.bm25_weight,
         vector_weight=request.vector_weight,
+        recency_weight=request.recency_weight,
+        recency_half_life_years=request.recency_half_life_years,
         use_hyde=getattr(request, "use_hyde", False),
     )
     # Thread app_state and grounding context onto the RAGRequest so that
@@ -1281,7 +1329,12 @@ async def _stream_rag_mode(request: ChatRequest, conversation_id: str | None = N
                         )
                 except Exception as _exc:  # noqa: BLE001
                     logger.warning(f"asb_metadata_emit_failed: {_exc}")
-                yield f"data: {json.dumps({'type': 'done', 'message_id': assistant_message_id})}\n\n"
+                done = {
+                    "type": "done",
+                    "message_id": assistant_message_id,
+                    "usage": json.loads(event.data).get("usage"),
+                }
+                yield f"data: {json.dumps(done)}\n\n"
                 return
 
             elif event.event == "code_excerpt":
@@ -1318,63 +1371,3 @@ async def _stream_rag_mode(request: ChatRequest, conversation_id: str | None = N
 
     # End of stream (fallback if no done event)
     yield f"data: {json.dumps({'type': 'done', 'message_id': assistant_message_id})}\n\n"
-
-
-async def _invoke_basic_rag(
-    request: "ChatRequest",
-    conversation_id: str | None = None,
-    *,
-    context: str | None = None,
-) -> dict:
-    """Dispatch basic RAG mode with optional grounding context.
-
-    Wraps ``_stream_rag_mode`` for basic mode.
-    Separated into a named helper so tests can patch it and verify the
-    grounding context was threaded through correctly.
-    """
-    answer = ""
-    sources: list = []
-    papers_list: list = []
-    answer_tokens: list[str] = []
-
-    # Propagate the resolved grounding context so _stream_rag_mode can
-    # thread it onto the RAGRequest for BasicRAGMode.execute to consume.
-    try:
-        object.__setattr__(request, "_resolved_context", context)
-    except Exception:
-        pass
-
-    async for event in _stream_rag_mode(request, conversation_id):
-        if not event.startswith("data:"):
-            continue
-        try:
-            data = json.loads(event[5:].strip())
-        except Exception:
-            continue
-        etype = data.get("type", "")
-        if etype == "answer":
-            cb64 = data.get("content_b64")
-            if cb64:
-                answer = base64.b64decode(cb64).decode("utf-8", errors="replace")
-            elif "content" in data:
-                answer = str(data["content"])
-        elif etype == "token":
-            db64 = data.get("delta_b64")
-            if db64:
-                answer_tokens.append(base64.b64decode(db64).decode("utf-8", errors="replace"))
-            elif "delta" in data:
-                answer_tokens.append(str(data["delta"]))
-        elif etype == "source":
-            sources.append(data.get("source", {}))
-        elif etype == "papers_found":
-            papers_list = data.get("papers", [])
-
-    if not answer and answer_tokens:
-        answer = "".join(answer_tokens)
-
-    return {
-        "answer": answer,
-        "sources": sources,
-        "papers_found": len(papers_list) or len(sources),
-        "conversation_id": conversation_id,
-    }
