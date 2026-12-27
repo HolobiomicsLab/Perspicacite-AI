@@ -265,6 +265,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   instead of "Application startup failed".
 - A key that DeepSeek or OpenAI refuses is reported as missing or invalid. The message said that the
   quota was exhausted and advised to wait.
+- Every page that follows an import gets all its steps, from the first one. Two tabs open on the same
+  import shared them. A page could also wait for ever, when the import ended as the page arrived, or
+  when the server had stopped in the middle.
 
 ### Removed
 
