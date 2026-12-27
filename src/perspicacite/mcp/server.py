@@ -53,7 +53,7 @@ from perspicacite.pipeline.asb.collection_ingest import (
     ingest_asb_skill_collection,
 )
 from perspicacite.pipeline.asb.edam_filter import edam_pre_filter
-from perspicacite.rag.kb_compat import provider_for_kb
+from perspicacite.rag.kb_compat import open_kb_to_add, provider_for_kb
 from perspicacite.rag.paper_metadata_codec import decode_paper_metadata_json
 
 logger = get_logger("perspicacite.mcp.server")
@@ -183,13 +183,6 @@ def _json_ok(data: dict[str, Any]) -> str:
         ensure_ascii=False,
         default=str,
     )
-
-
-def _normalize_paper_id(paper_id: str) -> str:
-    """Strip the ``doi:`` prefix some surfaces use, so lookups match the
-    bare-DOI form stored in the KB. ``doi:10.1038/x`` → ``10.1038/x``.
-    """
-    return paper_id[4:] if paper_id.startswith("doi:") else paper_id
 
 
 def _json_error(message: str, **extra: Any) -> str:
@@ -370,55 +363,24 @@ async def _resolve_push_input(inp: dict, *, http_client: Any) -> tuple[dict, str
     """
     # BibTeX route: parse and recurse with the parsed dict.
     if inp.get("bibtex"):
-        try:
-            import bibtexparser
-        except ImportError as exc:
-            raise RuntimeError("bibtexparser not installed; pip install bibtexparser") from exc
         import re as _re
 
-        bib = bibtexparser.loads(inp["bibtex"])
-        if not bib.entries:
-            raise RuntimeError("bibtex string contained no entries")
-        e = bib.entries[0]
+        from perspicacite.models.latex import bibtex_names, latex_to_text
+        from perspicacite.pipeline.bibtex_kb import doi_of_entry, read_entries
 
-        def _unbrace(s: str) -> str:
-            """Recursively strip BibTeX ``{...}`` case-preservation braces.
-            ``The {Evolving} {Role} of {LLM}`` → ``The Evolving Role of LLM``."""
-            if not s:
-                return s
-            prev = None
-            while s != prev:
-                prev = s
-                s = _re.sub(r"\{([^{}]*)\}", r"\1", s)
-            # Collapse runs of whitespace introduced by removed braces
-            return _re.sub(r"\s+", " ", s).strip()
+        entries, unread = read_entries(inp["bibtex"])
+        if not entries:
+            reason = f"entry {unread[0]['reason']}" if unread else "string contained no entries"
+            raise RuntimeError(f"bibtex {reason}")
+        e = entries[0]
 
-        # arXiv promotion: prefer eprint+archivePrefix=arXiv (canonical),
-        # fall back to a url like ``arxiv.org/abs/<id>``. The synthesized
-        # ``10.48550/arXiv.<id>`` routes the entry through the DOI path
-        # (preprint item_type, real PDF fetch) instead of being demoted
-        # to a webpage when only ``url`` is present in the bib.
-        eprint = (e.get("eprint") or "").strip()
-        archive_prefix = (e.get("archiveprefix") or e.get("archivePrefix") or "").lower()
-        arxiv_id: str | None = None
-        if (
-            archive_prefix == "arxiv" and _re.match(r"^[0-9]{4}\.[0-9]{4,6}$", eprint)
-        ) or _re.match(r"^[0-9]{4}\.[0-9]{4,6}$", eprint):
-            arxiv_id = eprint
-        elif e.get("url"):
-            m = _re.search(
-                r"arxiv\.org/(?:abs|pdf)/([0-9]{4}\.[0-9]{4,6})",
-                e.get("url", ""),
-            )
-            if m:
-                arxiv_id = m.group(1)
-
-        explicit_doi = (e.get("doi") or "").strip().rstrip(".") or None
-        synthetic_doi = f"10.48550/arXiv.{arxiv_id}" if arxiv_id else None
-
-        promoted_title = _unbrace(e.get("title", ""))
+        # An arXiv number goes the DOI way too (preprint item_type, real PDF fetch) instead of
+        # being demoted to a webpage.
+        explicit_doi = doi_of_entry(e)
+        promoted_title = latex_to_text(e.get("title") or "")
         promoted_authors = [
-            _unbrace(a.strip()) for a in (e.get("author") or "").split(" and ") if a.strip()
+            f"{family}, {given}" if given else name
+            for name, given, family in bibtex_names(e.get("author") or "")
         ]
 
         # Last-resort: if the bib entry has no DOI and no usable URL
@@ -431,7 +393,6 @@ async def _resolve_push_input(inp: dict, *, http_client: Any) -> tuple[dict, str
         bib_url = (e.get("url") or "").strip()
         if (
             not explicit_doi
-            and not synthetic_doi
             and promoted_title
             and (not bib_url or _re.search(r"(github\.com|docs?\.)", bib_url))
         ):
@@ -465,13 +426,13 @@ async def _resolve_push_input(inp: dict, *, http_client: Any) -> tuple[dict, str
                 resolved_doi = None
 
         promoted = {
-            "doi": explicit_doi or synthetic_doi or resolved_doi,
+            "doi": explicit_doi or resolved_doi,
             "url": e.get("url") or "",
             "title": promoted_title,
             "year": e.get("year"),
             "authors": promoted_authors,
-            "journal": _unbrace(e.get("journal") or ""),
-            "abstract": _unbrace(e.get("abstract") or ""),
+            "journal": latex_to_text(e.get("journal") or ""),
+            "abstract": latex_to_text(e.get("abstract") or ""),
         }
         promoted = {k: v for k, v in promoted.items() if v}
         return await _resolve_push_input(promoted, http_client=http_client)
@@ -779,12 +740,7 @@ async def search_literature(
             from perspicacite.pipeline.enrichment.crossref_enrich import enrich_papers
 
             try:
-                papers = await asyncio.wait_for(enrich_papers(papers), timeout=10.0)
-            except asyncio.TimeoutError:
-                logger.warning(
-                    "mcp_search_literature_enrich_timeout", n_papers=len(papers)
-                )
-                # papers unchanged — proceed without enrichment
+                papers = await enrich_papers(papers, timeout_s=10.0)
             except Exception as _ee:
                 logger.warning("mcp_search_literature_enrich_failed", error=str(_ee))
 
@@ -1594,11 +1550,10 @@ async def get_paper_references(
 # =============================================================================
 
 
-# Embedding families strong enough that a general cross-encoder reranker and a
-# BM25 hybrid blend tend to HURT rather than help (the embedder already produces
-# a near-perfect top-k). See docs/concepts/embeddings-and-reranking.md. Heuristic
-# substring match on the embedding model id — conservative: anything not matched
-# is treated as a "standard" embedder where rerank + hybrid help.
+# Embedding families strong enough that a general cross-encoder reranker tends to
+# HURT rather than help (the embedder already produces a near-perfect top-k). See
+# docs/concepts/embeddings-and-reranking.md. Heuristic substring match on the
+# embedding model id: anything not matched is treated as a "standard" embedder.
 _STRONG_EMBEDDING_MARKERS = (
     "qwen3-embedding", "codestral-embed", "text-embedding-3-large",
     "gemini-embedding", "e5-mistral", "gte-qwen", "embed-v",  # cohere embed-v*
@@ -1606,23 +1561,23 @@ _STRONG_EMBEDDING_MARKERS = (
 
 
 def _retrieval_hint(embedding_model: str) -> dict:
-    """Derive a reranker/hybrid recommendation from the KB's embedding model.
+    """Derive a reranker recommendation from the KB's embedding model.
 
     Heuristic, backed by docs/concepts/embeddings-and-reranking.md: strong
-    instruction-tuned / large API embedders should NOT be reranked or
-    BM25-blended; weaker local embedders (MiniLM, base BGE, SPECTER2, PubMedBERT)
-    benefit from both.
+    instruction-tuned / large API embedders should NOT be reranked; weaker local
+    embedders (MiniLM, base BGE, SPECTER2, PubMedBERT) benefit from it. The words
+    of the question help all of them.
     """
     m = (embedding_model or "").lower()
     strong = any(marker in m for marker in _STRONG_EMBEDDING_MARKERS)
     return {
         "embedding_strength": "strong" if strong else "standard",
         "recommended_reranker": not strong,
-        "recommended_hybrid": not strong,
+        "recommended_hybrid": True,
         "note": (
-            "strong embedder — prefer pure vector (rerank + BM25 hybrid tend to hurt)"
+            "strong embedder — search with words and vectors, without reranking"
             if strong else
-            "standard embedder — cross-encoder rerank + BM25 hybrid usually help"
+            "standard embedder — words and vectors, and the cross-encoder rerank, help"
         ),
     }
 
@@ -1729,7 +1684,7 @@ async def search_knowledge_base(
     year_max: int | None = None,
 ) -> str:
     """
-    Search within a specific knowledge base (or multiple KBs) using semantic similarity.
+    Search within a specific knowledge base (or multiple KBs), by meaning and by words.
 
     Each paper is returned once, with its best passage: use this to find papers.
     To read several passages of a paper, use ``get_relevant_passages``.
@@ -2092,7 +2047,10 @@ async def add_papers_to_kb(
     Add papers to a knowledge base with automatic PDF download and indexing.
 
     Each paper dict should have at least 'title' and optionally 'doi', 'year',
-    'authors', 'abstract', 'citations'.
+    'authors', 'abstract', 'citations', 'full_text'.
+
+    A paper whose text is already in the KB is skipped, unless 'full_text' is given: the new
+    text then replaces the former one.
 
     Args:
         kb_name: Target knowledge base name
@@ -2108,19 +2066,22 @@ async def add_papers_to_kb(
     try:
         import hashlib
 
-        from perspicacite.models.kb import chroma_collection_name_for_kb
         from perspicacite.models.papers import Author, Paper, PaperSource
-        from perspicacite.rag.dynamic_kb import DynamicKnowledgeBase, KnowledgeBaseConfig
 
-        collection_name = chroma_collection_name_for_kb(kb_name)
         kb_meta = await state.session_store.get_kb_metadata(kb_name)
         if not kb_meta:
             return _json_error(f"Knowledge base '{kb_name}' not found")
 
         # Convert paper dicts to Paper models
         paper_models: list[Paper] = []
+        kept: list[dict] = []
         for pd in papers:
             paper_id = pd.get("doi") or hashlib.md5(pd.get("title", "").encode()).hexdigest()[:12]
+            if not pd.get("full_text") and await state.vector_store.holds_text_of(
+                kb_meta.collection_name, paper_id
+            ):
+                continue
+            kept.append(pd)
 
             authors = []
             for a in pd.get("authors", []):
@@ -2167,7 +2128,7 @@ async def add_papers_to_kb(
             # full_text, skip_content_fetch, missing/non-canonical DOI). These
             # are O(1) per paper and don't benefit from parallelism.
             fetch_idxs: list[int] = []
-            for i, (paper, pd) in enumerate(zip(paper_models, papers)):
+            for i, (paper, pd) in enumerate(zip(paper_models, kept, strict=True)):
                 # Caller can supply pre-fetched text directly via `full_text`
                 # (or pass `skip_content_fetch=True`) to bypass the slow
                 # Crossref/PMC/Unpaywall lookup loop. Useful for benchmark
@@ -2225,26 +2186,12 @@ async def add_papers_to_kb(
                         pdf_stats["failed"] += 1
 
         # Add to vector store
-        dkb_config = KnowledgeBaseConfig(
-            vector_size=state.embedding_provider.dimension,
-            chunk_size=state.config.knowledge_base.chunk_size,
-            chunk_overlap=state.config.knowledge_base.chunk_overlap,
-            chunking_method=state.config.knowledge_base.chunking_method,
-        )
-        dkb = DynamicKnowledgeBase(
-            state.vector_store,
-            state.embedding_provider,
-            config=dkb_config,
-        )
-        dkb.collection_name = collection_name
-        dkb._initialized = True
+        dkb = open_kb_to_add(state, kb_meta)
 
         chunks_added = await dkb.add_papers(paper_models, include_full_text=True)
 
         # Update metadata
-        kb_meta.paper_count = (kb_meta.paper_count or 0) + len(paper_models)
-        kb_meta.chunk_count = (kb_meta.chunk_count or 0) + chunks_added
-        await state.session_store.save_kb_metadata(kb_meta)
+        await state.session_store.save_kb_counts(kb_meta, state.vector_store)
 
         logger.info(
             "mcp_add_papers",
@@ -2258,6 +2205,7 @@ async def add_papers_to_kb(
                 "kb_name": kb_name,
                 "added_papers": len(paper_models),
                 "added_chunks": chunks_added,
+                "skipped_duplicates": len(papers) - len(paper_models),
                 "pdf_download": pdf_stats,
             }
         )
@@ -2352,24 +2300,19 @@ async def generate_report(
             Multiple IDs are composed into a CompositeAdapter; applies when
             ``extract_claims=True``. Requires indicium-adapters; silently ignored
             if not available.
-        bm25_weight: Override BM25 retrieval weight in [0.0, 1.0] for hybrid
-            retrieval modes (advanced, deep_research). None uses the config
-            default (0.5). Set to 1.0 for pure keyword retrieval, 0.0 for
-            pure vector retrieval. Complementary to vector_weight.
-        vector_weight: Override vector (semantic) retrieval weight in [0.0, 1.0]
-            for hybrid retrieval modes. None uses the config default (0.5).
-            Complementary to bm25_weight. Both can be set independently for
-            asymmetric hybrid weighting.
-        use_hybrid: Override hybrid (vector+BM25) retrieval for this call.
-            None = mode default. False = pure vector. Set False for KBs built
-            with a strong instruction-tuned embedder (Qwen3-Embedding,
-            codestral-embed, text-embedding-3-large) — BM25 blending hurts them.
-            Check list_knowledge_bases' retrieval_hint.recommended_hybrid.
+        bm25_weight: What the words of the question count for in the search of
+            the KB, from 0.0 (meaning only) to 1.0 (words only), in the basic
+            and advanced modes. None: 0.5 in basic; advanced lets the LLM
+            choose for each question. Complementary to vector_weight.
+        vector_weight: What the meaning counts for, from 0.0 to 1.0.
+            Complementary to bm25_weight; one of the two is enough.
+        use_hybrid: None = mode default (rag_modes.<mode>.use_hybrid). False
+            leaves the words out and searches by meaning only.
         use_reranker: Override cross-encoder reranking of web-search results.
-            None = server default. False = no rerank. Set False for the same
-            strong-embedder KBs (see retrieval_hint.recommended_reranker). Both
-            help weak embedders (MiniLM) and hurt strong ones — see
-            docs/concepts/embeddings-and-reranking.md.
+            None = server default. False = no rerank. Set False for KBs built
+            with a strong embedder (Qwen3-Embedding, codestral-embed,
+            text-embedding-3-large), see retrieval_hint.recommended_reranker
+            and docs/concepts/embeddings-and-reranking.md.
 
     Returns:
         JSON object with the following keys:
@@ -3145,7 +3088,6 @@ async def add_dois_to_kb(
         from perspicacite.models.papers import Author, Paper, PaperSource
         from perspicacite.pipeline.download import retrieve_paper_content
         from perspicacite.pipeline.download.article_xml import incomplete_texts
-        from perspicacite.rag.dynamic_kb import DynamicKnowledgeBase
 
         kb_meta = await state.session_store.get_kb_metadata(kb_name)
         if not kb_meta:
@@ -3259,18 +3201,11 @@ async def add_dois_to_kb(
                 }
             )
 
-        dkb = DynamicKnowledgeBase(
-            state.vector_store,
-            state.embedding_provider,
-        )
-        dkb.collection_name = collection_name
-        dkb._initialized = True
+        dkb = open_kb_to_add(state, kb_meta)
 
         chunks_added = await dkb.add_papers(papers_to_add, include_full_text=True)
 
-        kb_meta.paper_count = (kb_meta.paper_count or 0) + len(papers_to_add)
-        kb_meta.chunk_count = (kb_meta.chunk_count or 0) + chunks_added
-        await state.session_store.save_kb_metadata(kb_meta)
+        await state.session_store.save_kb_counts(kb_meta, state.vector_store)
 
         logger.info(
             "mcp_add_dois_to_kb",
@@ -4260,7 +4195,6 @@ async def add_local_papers_to_kb(
         validate_local_path,
     )
     from perspicacite.models.papers import Author, Paper, PaperSource
-    from perspicacite.rag.dynamic_kb import DynamicKnowledgeBase, KnowledgeBaseConfig
 
     state = _require_state()
     if isinstance(state, str):
@@ -4271,18 +4205,7 @@ async def add_local_papers_to_kb(
     if not kb_meta:
         return _json_error(f"Knowledge base '{kb_name}' not found")
 
-    from perspicacite.models.kb import chroma_collection_name_for_kb
-
-    collection_name = chroma_collection_name_for_kb(kb_name)
-    dkb_config = KnowledgeBaseConfig(
-        vector_size=state.embedding_provider.dimension,
-        chunk_size=state.config.knowledge_base.chunk_size,
-        chunk_overlap=state.config.knowledge_base.chunk_overlap,
-        chunking_method=state.config.knowledge_base.chunking_method,
-    )
-    dkb = DynamicKnowledgeBase(state.vector_store, state.embedding_provider, config=dkb_config)
-    dkb.collection_name = collection_name
-    dkb._initialized = True
+    dkb = open_kb_to_add(state, kb_meta)
 
     results: list[dict] = []
     total_chunks = 0
@@ -4365,9 +4288,7 @@ async def add_local_papers_to_kb(
             )
 
     papers_ok = sum(1 for r in results if r["status"] == "ok")
-    kb_meta.chunk_count = (kb_meta.chunk_count or 0) + total_chunks
-    kb_meta.paper_count = (kb_meta.paper_count or 0) + papers_ok
-    await state.session_store.save_kb_metadata(kb_meta)
+    await state.session_store.save_kb_counts(kb_meta, state.vector_store)
 
     return _json_ok({"papers_added": papers_ok, "added_chunks": total_chunks, "results": results})
 
@@ -4514,16 +4435,10 @@ async def ingest_urls_to_kb(
     if arxiv_dois:
         from perspicacite.models.papers import Author, Paper, PaperSource
         from perspicacite.pipeline.download import retrieve_paper_content
-        from perspicacite.rag.dynamic_kb import DynamicKnowledgeBase
 
         kb_meta = await state.session_store.get_kb_metadata(kb_name)
         if kb_meta is not None:
-            dkb = DynamicKnowledgeBase(
-                vector_store=state.vector_store,
-                embedding_service=state.embedding_provider,
-            )
-            dkb.collection_name = kb_meta.collection_name
-            dkb._initialized = True
+            dkb = open_kb_to_add(state, kb_meta)
             arxiv_papers: list[Paper] = []
             for original_url, doi in arxiv_dois:
                 try:
@@ -4566,9 +4481,7 @@ async def ingest_urls_to_kb(
             if arxiv_papers:
                 added = await dkb.add_papers(arxiv_papers, include_full_text=True)
                 arxiv_chunks = added
-                kb_meta.paper_count += len(arxiv_papers)
-                kb_meta.chunk_count += added
-                await state.session_store.save_kb_metadata(kb_meta)
+                await state.session_store.save_kb_counts(kb_meta, state.vector_store)
 
     reg = _InlineJob()
     page_chunks = 0
@@ -4607,22 +4520,20 @@ async def build_capsule(
         build_capsule as _build,
     )
     from perspicacite.pipeline.capsule_builder import (
-        locate_cached_pdf,
         resolve_paper_from_metadata,
+        row_of_paper,
     )
 
     kb = await mcp_state.session_store.get_kb_metadata(kb_name)
     if kb is None:
         return {"error": f"KB '{kb_name}' not found"}
     rows = await mcp_state.vector_store.list_paper_metadata(kb.collection_name)
-    row = next((r for r in rows if r.get("paper_id") == _normalize_paper_id(paper_id)), None)
+    row = row_of_paper(rows, paper_id)
     if row is None:
         return {"error": f"paper '{paper_id}' not found in KB '{kb_name}'"}
     paper = resolve_paper_from_metadata(row)
-    pdf_path = locate_cached_pdf(row)
     return await _build(
         paper=paper,
-        pdf_path=pdf_path,
         kb_name=kb_name,
         app_state=mcp_state,
         force=force,
@@ -4645,7 +4556,6 @@ async def build_capsules_for_kb(
         build_capsule as _build,
     )
     from perspicacite.pipeline.capsule_builder import (
-        locate_cached_pdf,
         resolve_paper_from_metadata,
     )
 
@@ -4664,11 +4574,9 @@ async def build_capsules_for_kb(
     counts = {"built": 0, "skipped": 0, "errored": 0}
     for row in rows:
         paper = resolve_paper_from_metadata(row)
-        pdf_path = locate_cached_pdf(row)
         try:
             res = await _build(
                 paper=paper,
-                pdf_path=pdf_path,
                 kb_name=kb_name,
                 app_state=mcp_state,
                 force=force,
@@ -4705,6 +4613,7 @@ async def fetch_paper_resources(
     from perspicacite.pipeline.capsule_builder import (
         capsule_dir_for,
         resolve_paper_from_metadata,
+        row_of_paper,
     )
     from perspicacite.pipeline.external.fetch_orchestrator import (
         fetch_paper_resources as _fetch,
@@ -4714,7 +4623,7 @@ async def fetch_paper_resources(
     if kb is None:
         return {"error": f"KB '{kb_name}' not found"}
     rows = await mcp_state.vector_store.list_paper_metadata(kb.collection_name)
-    row = next((r for r in rows if r.get("paper_id") == _normalize_paper_id(paper_id)), None)
+    row = row_of_paper(rows, paper_id)
     if row is None:
         return {"error": f"paper '{paper_id}' not found in KB '{kb_name}'"}
     paper = resolve_paper_from_metadata(row)
@@ -4806,6 +4715,7 @@ async def fetch_supplementary(
     from perspicacite.pipeline.capsule_builder import (
         capsule_dir_for,
         resolve_paper_from_metadata,
+        row_of_paper,
     )
     from perspicacite.pipeline.download.supplementary import (
         download_supplementary_to_capsule,
@@ -4815,8 +4725,7 @@ async def fetch_supplementary(
     if kb is None:
         return {"error": f"KB '{kb_name}' not found"}
     rows = await mcp_state.vector_store.list_paper_metadata(kb.collection_name)
-    norm_id = _normalize_paper_id(paper_id)
-    row = next((r for r in rows if r.get("paper_id") == norm_id), None)
+    row = row_of_paper(rows, paper_id)
     if row is None:
         return {"error": f"paper '{paper_id}' not found in KB '{kb_name}'"}
     paper = resolve_paper_from_metadata(row)
@@ -6586,8 +6495,9 @@ async def search_by_passage(
             must share the same embedding model; when len > 1 it supersedes
             ``kb_name``.
         k: Top-k matches to return (default 5, max 50).
-        min_score: Optional similarity floor in [0, 1] (default None); matches
-            scoring below it are dropped.
+        min_score: Optional floor in [0, 1] (default None); matches scoring
+            below it are dropped. The score is the mean of the similarity in
+            meaning and of the share of the text's words that the passage holds.
         max_per_paper: Passages of one paper to return at most. By default
             each paper gives 3, and more when that does not make ``k``.
 
@@ -6955,7 +6865,8 @@ async def search_fused_passages(
         kb_names: Optional compatible knowledge bases to search together.
         max_passages: WRRF selection cap from 1 to 50. Protection may add one.
         max_per_paper: Maximum selected passages per paper, from 1 to 10.
-        use_hybrid: None uses the Advanced mode configuration; False uses vectors.
+        use_hybrid: None uses the Advanced mode configuration; False leaves the
+            words of the queries out and searches by meaning only.
         bm25_weight: Fixed keyword weight in [0, 1]; None uses 0.5.
         vector_weight: Fixed semantic weight in [0, 1]; None uses 0.5.
         max_chars_per_passage: Optional response-only text limit, at least 200.
@@ -7129,7 +7040,8 @@ async def extract_parameters_from_passages(
     Args:
         passages: List of {text, source_doi, license_id?, source_url?} dicts —
             the shape returned by the passage-search tools. Passages with no
-            ``text`` are skipped.
+            ``text`` are skipped. Send about a dozen at a time: what is not read
+            within 80 s is reported in ``warnings``, the rest is returned.
         context: Optional domain/skill hint to focus extraction (default None).
         parameter_families: Optional list of family names to bias the LLM
             toward (default None), e.g. ["threshold","concentration","pH",
@@ -7182,31 +7094,17 @@ async def extract_parameters_from_passages(
             _resolve_mcp_model(state, model) if model is not None else (None, None)
         )
 
-        # Hard cap: entire extraction (all batches) must finish within 80s.
-        try:
-            async with asyncio.timeout(80.0):
-                records = await extract_structured(
-                    llm_client=state.llm_client,
-                    passages=passage_objs,
-                    prompt_template=prompt,
-                    schema={},
-                    what="parameters",
-                    context=context,
-                    dedup_key=lambda r: (r.get("name"), r.get("units")),
-                    model=resolved_model,
-                    provider=provider,
-                )
-        except TimeoutError:
-            logger.warning(
-                "mcp_extract_parameters_timeout",
-                n_passages=len(passage_objs),
-                timeout_s=80.0,
-            )
-            return _llm_error(
-                "LLM extraction failed",
-                TimeoutError(),
-                parameters=[],
-            )
+        records = await extract_structured(
+            llm_client=state.llm_client,
+            passages=passage_objs,
+            prompt_template=prompt,
+            schema={},
+            what="parameters",
+            context=context,
+            dedup_key=lambda r: (r.get("name"), r.get("units")),
+            model=resolved_model,
+            provider=provider,
+        )
 
         failures = list(getattr(records, "failures", []))
         if failures and len(failures) == getattr(records, "batch_count", 0):
@@ -7285,7 +7183,8 @@ async def extract_failure_modes_from_passages(
     Args:
         passages: List of {text, source_doi, license_id?, source_url?} dicts —
             the shape returned by the passage-search tools. Passages with no
-            ``text`` are skipped.
+            ``text`` are skipped. Send about a dozen at a time: what is not read
+            within 80 s is reported in ``warnings``, the rest is returned.
         context: Optional domain/skill hint to focus extraction (default None).
         model: Optional LiteLLM-style "provider/model" override (default None
             uses the server's configured default model).
@@ -7326,33 +7225,17 @@ async def extract_failure_modes_from_passages(
             _resolve_mcp_model(state, model) if model is not None else (None, None)
         )
 
-        # Hard cap: entire extraction (all batches) must finish within 80s.
-        # Per-batch asyncio.wait_for(50s) doesn't help when LiteLLM/tenacity
-        # retries eat CancelledError — the outer timeout is the real guard.
-        try:
-            async with asyncio.timeout(80.0):
-                records = await extract_structured(
-                    llm_client=state.llm_client,
-                    passages=passage_objs,
-                    prompt_template=prompt,
-                    schema={},
-                    what="failure_modes",
-                    context=context,
-                    dedup_key=lambda r: (str(r.get("symptom", "")).strip().lower(),),
-                    model=resolved_model,
-                    provider=provider,
-                )
-        except TimeoutError:
-            logger.warning(
-                "mcp_extract_failure_modes_timeout",
-                n_passages=len(passage_objs),
-                timeout_s=80.0,
-            )
-            return _llm_error(
-                "LLM extraction failed",
-                TimeoutError(),
-                failure_modes=[],
-            )
+        records = await extract_structured(
+            llm_client=state.llm_client,
+            passages=passage_objs,
+            prompt_template=prompt,
+            schema={},
+            what="failure_modes",
+            context=context,
+            dedup_key=lambda r: (str(r.get("symptom", "")).strip().lower(),),
+            model=resolved_model,
+            provider=provider,
+        )
 
         failures = list(getattr(records, "failures", []))
         if failures and len(failures) == getattr(records, "batch_count", 0):
@@ -7470,6 +7353,7 @@ async def extract_claims_from_passages(
             model=resolved_model,
             provider=provider,
             domain_adapter=adapter,
+            strict=True,
         )
     except Exception as exc:
         logger.warning("extract_claims_llm_failed", error_type=type(exc).__name__)
@@ -7996,7 +7880,8 @@ async def get_server_info() -> str:
         JSON {"success": True, "version", "data_home", "config_file",
         "working_directory", "serving_from_data_home", "embedding_model",
         "kb_count", "auth_token_configured", "credentials": [{"name", "source"}],
-        "llm": {"provider", "model", "last_call"}, "initialized"}.
+        "llm": {"provider", "model", "last_call", "budget"}, "initialized"}. ``budget`` holds
+        what was used since the server started and the limits of ``llm.budget``, or null.
     """
     import os
 
@@ -8004,9 +7889,11 @@ async def get_server_info() -> str:
     from perspicacite.config.credentials import credential_status
     from perspicacite.config.home import data_home, is_home_config
     from perspicacite.config.loader import resolve_config_path
+    from perspicacite.llm.budget import get_budget_tracker
     from perspicacite.web.auth import resolve_token
 
     config = mcp_state.config
+    budget = get_budget_tracker()
     config_file = os.environ.get("PERSPICACITE_CONFIG_PATH") or resolve_config_path()
     kb_count = None
     if mcp_state.initialized and mcp_state.session_store is not None:
@@ -8038,6 +7925,7 @@ async def get_server_info() -> str:
                 "provider": config.llm.default_provider if config is not None else None,
                 "model": config.llm.default_model if config is not None else None,
                 "last_call": getattr(mcp_state.llm_client, "last_call", None),
+                "budget": budget.summary() if budget is not None else None,
             },
             "initialized": mcp_state.initialized,
         }

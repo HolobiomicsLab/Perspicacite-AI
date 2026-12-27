@@ -21,8 +21,8 @@ question type is the single biggest lever on answer quality.
 
 ## Basic
 
-Basic mode runs a single hybrid BM25 + vector retrieval pass against the selected KB,
-retrieves the top-K chunks (default: `knowledge_base.default_top_k = 10`), and
+Basic mode searches the selected KB once, by meaning and by the words of the question
+([how](embeddings-and-reranking.md#4-words-and-vectors-together)), reads the best papers, and
 synthesizes an answer in one LLM call.
 
 Use this when:

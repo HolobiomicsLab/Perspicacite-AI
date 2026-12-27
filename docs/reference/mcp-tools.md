@@ -280,10 +280,10 @@ Generate a synthesized research report from a knowledge base.
 | `databases` | array[string] or null | `null` | Optional list of search databases (e.g. ["arxiv", "pubmed"]). Unknown names are dropped with a warning. None means the mode's default databases apply (see ``suggest_databases``). |
 | `extract_claims` | boolean | `false` | When True, run the indicium claim-extraction pipeline over the cited sources after the report is generated and attach the result as an ``indicia`` list in the response payload. Defaults to False so existing callers are unaffected. |
 | `domains` | array[string] or null | `null` | Optional list of domain adapter IDs (e.g. ["metabolomics"]). Multiple IDs are composed into a CompositeAdapter; applies when ``extract_claims=True``. Requires indicium-adapters; silently ignored if not available. |
-| `bm25_weight` | number or null | `null` | Override BM25 retrieval weight in [0.0, 1.0] for hybrid retrieval modes (advanced, deep_research). None uses the config default (0.5). Set to 1.0 for pure keyword retrieval, 0.0 for pure vector retrieval. Complementary to vector_weight. |
-| `vector_weight` | number or null | `null` | Override vector (semantic) retrieval weight in [0.0, 1.0] for hybrid retrieval modes. None uses the config default (0.5). Complementary to bm25_weight. Both can be set independently for asymmetric hybrid weighting. |
-| `use_hybrid` | boolean or null | `null` | Override hybrid (vector+BM25) retrieval for this call. None = mode default. False = pure vector. Set False for KBs built with a strong instruction-tuned embedder (Qwen3-Embedding, codestral-embed, text-embedding-3-large) — BM25 blending hurts them. Check list_knowledge_bases' retrieval_hint.recommended_hybrid. |
-| `use_reranker` | boolean or null | `null` | Override cross-encoder reranking of web-search results. None = server default. False = no rerank. Set False for the same strong-embedder KBs (see retrieval_hint.recommended_reranker). Both help weak embedders (MiniLM) and hurt strong ones — see docs/concepts/embeddings-and-reranking.md. |
+| `bm25_weight` | number or null | `null` | What the words of the question count for in the search of the KB, from 0.0 (meaning only) to 1.0 (words only), in the basic and advanced modes. None: 0.5 in basic; advanced lets the LLM choose for each question. Complementary to vector_weight. |
+| `vector_weight` | number or null | `null` | What the meaning counts for, from 0.0 to 1.0. Complementary to bm25_weight; one of the two is enough. |
+| `use_hybrid` | boolean or null | `null` | None = mode default (rag_modes.<mode>.use_hybrid). False leaves the words out and searches by meaning only. |
+| `use_reranker` | boolean or null | `null` | Override cross-encoder reranking of web-search results. None = server default. False = no rerank. Set False for KBs built with a strong embedder (Qwen3-Embedding, codestral-embed, text-embedding-3-large), see retrieval_hint.recommended_reranker and docs/concepts/embeddings-and-reranking.md. |
 
 ### `get_relevant_passages`
 
@@ -319,12 +319,12 @@ Retrieve KB passages semantically similar to an arbitrary input text (a sentence
 | `kb_name` | string | `"default"` | Single-KB scope (default "default"); used when ``kb_names`` is None or has 1 entry. |
 | `kb_names` | array[string] or null | `null` | Optional list of KBs to query together (default None). All must share the same embedding model; when len > 1 it supersedes ``kb_name``. |
 | `k` | integer | `5` | Top-k matches to return (default 5, max 50). |
-| `min_score` | number or null | `null` | Optional similarity floor in [0, 1] (default None); matches scoring below it are dropped. |
+| `min_score` | number or null | `null` | Optional floor in [0, 1] (default None); matches scoring below it are dropped. The score is the mean of the similarity in meaning and of the share of the text's words that the passage holds. |
 | `max_per_paper` | integer or null | `null` | Passages of one paper to return at most. By default each paper gives 3, and more when that does not make ``k``. |
 
 ### `search_knowledge_base`
 
-Search within a specific knowledge base (or multiple KBs) using semantic similarity.
+Search within a specific knowledge base (or multiple KBs), by meaning and by words.
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
@@ -576,7 +576,7 @@ Extract structured *failure modes* (symptoms, likely causes, and mitigations) fr
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
-| `passages` | array[object] | required | List of {text, source_doi, license_id?, source_url?} dicts — the shape returned by the passage-search tools. Passages with no ``text`` are skipped. |
+| `passages` | array[object] | required | List of {text, source_doi, license_id?, source_url?} dicts — the shape returned by the passage-search tools. Passages with no ``text`` are skipped. Send about a dozen at a time: what is not read within 80 s is reported in ``warnings``, the rest is returned. |
 | `context` | string or null | `null` | Optional domain/skill hint to focus extraction (default None). |
 | `model` | string or null | `null` | Optional LiteLLM-style "provider/model" override (default None uses the server's configured default model). |
 
@@ -586,7 +586,7 @@ Extract structured *numeric* parameters (thresholds, concentrations, ranges, tem
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
-| `passages` | array[object] | required | List of {text, source_doi, license_id?, source_url?} dicts — the shape returned by the passage-search tools. Passages with no ``text`` are skipped. |
+| `passages` | array[object] | required | List of {text, source_doi, license_id?, source_url?} dicts — the shape returned by the passage-search tools. Passages with no ``text`` are skipped. Send about a dozen at a time: what is not read within 80 s is reported in ``warnings``, the rest is returned. |
 | `context` | string or null | `null` | Optional domain/skill hint to focus extraction (default None). |
 | `parameter_families` | array[string] or null | `null` | Optional list of family names to bias the LLM toward (default None), e.g. ["threshold","concentration","pH", "temperature"]. |
 | `model` | string or null | `null` | Optional LiteLLM-style "provider/model" override (default None uses the server's configured default model). |
@@ -692,7 +692,7 @@ Return the Advanced mode's fused passages without LLM synthesis.
 | `kb_names` | array[string] or null | `null` | Optional compatible knowledge bases to search together. |
 | `max_passages` | integer | `5` | WRRF selection cap from 1 to 50. Protection may add one. |
 | `max_per_paper` | integer | `1` | Maximum selected passages per paper, from 1 to 10. |
-| `use_hybrid` | boolean or null | `null` | None uses the Advanced mode configuration; False uses vectors. |
+| `use_hybrid` | boolean or null | `null` | None uses the Advanced mode configuration; False leaves the words of the queries out and searches by meaning only. |
 | `bm25_weight` | number or null | `null` | Fixed keyword weight in [0, 1]; None uses 0.5. |
 | `vector_weight` | number or null | `null` | Fixed semantic weight in [0, 1]; None uses 0.5. |
 | `max_chars_per_passage` | integer or null | `null` | Optional response-only text limit, at least 200. |

@@ -15,7 +15,7 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from perspicacite.integrations import retraction_watch
 from perspicacite.models.rag import RAGMode
@@ -37,6 +37,8 @@ RAG_MODE_MAP = {
     "contradiction": RAGMode.CONTRADICTION,
     "reasoning": RAGMode.REASONING,
 }
+# The agentic mode has its own route to the orchestrator.
+CHAT_MODES = (*RAG_MODE_MAP, "agentic")
 
 router = APIRouter()
 
@@ -350,9 +352,19 @@ class ChatRequest(BaseModel):
     mode: str = Field(
         default="basic",
         description=(
-            "RAG mode: basic, advanced, deep_research, agentic, literature_survey, contradiction (profound is a deprecated alias for deep_research)"
+            "RAG mode: basic, advanced, deep_research, agentic, literature_survey, contradiction, "
+            "reasoning (profound is a deprecated alias for deep_research)"
         ),
     )
+
+    @field_validator("mode")
+    @classmethod
+    def _known_mode(cls, mode: str) -> str:
+        """Refuse an unknown mode: the basic mode would run under its name."""
+        if mode not in CHAT_MODES:
+            raise ValueError(f"Unknown mode '{mode}'. Choose one of: {', '.join(CHAT_MODES)}")
+        return mode
+
     stream: bool = Field(default=True, description="Stream the response")
     max_papers: int = Field(
         default=3, ge=1, le=50, description="Maximum papers to display in results"
@@ -1006,7 +1018,7 @@ async def _stream_rag_mode(request: ChatRequest, conversation_id: str | None = N
     from perspicacite.models.rag import RAGRequest as RAGReq
 
     # Map string mode to RAGMode enum using the module-level constant
-    rag_mode = RAG_MODE_MAP.get(request.mode, RAGMode.BASIC)
+    rag_mode = RAG_MODE_MAP[request.mode]
 
     logger.info(f"Using RAGEngine with mode: {rag_mode.value}")
 
