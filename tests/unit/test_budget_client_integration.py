@@ -53,7 +53,7 @@ async def test_tracker_accumulates_from_complete_calls(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_tracker_breach_raises_mid_pipeline(tmp_path):
+async def test_the_call_after_the_limit_is_refused(tmp_path):
     client = AsyncLLMClient(_mk_config(tmp_path))
     tracker = BudgetTracker(max_input_tokens=150, action="abort")
     token = set_budget_tracker(tracker)
@@ -64,9 +64,11 @@ async def test_tracker_breach_raises_mid_pipeline(tmp_path):
             mock_get.return_value = litellm
             # First call: 100 in, under cap.
             await client.complete(messages=[{"role": "user", "content": "a"}])
-            # Second call would push to 200 in, over cap.
+            # The second goes to 200 in, over the cap. It is paid, so its answer is given.
+            assert await client.complete(messages=[{"role": "user", "content": "b"}]) == "ok"
             with pytest.raises(BudgetExceededError):
-                await client.complete(messages=[{"role": "user", "content": "b"}])
+                await client.complete(messages=[{"role": "user", "content": "c"}])
+        assert fake.await_count == 2
     finally:
         import perspicacite.llm.budget as _b
         _b._tracker.reset(token)

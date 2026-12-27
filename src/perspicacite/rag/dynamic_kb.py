@@ -182,36 +182,36 @@ class DynamicKnowledgeBase:
 
         chunks: list[DocumentChunk] = []
 
+        authors_str = ", ".join(author.given_first for author in paper.authors) or None
+
         # Create metadata chunk (header only — the abstract is embedded as its
         # own chunk below, so passage similarity matches clean prose, not the
         # metadata envelope).
         metadata_text = f"""Title: {paper.title}
-Authors: {', '.join(str(a) for a in paper.authors)}
+Authors: {authors_str or ''}
 Year: {paper.year or 'Unknown'}
 DOI: {paper.doi or 'Unknown'}"""
 
-        # Format authors as comma-separated string for metadata
-        authors_str = ", ".join(str(a) for a in paper.authors) if paper.authors else None
-
         paper_content_type = getattr(paper, "content_type", None)
         paper_license = getattr(paper, "license", None)
+        about_paper: dict[str, Any] = {
+            "paper_id": paper.id,
+            "source": paper.source,
+            "title": paper.title,
+            "authors": authors_str,
+            "year": paper.year,
+            "journal": paper.journal,
+            "doi": paper.doi,
+            "url": paper.url,
+            "content_type": paper_content_type,
+            "license_id": paper_license,
+            "paper_metadata_json": paper_md_json,
+        }
         chunks.append(DocumentChunk(
             id=f"{paper.id}_metadata",
             text=metadata_text,
             metadata=ChunkMetadata(
-                paper_id=paper.id,
-                chunk_index=0,
-                source=paper.source,
-                title=paper.title,
-                authors=authors_str,
-                year=paper.year,
-                doi=paper.doi,
-                url=paper.url,
-                abstract=paper.abstract,
-                content_type=paper_content_type,
-                license_id=paper_license,
-                section="metadata",
-                paper_metadata_json=paper_md_json,
+                **about_paper, chunk_index=0, section="metadata", abstract=paper.abstract
             ),
         ))
 
@@ -223,19 +223,7 @@ DOI: {paper.doi or 'Unknown'}"""
                 id=f"{paper.id}_abstract",
                 text=paper.abstract,
                 metadata=ChunkMetadata(
-                    paper_id=paper.id,
-                    chunk_index=1,
-                    source=paper.source,
-                    title=paper.title,
-                    authors=authors_str,
-                    year=paper.year,
-                    doi=paper.doi,
-                    url=paper.url,
-                    abstract=paper.abstract,
-                    content_type=paper_content_type,
-                    license_id=paper_license,
-                    section="abstract",
-                    paper_metadata_json=paper_md_json,
+                    **about_paper, chunk_index=1, section="abstract", abstract=paper.abstract
                 ),
             ))
 
@@ -257,19 +245,8 @@ DOI: {paper.doi or 'Unknown'}"""
                 chunks.append(DocumentChunk(
                     id=f"{paper.id}_chunk_{i}",
                     text=chunk_text,
-                    metadata=ChunkMetadata(
-                        paper_id=paper.id,
-                        chunk_index=i + 1,  # +1 because metadata is chunk 0
-                        source=paper.source,
-                        title=paper.title,
-                        authors=authors_str,
-                        year=paper.year,
-                        doi=paper.doi,
-                        url=paper.url,
-                        content_type=paper_content_type,
-                        license_id=paper_license,
-                        paper_metadata_json=paper_md_json,
-                    ),
+                    # +1 because metadata is chunk 0
+                    metadata=ChunkMetadata(**about_paper, chunk_index=i + 1),
                 ))
 
         # Contextual retrieval — dispatch by tier:

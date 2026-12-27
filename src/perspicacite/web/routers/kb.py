@@ -29,6 +29,7 @@ from perspicacite.models.kb import (
     chroma_collection_name_for_kb,
 )
 from perspicacite.rag.kb_compat import open_kb_to_add
+from perspicacite.rag.multimodal import capsule_dir_for_paper_id, figure_id_for
 from perspicacite.web.state import app_state
 
 logger = logging.getLogger(__name__)
@@ -116,12 +117,12 @@ class ExpandSimilarCommitRequest(BaseModel):
 # ---------------------------------------------------------------------------
 
 
-def _count_bibtex_entries(bibtex_text: str) -> int:
-    """Return the number of BibTeX entries in *bibtex_text* (best-effort)."""
-    try:
-        import bibtexparser
+def _count_bibtex_papers(bibtex_text: str) -> int:
+    """Return the number of papers that *bibtex_text* describes (best-effort)."""
+    from perspicacite.pipeline.bibtex_kb import read_bibtex_papers
 
-        return len(bibtexparser.loads(bibtex_text).entries)
+    try:
+        return len(read_bibtex_papers(bibtex_text)[0])
     except Exception:
         return 0
 
@@ -139,10 +140,11 @@ async def _bibtex_ingest_worker(
     progress events and finishes/fails via the JobRegistry.
     """
     try:
-        import bibtexparser
-
-        from perspicacite.models.papers import Author, PaperSource
-        from perspicacite.pipeline.bibtex_kb import entries_to_papers
+        from perspicacite.pipeline.bibtex_kb import (
+            read_bibtex_papers,
+            take_content,
+            without_content,
+        )
         from perspicacite.pipeline.download import retrieve_paper_content
 
         kb = await app_state.session_store.get_kb_metadata(name)
@@ -150,10 +152,11 @@ async def _bibtex_ingest_worker(
             await registry.fail(job_id, f"Knowledge base '{name}' not found")
             return
 
-        db = bibtexparser.loads(bibtex_text)
-        papers = entries_to_papers(db.entries)
+        papers, left_out = read_bibtex_papers(bibtex_text)
         if not papers:
-            await registry.finish(job_id, {"added_papers": 0, "added_chunks": 0, "skipped": 0})
+            await registry.finish(
+                job_id, {"added_papers": 0, "added_chunks": 0, "skipped": 0, "failed": left_out}
+            )
             return
 
         pdf_kw = _pdf_kwargs()
@@ -170,8 +173,6 @@ async def _bibtex_ingest_worker(
                     {"type": "progress", "done": i + 1, "doi": paper.doi, "status": "skipped"},
                 )
                 continue
-
-            paper.source = PaperSource.BIBTEX
 
             # Local PDF check
             local_path = _validated_local_pdf(paper.pdf_url)
@@ -199,34 +200,11 @@ async def _bibtex_ingest_worker(
                     result = await retrieve_paper_content(
                         paper.doi, pdf_parser=app_state.pdf_parser, **pdf_kw
                     )
-                    if result.success and result.full_text:
-                        paper.full_text = result.full_text
-                        meta = result.metadata or {}
-                        if meta.get("title") and not paper.title:
-                            paper.title = meta["title"]
-                        if meta.get("authors") and not paper.authors:
-                            paper.authors = [Author(name=a) for a in meta["authors"]]
-                        if result.abstract and not paper.abstract:
-                            paper.abstract = result.abstract
-                        await registry.publish(
-                            job_id,
-                            {
-                                "type": "progress",
-                                "done": i + 1,
-                                "doi": paper.doi,
-                                "status": "embedded",
-                            },
-                        )
-                    else:
-                        await registry.publish(
-                            job_id,
-                            {
-                                "type": "progress",
-                                "done": i + 1,
-                                "doi": paper.doi,
-                                "status": "no_full_text",
-                            },
-                        )
+                    status = "embedded" if take_content(paper, result) else "no_full_text"
+                    await registry.publish(
+                        job_id,
+                        {"type": "progress", "done": i + 1, "doi": paper.doi, "status": status},
+                    )
                 except Exception as exc:
                     logger.warning(f"Content download failed for {paper.title[:50]}: {exc}")
                     await registry.publish(
@@ -239,7 +217,10 @@ async def _bibtex_ingest_worker(
                     {"type": "progress", "done": i + 1, "doi": paper.doi, "status": "no_doi"},
                 )
 
-            papers_to_add.append(paper)
+            if empty := without_content([paper]):
+                left_out += empty
+            else:
+                papers_to_add.append(paper)
 
         added = 0
         if papers_to_add:
@@ -254,7 +235,7 @@ async def _bibtex_ingest_worker(
             for p in papers_to_add:
                 try:
                     await build_capsule(
-                        paper=p, pdf_path=None, kb_name=name,
+                        paper=p, kb_name=name,
                         app_state=app_state, ingest_chunks=False,
                     )
                 except Exception as exc:
@@ -270,6 +251,7 @@ async def _bibtex_ingest_worker(
                 "added_metadata_only": added_metadata_only,
                 "added_chunks": added,
                 "skipped": skipped,
+                "failed": left_out,
                 **import_report(app_state, [(p.doi, p.title) for p in papers]),
             },
         )
@@ -404,7 +386,7 @@ async def _dois_ingest_worker(
             for p in papers_to_add:
                 try:
                     await build_capsule(
-                        paper=p, pdf_path=None, kb_name=name,
+                        paper=p, kb_name=name,
                         app_state=app_state, ingest_chunks=False,
                     )
                 except Exception as exc:
@@ -1183,23 +1165,16 @@ async def add_bibtex_to_kb(name: str, request: Request):
     if not bibtex_content.strip():
         return {"error": "BibTeX content is empty"}
 
-    # Parse BibTeX entries using bibtexparser (same as CLI)
-    import bibtexparser
-
-    from perspicacite.models.papers import PaperSource
-    from perspicacite.pipeline.bibtex_kb import entries_to_papers_with_diagnostics
+    from perspicacite.pipeline.bibtex_kb import read_bibtex_papers, take_content, without_content
     from perspicacite.pipeline.download import retrieve_paper_content
 
-    # Use bibtexparser to parse the BibTeX content
     try:
-        db = bibtexparser.loads(bibtex_content)
-        entries = db.entries
-        papers, dropped_entries = entries_to_papers_with_diagnostics(entries)
+        papers, dropped_entries = read_bibtex_papers(bibtex_content)
     except Exception as e:
         logger.error(f"BibTeX parsing failed: {e}")
         return {"error": f"Failed to parse BibTeX: {e!s}"}
 
-    total_entries = len(entries)
+    total_entries = len(papers) + len(dropped_entries)
     if not papers:
         return {
             "error": "No valid paper entries found in BibTeX file",
@@ -1228,9 +1203,6 @@ async def add_bibtex_to_kb(name: str, request: Request):
             skipped_existing.append({"id": paper_id, "title": paper.title[:120]})
             continue
 
-        # Ensure source is set to BIBTEX
-        paper.source = PaperSource.BIBTEX
-
         # Try local PDF first (BibTeX ``file`` field mapped to pdf_url)
         local_path = _validated_local_pdf(paper.pdf_url)
         if local_path:
@@ -1245,65 +1217,43 @@ async def add_bibtex_to_kb(name: str, request: Request):
                 logger.warning(f"Local PDF parse failed for {paper.title[:50]}: {e}")
 
         # Try to download full text if DOI available
-        download_failed = False
+        failure: dict[str, Any] | None = None
         if paper.doi and app_state.pdf_parser:
             download_stats["attempted"] += 1
             try:
                 result = await retrieve_paper_content(
                     paper.doi, pdf_parser=app_state.pdf_parser, **pdf_kw
                 )
-                if result.success and result.full_text:
-                    paper.full_text = result.full_text
-                    paper.content_type = getattr(result, "content_type", None)
+                if take_content(paper, result):
                     download_stats["success"] += 1
-                    # Enrich paper metadata from discovery
-                    meta = result.metadata or {}
-                    if meta.get("title") and not paper.title:
-                        paper.title = meta["title"]
-                    if meta.get("authors") and not paper.authors:
-                        from perspicacite.models.papers import Author
-
-                        paper.authors = [Author(name=a) for a in meta["authors"]]
-                    if result.abstract and not paper.abstract:
-                        paper.abstract = result.abstract
-                elif result is not None and result.success:
-                    # abstract-only success: tag content_type but no full_text
-                    paper.content_type = getattr(result, "content_type", None)
-                    if result.abstract and not paper.abstract:
-                        paper.abstract = result.abstract
+                elif result.success:
                     download_stats["metadata_only"] += 1
                     metadata_only.append({
                         "key": paper.doi,
                         "title": paper.title[:120],
                         "content_type": paper.content_type,
-                        "attempts": list(getattr(result, "attempts", []) or []),
+                        "attempts": list(result.attempts),
                         "reason": "abstract_only_from_discovery",
                     })
                 else:
                     download_stats["failed"] += 1
-                    download_failed = True
-                    attempts = getattr(result, "attempts", []) if result is not None else []
-                    dropped_entries.append({
+                    attempts = result.attempts
+                    failure = {
                         "key": paper.doi,
                         "title": paper.title[:120],
                         "reason": "; ".join(
                             f"{a['source']}:{a['status']}" for a in attempts
                         ) if attempts else "download failed",
                         "attempts": list(attempts),
-                    })
+                    }
             except Exception as e:
                 logger.warning(f"Content download failed for {paper.title[:50]}: {e}")
                 download_stats["failed"] += 1
-                download_failed = True
-                dropped_entries.append({
-                    "key": paper.doi,
-                    "title": paper.title[:120],
-                    "reason": str(e),
-                })
+                failure = {"key": paper.doi, "title": paper.title[:120], "reason": str(e)}
 
-        # Skip the paper entirely if DOI lookup completely failed AND the
-        # BibTeX entry has no abstract/full_text to fall back on.
-        if download_failed and not paper.abstract and not paper.full_text:
+        # A paper without text nor abstract cannot be stored.
+        if empty := without_content([paper]):
+            dropped_entries.append(failure or empty[0])
             continue
 
         # Track metadata-only adds from the BibTeX side too (no DOI / DOI failed
@@ -1316,7 +1266,7 @@ async def add_bibtex_to_kb(name: str, request: Request):
                 "title": paper.title[:120],
                 "content_type": paper.content_type or "bibtex_metadata",
                 "attempts": [],
-                "reason": "bibtex_metadata_only" if not download_failed else "doi_lookup_failed_metadata_kept",
+                "reason": "doi_lookup_failed_metadata_kept" if failure else "bibtex_metadata_only",
             })
 
         papers_to_add.append(paper)
@@ -1326,7 +1276,9 @@ async def add_bibtex_to_kb(name: str, request: Request):
 
     if not papers_to_add:
         return {
-            "message": "All papers already exist in KB",
+            "message": "No paper could be added; see 'failed'"
+            if dropped_entries
+            else "All papers already exist in KB",
             "added_papers": 0,
             "added_with_full_text": 0,
             "added_metadata_only": 0,
@@ -1382,7 +1334,7 @@ async def add_bibtex_to_kb_async(name: str, request: Request):
     if not bibtex_content.strip():
         raise HTTPException(status_code=400, detail="BibTeX content is empty")
 
-    total = _count_bibtex_entries(bibtex_content)
+    total = _count_bibtex_papers(bibtex_content)
     job_id = await app_state.job_registry.create(kind="bibtex_ingest", total=total)
     task = _asyncio.create_task(
         _bibtex_ingest_worker(
@@ -1884,15 +1836,13 @@ async def build_capsules_for_kb_async(name: str, force: bool = False) -> dict:
     async def _runner():
         from perspicacite.pipeline.capsule_builder import (
             build_capsule,
-            locate_cached_pdf,
             resolve_paper_from_metadata,
         )
         for i, row in enumerate(rows):
             paper = resolve_paper_from_metadata(row)
-            pdf_path = locate_cached_pdf(row)
             try:
                 res = await build_capsule(
-                    paper=paper, pdf_path=pdf_path,
+                    paper=paper,
                     kb_name=name, app_state=app_state, force=force,
                 )
                 await app_state.job_registry.publish(job_id, {
@@ -2055,44 +2005,33 @@ async def fetch_paper_resources_async(name: str, paper_id: str, body: dict | Non
 # ---------------------------------------------------------------------------
 
 
-@router.get("/api/capsule/{paper_id:path}/figures")
-async def list_capsule_figures(paper_id: str, request: Request):
-    """Return the parsed figures/index.json for the matching capsule."""
-    cfg = request.app.state.app_state.config
-    safe = paper_id.replace(":", "_").replace("/", "__")
-    idx = cfg.capsule.root / safe / "figures" / "index.json"
-    if not idx.is_file():
+def _capsule_figures(paper_id: str) -> tuple[Path, list[dict[str, Any]]]:
+    """Return the folder of the figures of a paper, and what ``index.json`` says of them."""
+    capsule = capsule_dir_for_paper_id(paper_id, capsule_root=app_state.config.capsule.root)
+    folder = capsule / "figures"
+    index = folder / "index.json"
+    if not index.is_file():
         raise HTTPException(status_code=404, detail="capsule not found")
     try:
-        return JSONResponse(json.loads(idx.read_text(encoding="utf-8")))
+        return folder, json.loads(index.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@router.get("/api/capsule/{paper_id:path}/figures")
+async def list_capsule_figures(paper_id: str):
+    """Return the parsed figures/index.json for the matching capsule."""
+    return JSONResponse(_capsule_figures(paper_id)[1])
 
 
 @router.get("/api/capsule/{paper_id:path}/figure/{fig_id}")
-async def get_capsule_figure(paper_id: str, fig_id: str, request: Request):
+async def get_capsule_figure(paper_id: str, fig_id: str):
     """Serve PNG bytes for a single figure inside a capsule."""
-    cfg = request.app.state.app_state.config
-    safe = paper_id.replace(":", "_").replace("/", "__")
-    cap = cfg.capsule.root / safe
-    idx = cap / "figures" / "index.json"
-    if not idx.is_file():
-        raise HTTPException(status_code=404, detail="capsule not found")
-    try:
-        records = json.loads(idx.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
-    match = next(
-        (
-            r
-            for r in records
-            if f"pdf_p{r.get('page', 0)}_i{r.get('index', 0)}" == fig_id
-        ),
-        None,
-    )
+    folder, records = _capsule_figures(paper_id)
+    match = next((record for record in records if figure_id_for(record) == fig_id), None)
     if not match:
         raise HTTPException(status_code=404, detail="figure not found")
-    path = cap / "figures" / match["filename"]
+    path = folder / match["filename"]
     if not path.is_file():
         raise HTTPException(status_code=404, detail="figure file missing")
     return FileResponse(path, media_type="image/png")

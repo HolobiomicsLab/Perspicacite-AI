@@ -302,6 +302,8 @@ class FigureRef(BaseModel):
     source_url: str | None = None  # paper DOI / page URL
     page: int | None = None
     thumbnail_b64: str | None = None  # small base64 PNG for inline display
+    image_url: str | None = None  # where the server gives the image
+    paper_title: str | None = None
 
 
 class CodeExcerpt(BaseModel):

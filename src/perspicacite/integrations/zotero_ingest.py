@@ -342,7 +342,7 @@ async def build_kbs_from_zotero(
                 for p in papers:
                     try:
                         await build_capsule(
-                            paper=p, pdf_path=None, kb_name=entry.kb_name,
+                            paper=p, kb_name=entry.kb_name,
                             app_state=app_state, ingest_chunks=False,
                         )
                     except Exception as exc:
