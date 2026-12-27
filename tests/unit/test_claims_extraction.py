@@ -37,6 +37,26 @@ async def test_extract_claims_drops_out_of_vocab_qualifier():
     assert claims == []
 
 
+GOOD = {"context": "x", "subject": "s", "qualifier": "inhibits", "relation": "r", "object": "o"}
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {"claims": ["a sentence", GOOD, None]},
+        {"claims": [GOOD | {"qualifier": ["inhibits"]}, GOOD]},
+        {"claims": [GOOD | {"evidence_type": ["data"], "source_type": {}}]},
+    ],
+    ids=["claims that are no objects", "a list as qualifier", "a list as type"],
+)
+async def test_a_malformed_claim_does_not_lose_the_others(answer):
+    llm = AsyncMock()
+    llm.complete = AsyncMock(return_value=json.dumps(answer))
+    claims = await extract_claims(llm_client=llm, passages=[{"chunk_text": "t"}], context="c")
+    assert [claim["subject"] for claim in claims] == ["s"]
+
+
 @pytest.mark.unit
 @pytest.mark.parametrize(
     "wrapper",

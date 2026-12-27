@@ -1,6 +1,9 @@
 """Unit tests for Paper source fields and open-access candidate discovery."""
 import json
 
+import httpx
+import pytest
+
 from perspicacite.models.papers import Paper
 from perspicacite.pipeline.download import discovery
 from perspicacite.pipeline.download.base import PaperDiscovery
@@ -318,3 +321,34 @@ class TestDiscoveryCacheRoundTrip:
         path.write_text(json.dumps(legacy), encoding="utf-8")
         loaded = discovery._read_discovery_cache("10.1234/journal.abc")
         assert loaded is None
+
+
+@pytest.mark.parametrize(
+    ("given", "expected"),
+    [
+        ("https://www.ncbi.nlm.nih.gov/pmc/articles/8448349", "PMC8448349"),
+        ("https://www.ncbi.nlm.nih.gov/pmc/articles/PMC8448349/", "PMC8448349"),
+        ("PMC8448349", "PMC8448349"),
+        ("8448349", "PMC8448349"),
+        (None, None),
+    ],
+)
+async def test_the_pmcid_of_openalex_is_an_id(monkeypatch, tmp_path, given, expected):
+    monkeypatch.setattr(discovery, "_CACHE_DIR", tmp_path)
+    work = {"title": "T", "publication_year": 2021, "ids": {"pmcid": given}}
+
+    def answer(request):
+        if "openalex" in request.url.host:
+            return httpx.Response(200, json=work)
+        return httpx.Response(404)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as client:
+        found = await discovery.discover_paper_sources("10.1234/a", client, None)
+    assert found.pmcid == expected
+
+
+def test_a_former_cache_record_gives_an_id_too(monkeypatch, tmp_path):
+    monkeypatch.setattr(discovery, "_CACHE_DIR", tmp_path)
+    address = "PMChttps://www.ncbi.nlm.nih.gov/pmc/articles/8448349"
+    discovery._write_discovery_cache(PaperDiscovery(doi="10.1234/a", pmcid=address))
+    assert discovery._read_discovery_cache("10.1234/a").pmcid == "PMC8448349"

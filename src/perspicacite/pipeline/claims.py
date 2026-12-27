@@ -128,15 +128,15 @@ async def extract_claims(
 
 def _coerce_claim(c: dict, qualifiers: frozenset[str] = _QUALIFIERS) -> dict | None:
     required = ("context", "subject", "qualifier", "relation", "object")
-    if not all(c.get(k) for k in required):
+    if not isinstance(c, dict) or not all(c.get(k) for k in required):
         return None
-    if c["qualifier"] not in qualifiers:
+    if not isinstance(c["qualifier"], str) or c["qualifier"] not in qualifiers:
         return None  # out-of-vocabulary qualifier => drop (don't void the run)
     ev_type = c.get("evidence_type")
-    if ev_type is not None and ev_type not in _EVIDENCE_TYPES:
+    if not isinstance(ev_type, str) or ev_type not in _EVIDENCE_TYPES:
         ev_type = None
     src_type = c.get("source_type")
-    if src_type is not None and src_type not in _SOURCE_TYPES:
+    if not isinstance(src_type, str) or src_type not in _SOURCE_TYPES:
         src_type = None
     # Mint a stable id so every claim dict is Indicium-adapter-compatible.
     # Callers may override by setting claim["id"] after coercion if they have
