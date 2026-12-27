@@ -2,7 +2,7 @@
 
 import asyncio
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -105,7 +105,25 @@ async def test_a_paper_says_which_base_it_comes_from(tmp_path):
     assert {p["title"]: p["kb_name"] for p in found} == {"a": "one", "b": "two"}
 
 
-class Stop(Exception):
+async def test_the_end_of_a_long_paper_is_read_when_it_answers():
+    orchestrator = _orchestrator(MagicMock())
+    orchestrator.llm.complete = AsyncMock(return_value="386 features")
+    filler = "Far from the subject, this sentence tells nothing of use. " * 700
+    paper = {
+        "title": "Peaks",
+        "full_text": f"{filler} The program recovered 386 verified peaks. {filler}",
+    }
+    orchestrator._found_papers = [paper]
+    question = "How many verified peaks were recovered?"
+
+    await orchestrator._find_best_passages(question, [paper])
+    await orchestrator._per_paper_extraction_bullet(question, paper, 1)
+
+    assert "recovered 386 verified peaks" in orchestrator.llm.complete.await_args.args[0]
+    assert "recovered 386 verified peaks" in orchestrator._get_recent_found_papers()[0]["content"]
+
+
+class StopHereError(Exception):
     """Ends a question once its papers have been looked at."""
 
 
@@ -125,14 +143,14 @@ async def test_two_questions_at_once_keep_their_papers_apart(monkeypatch):
 
     def look(self, findings):
         seen.append([paper["title"] for paper in self._found_papers])
-        raise Stop
+        raise StopHereError
 
     monkeypatch.setattr(orchestrator, "_try_resolve_url", fetch)
     monkeypatch.setattr(orchestrator.intent_classifier, "classify", classify)
     monkeypatch.setattr(AgenticOrchestrator, "_summarize_findings", look)
 
     async def ask(query):
-        with pytest.raises(Stop):
+        with pytest.raises(StopHereError):
             async for _ in orchestrator.chat(query):
                 pass
 

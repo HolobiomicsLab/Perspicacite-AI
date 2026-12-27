@@ -18,6 +18,7 @@ from perspicacite.models.kb import chroma_collection_name_for_kb
 from perspicacite.pipeline.download.biorxiv import is_biorxiv_doi
 from perspicacite.provenance.context import get_collector
 from perspicacite.rag.dynamic_kb import DynamicKnowledgeBase
+from perspicacite.rag.reading import add_best_passages, text_to_read
 from perspicacite.rag.utils import format_references_academic
 from perspicacite.retrieval.recency import apply_recency_weighting
 
@@ -25,7 +26,11 @@ from perspicacite.retrieval.recency import apply_recency_weighting
 from perspicacite.search.default_sources import default_databases
 from perspicacite.search.scilex_adapter import SciLExAdapter
 
-from .context import get_current_recency_half_life, get_current_recency_weight
+from .context import (
+    get_current_embedding_provider,
+    get_current_recency_half_life,
+    get_current_recency_weight,
+)
 from .intent import IntentClassifier
 from .planner import Plan, ResearchPlanner, Step, StepType, _log_steps_detail
 
@@ -94,6 +99,7 @@ def _clean_papers_for_event(papers: list[dict]) -> list[dict]:
         if not isinstance(p, dict):
             out.append(p)
             continue
+        p = {key: value for key, value in p.items() if key != "best_passages"}
         ft = p.get("full_text")
         if isinstance(ft, str):
             cleaned = _strip_html_if_needed(ft)
@@ -515,10 +521,7 @@ class AgenticOrchestrator:
         """
         from types import SimpleNamespace
 
-        from perspicacite.rag.agentic.context import (
-            get_current_embedding_provider,
-            get_current_kb_metas,
-        )
+        from perspicacite.rag.agentic.context import get_current_kb_metas
         from perspicacite.rag.dynamic_kb import DynamicKnowledgeBase
         from perspicacite.retrieval.multi_kb import MultiKBRetriever
 
@@ -2008,6 +2011,7 @@ class AgenticOrchestrator:
             )
         )
         if has_search:
+            await self._find_best_passages(query, getattr(self, "_found_papers", []))
             documents = self._get_recent_found_papers(step_ids=eval_step_ids)
 
             if documents:
@@ -2088,9 +2092,8 @@ class AgenticOrchestrator:
             if key in seen:
                 continue
             seen.add(key)
-            ft = (p.get("full_text") or "").strip()
             ab = (p.get("abstract") or "").strip()
-            content = (ft[:_content_cap] if ft else ab[:_content_cap]) or ab[:500] or ""
+            content = text_to_read(p, _content_cap).strip() or ab[:_content_cap]
             docs.append(
                 {
                     "title": title,
@@ -2101,6 +2104,18 @@ class AgenticOrchestrator:
             if len(docs) >= limit:
                 break
         return docs
+
+    async def _find_best_passages(self, query: str, papers: list[dict[str, Any]]) -> None:
+        """Mark in each long paper the passages that answer the question, once."""
+        waiting = [p for p in papers if p.get("full_text") and "best_passages" not in p]
+        if waiting:
+            await add_best_passages(
+                waiting,
+                query,
+                collections=[],
+                vector_store=self.vector_store,
+                embedding_provider=get_current_embedding_provider() or self.embeddings,
+            )
 
     async def _analyze_results(self, query: str, step_results: dict[str, Any]) -> str:
         """Have LLM analyze the results."""
@@ -2165,9 +2180,7 @@ Provide a synthesized summary that combines the key insights from all sources.""
     ) -> str:
         """Single-paper LLM pass: bullets aligned to the user question."""
         title = str(paper.get("title", "Unknown"))[:220]
-        body = (paper.get("full_text") or paper.get("abstract") or "").strip()
-        if len(body) > 14000:
-            body = body[:14000] + "\n[truncated]"
+        body = text_to_read(paper, 14000).strip() or (paper.get("abstract") or "")[:14000].strip()
         if len(body) < 400:
             return ""
         if _query_seeks_workflow_detail(query):
@@ -2298,6 +2311,7 @@ Provide a synthesized summary that combines the key insights from all sources.""
         if single_paper_with_full_text:
             return await self._generate_single_paper_answer(query, papers, session)
 
+        await self._find_best_passages(query, papers)
         numbered_paper_list = self._build_numbered_paper_list(papers)
 
         context_parts = []
@@ -2335,7 +2349,7 @@ Provide a synthesized summary that combines the key insights from all sources.""
                 if paper.get("full_text"):
                     full_text_parts.append(
                         f"[Paper {i}: {paper.get('title', 'Unknown')[:80]}...]\n"
-                        f"Full text excerpt:\n{paper['full_text'][:ft_cap]}..."
+                        f"Full text excerpt:\n{text_to_read(paper, ft_cap)}..."
                     )
             if full_text_parts:
                 context_parts.append(
