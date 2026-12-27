@@ -33,7 +33,7 @@ def test_add_to_kb_ingest_mode_overrides_config(tmp_path):
     bib = _make_bib(tmp_path)
     captured: dict = {}
 
-    async def fake_add_bibtex(config, kb_name, bib_path, session_db, chroma_dir):
+    async def fake_add_bibtex(config, kb_name, bib_path, session_db, chroma_dir, **_):
         captured["mode"] = config.knowledge_base.ingest_mode
         return {
             "new_papers": 0,
@@ -67,7 +67,7 @@ def test_add_to_kb_default_ingest_mode_unchanged(tmp_path):
     bib = _make_bib(tmp_path)
     captured: dict = {}
 
-    async def fake_add_bibtex(config, kb_name, bib_path, session_db, chroma_dir):
+    async def fake_add_bibtex(config, kb_name, bib_path, session_db, chroma_dir, **_):
         captured["mode"] = config.knowledge_base.ingest_mode
         return {
             "new_papers": 0,
@@ -94,7 +94,7 @@ def test_add_to_kb_ingest_mode_full_text(tmp_path):
     bib = _make_bib(tmp_path)
     captured: dict = {}
 
-    async def fake_add_bibtex(config, kb_name, bib_path, session_db, chroma_dir):
+    async def fake_add_bibtex(config, kb_name, bib_path, session_db, chroma_dir, **_):
         captured["mode"] = config.knowledge_base.ingest_mode
         return {
             "new_papers": 0,
@@ -137,7 +137,7 @@ def test_create_kb_ingest_mode_overrides_config(tmp_path):
     bib = _make_bib(tmp_path)
     captured: dict = {}
 
-    async def fake_create_bibtex(config, kb_name, bib_path, description, session_db, chroma_dir):
+    async def fake_create_bibtex(config, kb_name, bib_path, **_):
         captured["mode"] = config.knowledge_base.ingest_mode
         return {
             "name": kb_name,

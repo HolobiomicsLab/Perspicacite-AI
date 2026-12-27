@@ -246,19 +246,13 @@
                 <div id="code-excerpts-list" class="attachments-list"></div>
             </div>
 
-            <!-- Sub-project C (2026-05-15): figure-reference display channel -->
-            <div id="figures-panel" class="attachments-panel" style="display: none;">
-                <h3 class="attachments-heading">🖼️ Figures</h3>
-                <div id="figures-list" class="attachments-list"></div>
-            </div>
-
             <div id="chat-status-bar" class="chat-status-bar" aria-live="polite">
                 <span id="chat-heartbeat" class="chat-heartbeat" title="Working…" aria-hidden="true"></span>
                 <span id="chat-status-label" class="chat-status-label">Idle</span>
                 <span class="chat-status-sep" aria-hidden="true">·</span>
                 <span class="chat-status-metric"><span id="chat-elapsed">0.0s</span></span>
                 <span class="chat-status-sep" aria-hidden="true">·</span>
-                <span class="chat-status-metric" title="Input tokens ↑ / Output tokens ↓">
+                <span class="chat-status-metric" id="chat-tokens" title="Tokens read ↑ and written ↓ by the model">
                     <span id="chat-tokens-in">0</span> ↑ <span id="chat-tokens-out">0</span> ↓
                 </span>
                 <span class="chat-status-sep" aria-hidden="true">·</span>

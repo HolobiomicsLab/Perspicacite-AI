@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 from perspicacite.llm.embeddings import EmbeddingFailedError
 from perspicacite.logging import get_logger
+from perspicacite.retrieval.hybrid import search_collections
 from perspicacite.retrieval.passage_search import best_passages, candidates_for
 
 if TYPE_CHECKING:
@@ -93,47 +94,38 @@ class MultiKBRetriever:
         min_score: float | None = None,
         filters: SearchFilters | None = None,
         max_per_paper: int | None = 1,
+        vector_weight: float = 0.5,
     ) -> list[dict[str, Any]]:
+        """Search the KBs together, by meaning and by words (see ``search_collections``)."""
         top_k = top_k or self.default_top_k
         min_score = self.default_min_score if min_score is None else min_score
         query_embeddings = await self.embedding_service.embed_query([query])
         query_embedding = query_embeddings[0]
-        hits: list[dict[str, Any]] = []
-        for meta in self.kb_metas:
-            coll = getattr(meta, "collection_name", None)
-            if not coll:
-                continue
-            try:
-                results = await self.vector_store.search(
-                    collection=coll,
-                    query_embedding=query_embedding,
-                    top_k=candidates_for(top_k, max_per_paper),
-                    filters=filters,
-                )
-            except EmbeddingFailedError:
-                # A degenerate query fails against every collection, so skipping
-                # them one by one would return an empty result reported as success.
-                raise
-            except Exception as e:
-                logger.warning("multi_kb_search_collection_failed", collection=coll, error=str(e))
-                continue
-            kb_display = getattr(meta, "name", None) or coll
-            for r in results:
-                chunk = getattr(r, "chunk", None)
-                meta_obj = getattr(chunk, "metadata", None) if chunk is not None else None
-                pid = getattr(meta_obj, "paper_id", None)
-                score = float(getattr(r, "score", 0.0) or 0.0)
-                if score < min_score:
-                    continue
-                d = {
-                    "text": getattr(chunk, "text", "") if chunk is not None else "",
-                    "score": score,
-                    "paper_id": pid,
-                    "metadata": meta_obj,
-                    "kb_name": kb_display,
-                }
-                hits.append(d)
-        hits.sort(key=lambda x: x["score"], reverse=True)
+        names = {
+            meta.collection_name: getattr(meta, "name", None) or meta.collection_name
+            for meta in self.kb_metas
+            if getattr(meta, "collection_name", None)
+        }
+        found = await search_collections(
+            self.vector_store,
+            list(names),
+            query,
+            query_embedding,
+            top_k=candidates_for(top_k, max_per_paper) * max(len(names), 1),
+            filters=filters,
+            vector_weight=vector_weight,
+        )
+        hits = [
+            {
+                "text": hit.chunk.text,
+                "score": hit.score,
+                "paper_id": hit.chunk.metadata.paper_id if hit.chunk.metadata else None,
+                "metadata": hit.chunk.metadata,
+                "kb_name": names[getattr(hit, "kb_name", None) or next(iter(names))],
+            }
+            for hit in found
+            if hit.score >= min_score
+        ]
         result = best_passages(hits, top_k, max_per_paper)
         logger.info(
             "multi_kb_search",
@@ -150,6 +142,7 @@ class MultiKBRetriever:
         *,
         max_papers_cap: int | None = None,
         paper_scope: PaperScopeResult | None = None,
+        vector_weight: float = 0.5,
         **_: Any,
     ) -> list[dict[str, Any]]:
         """Multi-KB two-pass retrieval: chunk hits → identify top papers
@@ -171,8 +164,10 @@ class MultiKBRetriever:
         min_score = self.default_min_score if min_score is None else min_score
         hard_cap = min(max_papers_cap or top_k, 5)
 
-        # ── Pass 1: fan chunk-level vector search across collections ─────
-        chunk_hits = await self.search(query, top_k=top_k, min_score=min_score)
+        # ── Pass 1: search the chunks of all the collections ─────────────
+        chunk_hits = await self.search(
+            query, top_k=top_k, min_score=min_score, vector_weight=vector_weight
+        )
         if not chunk_hits and not named:
             return []
 

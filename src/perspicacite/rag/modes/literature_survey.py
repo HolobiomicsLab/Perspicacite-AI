@@ -27,6 +27,7 @@ from perspicacite.rag.modes.base import BaseRAGMode
 from perspicacite.rag.telemetry import emit_phase
 from perspicacite.rag.utils import format_references
 from perspicacite.rag.web_search import describe_search_warning
+from perspicacite.retrieval.hybrid import vector_weight_of
 from perspicacite.retrieval.recency import apply_recency_weighting
 from perspicacite.search.scilex_adapter import SciLExAdapter
 
@@ -455,7 +456,9 @@ class LiteratureSurveyRAGMode(BaseRAGMode):
                 _diag["kb_fallback_tried"] = True
                 try:
                     retriever = self._build_kb_retriever(request, vector_store, embedding_provider)
-                    kb_results = await retriever.search(request.query, top_k=30)
+                    kb_results = await retriever.search(
+                        request.query, top_k=30, vector_weight=vector_weight_of(request, True)
+                    )
                     kb_candidates = _candidates_from_hits(kb_results)
                     _diag["kb_chunks_found"] = len(kb_candidates)
                     if kb_candidates:
@@ -828,7 +831,9 @@ class LiteratureSurveyRAGMode(BaseRAGMode):
         context_block = ""
         try:
             retriever = self._build_kb_retriever(request, vector_store, embedding_provider)
-            results = await retriever.search(request.query, top_k=top_k)
+            results = await retriever.search(
+                request.query, top_k=top_k, vector_weight=vector_weight_of(request, True)
+            )
             if results:
                 lines: list[str] = []
                 seen_pids: set[str] = set()

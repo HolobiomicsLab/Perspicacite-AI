@@ -255,6 +255,18 @@ _TOOL_ARGS: dict[str, dict[str, Any]] = {
         "query": "CRISPR gene editing",
         "max_results": 3,
     },
+    "general_web_search": {
+        "query": "CRISPR gene editing",
+    },
+    "search_skill_kb": {
+        "query": "peak picking",
+    },
+    "build_claim_graph": {"kb_name": "smoke"},
+    "claim_graph_export": {"kb_name": "smoke"},
+    "claim_graph_status": {"kb_name": "smoke"},
+    "query_claim_graph": {"kb_name": "smoke", "query_name": "claims"},
+    "get_claim_figures": {"kb_name": "smoke", "claim_iri": "https://example.org/claim"},
+    "get_claim_links": {"kb_name": "smoke", "claim_iri": "https://example.org/claim"},
     "cancel_task": {
         "task_id": "nonexistent-smoke-task-id",
     },

@@ -29,7 +29,7 @@ Every setting Perspicacité reads from `config.yml`, generated from the pydantic
 | `local_docs` | section | — | Server-side local-document ingestion configuration. See [`local_docs`](#local_docs). |
 | `capsule` | section | — | Per-paper capsule storage and build behaviour. See [`capsule`](#capsule). |
 | `retraction_watch` | section | — | Warning on retracted sources, from a local copy of the public Retraction Watch list. See [`retraction_watch`](#retraction_watch). |
-| `multimodal` | section | — | Multimodal RAG: figures-in-prompt + inline thumbnails in answers. See [`multimodal`](#multimodal). |
+| `multimodal` | section | — | Figures shown with the answers, and sent to the models that read images. See [`multimodal`](#multimodal). |
 | `external_resources` | section | — | V1 mining + V2 fetch-on-demand for paper-referenced external resources. See [`external_resources`](#external_resources). |
 | `copyright_filter` | section | — | Runtime check on synthesis output to catch verbatim copies of source-paper text. Defense-in-depth on top of the safeguard prompt that already nudges the LLM to paraphrase. See [`copyright_filter`](#copyright_filter). |
 | `search` | section | — | Search provider routing configuration. See [`search`](#search). |
@@ -82,7 +82,7 @@ Knowledge base defaults.
 | `embedding_max_retries` | int (≥ 0, ≤ 10) | `2` | Provider retries allowed inside the embedding-operation budget. |
 | `chunk_size` | int (≥ 100, ≤ 10000) | `1000` |  |
 | `chunk_overlap` | int (≥ 0, ≤ 1000) | `200` |  |
-| `docling_extract_tables_figures` | bool | `false` | Advanced: when True, run docling (CPU, slow ~min/page) to extract structured tables + figures from PDFs IN ADDITION to the always-on fitz text extraction. Off by default. |
+| `docling_extract_tables_figures` | bool | `false` | Advanced: when True, run docling (CPU, slow ~min/page) to extract structured tables + figures from PDFs IN ADDITION to the text, which is always read. Off by default. |
 | `docling_max_pages` | int (≥ 1) | `40` | Skip the docling extras pass for PDFs with more pages than this. |
 | `docling_timeout_s` | int (≥ 1) | `600` | Per-document wall-clock cap for the docling extras pass; on timeout, skip extras. |
 | `chunking_method` | "token" or "semantic" or "agentic" | `"token"` |  |
@@ -97,7 +97,7 @@ Knowledge base defaults.
 | `contextual_retrieval_model` | str | `"claude-haiku-4-5"` | Cheap fast model for contextual-retrieval prefix generation. |
 | `contextual_retrieval_provider` | str | `"anthropic"` | Provider for the contextual-retrieval model. |
 | `contextual_retrieval_max_chars` | int (≥ 0, ≤ 2000) | `400` | Max chars of LLM-generated context prepended per chunk. |
-| `embedding_cache_enabled` | bool | `true` | Cache embedding vectors on disk so repeated ingests don't re-embed identical chunks. Default on; per-call bypass via provider.embed(..., cache=False). |
+| `embedding_cache_enabled` | bool | `true` | Keep the vectors of the embedding model on disk, so that a paper read or ingested again is not embedded again. Default on. A paper takes about 0.1 MB with the default local model, and 0.6 MB with a model of 3,072 dimensions. |
 | `embedding_cache_path` | path | `"data/embedding_cache.db"` | SQLite file backing the embedding cache. Covered by the data/*.db .gitignore rule. |
 | `embedding_cache_ttl_days` | int (≥ 0) | `0` | Days before a cached embedding expires. 0 = forever (default — embeddings are deterministic per model+text). |
 | `checkpoint_dir` | path | `"data/checkpoints"` | Directory for ingest checkpoint files (Wave 3.3). Each multi-paper ingest writes <kb>__<op>.json here and removes it on clean completion. |
@@ -106,7 +106,7 @@ Knowledge base defaults.
 | `orcid_cache_path` | path | `"data/orcid_cache.db"` | SQLite cache for name→ORCID resolutions. Covered by the data/*.db .gitignore rule. |
 | `orcid_cache_ttl_days` | int (≥ 0) | `30` | Days before a cached resolution expires. 0 = forever. |
 | `orcid_confidence_threshold` | float (≥ 0.0, ≤ 1.0) | `0.2` | Minimum (top1 - top2) / top1 spread between the best and second-best OpenAlex candidates. Below this, resolution returns None (ambiguous). |
-| `visual_extraction_enabled` | bool | `false` | When True, run MultimodalPDFExtractor on each ingested PDF to produce figure / table / formula chunks. Default off. |
+| `visual_extraction_enabled` | bool | `false` | Reserved for the reading of page images by a model (MultimodalPDFExtractor). No import runs it yet. |
 | `visual_extraction_model` | str | `"claude-sonnet-4-5"` | Vision-capable model used for extraction. |
 | `visual_extraction_provider` | str | `"anthropic"` | Provider for the extraction model. Must support image content blocks (anthropic, openai, gemini, ...). |
 | `visual_extraction_dpi` | int (≥ 72, ≤ 300) | `150` | Page render DPI. Higher = clearer image, more tokens. 150 is a good default for typical scientific PDFs. |
@@ -146,8 +146,8 @@ LLM configuration.
 | `providers_per_stage` | dict[str, str or list[str]] | `{}` | Per-stage provider override. Value may be a single provider string (today's behaviour) or a list of providers — the client tries each in order on failure (see fallback-chain spec Wave 3.2). Same keys as `models`. Falls back to `default_provider`. |
 | `use_mcp_sampling` | bool | `false` | Try MCP sampling/createMessage first; fall back to default_provider on capability error. Only effective inside MCP tools that wrap their body with use_mcp_context. |
 | `default_timeout_s` | float (≥ 1.0) | `60.0` | Global LiteLLM call timeout in seconds, applied when the per-provider config has no timeout set and the caller does not pass a timeout= kwarg. Per-call kwargs always win. |
-| `budget` | BudgetConfig | see section | Per-process token / dollar caps. See BudgetConfig. See [`llm.budget`](#llmbudget). |
-| `pricing_overrides` | dict[str, dict[str, list[float] or tuple[float, float]]] | `{}` | Optional per-(provider, model) pricing overrides in $/M tokens as [input, output]. Falls through to the default PRICING_TABLE in perspicacite.llm.budget. |
+| `budget` | BudgetConfig | see section | Limits in tokens or in dollars, for the whole process. See [`llm.budget`](#llmbudget). |
+| `pricing_overrides` | dict[str, dict[str, list[float] or tuple[float, float]]] | `{}` | Prices by provider and model, in dollars per million tokens, as [input, output]. They serve llm.budget, and come before the prices that the software and LiteLLM know. |
 | `free_auto_mode` | bool | `false` | When True, complete() without an explicit model uses free_tier_fallback_models as the primary rotation chain instead of default_model. Ideal for zero-cost deployments or as a safe default when no paid API key is available. |
 | `free_tier_fallback_models` | list[str] | `[]` | Ordered list of OpenRouter free-tier model IDs. Used as the primary rotation chain when free_auto_mode=True, or as a fallback chain when the primary model fails with a quota, invalid-model-ID, or auth error. All entries routed via 'openrouter'. Requires OPENROUTER_API_KEY (free account ok). |
 | `cache_enabled` | bool | `true` | Cache LLM responses on disk so repeated identical calls return instantly. Default on; bypass per-call with client.complete(..., cache=False). |
@@ -158,15 +158,15 @@ LLM configuration.
 
 ### `llm.budget`
 
-Per-process LLM spend caps (Wave 2.4).
+Limits on what language models may use, over the life of a server or of a command.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `enabled` | bool | `false` | Master on/off switch. |
 | `max_input_tokens` | int or null | `null` | Total input tokens across all calls. None = no cap. |
 | `max_output_tokens` | int or null | `null` | Total output tokens. None = no cap. |
-| `max_usd` | float or null | `null` | Estimated dollar spend. None = no cap. |
-| `action` | "abort" or "warn" | `"abort"` | 'abort' raises BudgetExceededError; 'warn' logs and continues. |
+| `max_usd` | float or null | `null` | Estimated dollar spend. None = no cap. A model whose price is not known is refused: give its price in llm.pricing_overrides. |
+| `action` | "abort" or "warn" | `"abort"` | 'abort' refuses the calls over a limit; 'warn' logs and continues. |
 
 ### `llm.providers.<name>`
 
@@ -228,7 +228,7 @@ Settings for a RAG mode.
 | `enable_planning` | bool | `false` |  |
 | `enable_reflection` | bool | `false` |  |
 | `build_citation_graph` | bool | `false` |  |
-| `use_hybrid` | bool | `false` |  |
+| `use_hybrid` | bool | `false` | Search the KB by the words of the question as well as by meaning. On by default in the basic, advanced and contradiction modes. |
 | `max_papers` | int (≥ 1, ≤ 50) | `10` |  |
 | `evaluator_provider` | str or null | `null` |  |
 | `evaluator_model` | str or null | `null` |  |
@@ -253,7 +253,7 @@ Settings for a RAG mode.
 | `enable_planning` | bool | `false` |  |
 | `enable_reflection` | bool | `false` |  |
 | `build_citation_graph` | bool | `false` |  |
-| `use_hybrid` | bool | `false` |  |
+| `use_hybrid` | bool | `false` | Search the KB by the words of the question as well as by meaning. On by default in the basic, advanced and contradiction modes. |
 | `max_papers` | int (≥ 1, ≤ 50) | `10` |  |
 | `evaluator_provider` | str or null | `null` |  |
 | `evaluator_model` | str or null | `null` |  |
@@ -278,7 +278,7 @@ Settings for a RAG mode.
 | `enable_planning` | bool | `false` |  |
 | `enable_reflection` | bool | `false` |  |
 | `build_citation_graph` | bool | `false` |  |
-| `use_hybrid` | bool | `false` |  |
+| `use_hybrid` | bool | `false` | Search the KB by the words of the question as well as by meaning. On by default in the basic, advanced and contradiction modes. |
 | `max_papers` | int (≥ 1, ≤ 50) | `10` |  |
 | `evaluator_provider` | str or null | `null` |  |
 | `evaluator_model` | str or null | `null` |  |
@@ -303,7 +303,7 @@ Settings for a RAG mode.
 | `enable_planning` | bool | `false` |  |
 | `enable_reflection` | bool | `false` |  |
 | `build_citation_graph` | bool | `false` |  |
-| `use_hybrid` | bool | `false` |  |
+| `use_hybrid` | bool | `false` | Search the KB by the words of the question as well as by meaning. On by default in the basic, advanced and contradiction modes. |
 | `max_papers` | int (≥ 1, ≤ 50) | `10` |  |
 | `evaluator_provider` | str or null | `null` |  |
 | `evaluator_model` | str or null | `null` |  |
@@ -328,7 +328,7 @@ Settings for a RAG mode.
 | `enable_planning` | bool | `false` |  |
 | `enable_reflection` | bool | `false` |  |
 | `build_citation_graph` | bool | `false` |  |
-| `use_hybrid` | bool | `false` |  |
+| `use_hybrid` | bool | `false` | Search the KB by the words of the question as well as by meaning. On by default in the basic, advanced and contradiction modes. |
 | `max_papers` | int (≥ 1, ≤ 50) | `10` |  |
 | `evaluator_provider` | str or null | `null` |  |
 | `evaluator_model` | str or null | `null` |  |
@@ -353,7 +353,7 @@ Settings for a RAG mode.
 | `enable_planning` | bool | `false` |  |
 | `enable_reflection` | bool | `false` |  |
 | `build_citation_graph` | bool | `false` |  |
-| `use_hybrid` | bool | `false` |  |
+| `use_hybrid` | bool | `false` | Search the KB by the words of the question as well as by meaning. On by default in the basic, advanced and contradiction modes. |
 | `max_papers` | int (≥ 1, ≤ 50) | `10` |  |
 | `evaluator_provider` | str or null | `null` |  |
 | `evaluator_model` | str or null | `null` |  |
@@ -494,7 +494,7 @@ Warning on retracted sources, from a local copy of the public Retraction Watch l
 
 ## `multimodal`
 
-Multimodal RAG: figures-in-prompt + inline thumbnails in answers.
+Figures shown with the answers, and sent to the models that read images.
 
 | Field | Type | Default | Description |
 |---|---|---|---|

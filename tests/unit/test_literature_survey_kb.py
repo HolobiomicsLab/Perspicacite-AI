@@ -16,6 +16,7 @@ def _make_mode():
 
 def _fake_request(kb_names: list[str], query: str = "protein folding"):
     req = MagicMock()
+    req.use_hybrid = req.vector_weight = req.bm25_weight = None
     req.kb_names = kb_names
     req.kb_name = kb_names[0] if kb_names else "default"
     req.query = query

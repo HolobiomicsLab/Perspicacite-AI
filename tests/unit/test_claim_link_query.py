@@ -8,10 +8,10 @@ from __future__ import annotations
 import json
 import pytest
 
-# perspicacite.indicium_layer.queries imports the private, maintainer-only
+# perspicacite.indicium_layer.queries imports the optional
 # indicium package at module scope, so these tests cannot run on a public
 # checkout.
-pytest.importorskip("indicium", reason="indicium is a private, maintainer-only package")
+pytest.importorskip("indicium", reason="indicium is not installed")
 
 
 def test_claim_link_iri_constants_exist():

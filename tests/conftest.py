@@ -89,6 +89,8 @@ class DeterministicEmbeddingProvider:
         self.total_texts += len(texts)
         return [_deterministic_vec(t, self._dim) for t in texts]
 
+    embed_query = embed
+
 
 @pytest.fixture
 def deterministic_embedder() -> DeterministicEmbeddingProvider:

@@ -30,6 +30,8 @@ from perspicacite.models.papers import Author, Paper, PaperSource
 # via identity check (cards is _CAPTCHA_SENTINEL).
 _CAPTCHA_SENTINEL: list[dict[str, str]] = []
 
+_INSTALL_BROWSER = "`uv sync --extra browser`, then `uv run playwright install chromium`"
+
 logger = get_logger("perspicacite.search.google_scholar_playwright")
 
 _SCHOLAR_BASE = "https://scholar.google.com/scholar"
@@ -190,7 +192,7 @@ async def _render_and_extract_cards(
     """Launch Chromium, navigate to ``url``, return raw card dicts.
 
     Each dict has keys: ``title``, ``url``, ``meta``, ``snippet``.
-    Returns ``[]`` when playwright is not installed or on any error.
+    Raises ``ScholarError`` when playwright is not installed or on any error.
 
     This function is the **single Playwright seam** — tests replace it
     with a sync or async mock that returns pre-built card lists.
@@ -200,9 +202,9 @@ async def _render_and_extract_cards(
     except ImportError:
         logger.warning(
             "google_scholar_playwright_missing",
-            hint="uv pip install -e '[browser]' && playwright install chromium",
+            hint=_INSTALL_BROWSER,
         )
-        return []
+        raise ScholarError(f"there is no browser on the server. Run {_INSTALL_BROWSER}") from None
 
     try:
         async with async_playwright() as pw:
@@ -269,7 +271,14 @@ async def _render_and_extract_cards(
                 await browser.close()
     except Exception as exc:
         logger.warning("google_scholar_render_failed", error=str(exc), url=url[:100])
-        return []
+        reason = str(exc).strip().splitlines()[0] if str(exc).strip() else type(exc).__name__
+        if "Executable doesn't exist" in reason:
+            reason = f"the browser is missing on the server. Run {_INSTALL_BROWSER}"
+        raise ScholarError(reason) from exc
+
+
+class ScholarError(RuntimeError):
+    """Google Scholar was not searched; the message says why."""
 
 
 class GoogleScholarPlaywrightProvider:
@@ -313,6 +322,16 @@ class GoogleScholarPlaywrightProvider:
         self._openrouter_api_key = openrouter_api_key
         self._openrouter_model = openrouter_fallback_model
         self._openrouter_domains = openrouter_fallback_domains
+        self.last_warning: dict[str, Any] | None = None  # why the last search gave nothing
+
+    def _give_up(self, reason: str) -> list[Paper]:
+        """Leave the reason where the aggregator looks for the warnings of a database."""
+        self.last_warning = {
+            "kind": "database_error",
+            "error": reason,
+            "advice": "Google Scholar gave nothing. The other databases answered.",
+        }
+        return []
 
     def _resolve_openrouter_key(self) -> str:
         """OpenRouter key: env > the configured key > keys.openrouter > legacy."""
@@ -334,6 +353,7 @@ class GoogleScholarPlaywrightProvider:
         # round-trip. We still fall through to Playwright if OpenRouter
         # returns nothing or isn't enabled, so behaviour stays "Scholar
         # answers something" rather than "OpenRouter failed, give up".
+        self.last_warning = None
         # Resolved at call time through the registry, so a key held only in
         # OPENROUTER_API_KEY (or OR_API_KEY) reaches the fallback too.
         openrouter_key = (
@@ -373,7 +393,7 @@ class GoogleScholarPlaywrightProvider:
             )
         except Exception as exc:
             logger.warning("google_scholar_search_error", error=str(exc))
-            return []
+            return self._give_up(str(exc))
 
         # CAPTCHA detected — already tried OpenRouter above (if enabled),
         # so the only remaining option is to give up on this provider.
@@ -382,7 +402,7 @@ class GoogleScholarPlaywrightProvider:
                 "google_scholar_captcha_and_no_fallback",
                 openrouter_enabled=self._openrouter_enabled,
             )
-            return []
+            return self._give_up("Google asked for a human (CAPTCHA)")
 
         papers: list[Paper] = []
         for card in cards[:max_results]:
