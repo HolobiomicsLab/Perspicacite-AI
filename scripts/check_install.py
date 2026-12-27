@@ -126,6 +126,7 @@ def _check_provider_key(cfg: Any, error: str | None, from_dotenv: set[str]) -> t
         LLM_PROVIDER_CREDENTIALS,
         credential_source,
         env_names,
+        missing_llm_key,
     )
 
     provider = (cfg.llm.default_provider or "anthropic").lower()
@@ -135,6 +136,8 @@ def _check_provider_key(cfg: Any, error: str | None, from_dotenv: set[str]) -> t
     source = credential_source(name, cfg)
     if source != "unset":
         return "OK", f"{provider}: {_describe_source(source, name, from_dotenv)}"
+    if missing_llm_key(cfg) is None:
+        return "OK", f"{provider}: no key, but an agent CLI or free models answer"
     return "WARN", (
         f"no key for default_provider '{provider}': search works, reports and the web chat "
         f"do not — set keys.{name} in config.yml "

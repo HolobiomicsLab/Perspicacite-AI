@@ -67,8 +67,8 @@ def _mock_app_state_initialized(monkeypatch):
     """Prevent app_state.initialize() from running in unit tests.
 
     Unit tests that exercise router functions directly need app_state to
-    appear already initialized so the preflight LLM-key check and full
-    component bootstrap (ChromaDB, embeddings, etc.) are skipped. Each
+    appear already initialized so the full component bootstrap (ChromaDB,
+    embeddings, etc.) is skipped. Each
     test that needs specific app_state attributes should patch those
     attributes individually via monkeypatch or unittest.mock.patch.
     """

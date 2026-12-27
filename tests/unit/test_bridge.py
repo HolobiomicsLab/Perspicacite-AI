@@ -91,11 +91,12 @@ def test_daemon_that_exits_points_at_its_log(home):
 def test_exit_reason_comes_from_the_log(home):
     log = home / "logs" / "serve.log"
     log.parent.mkdir(parents=True)
-    log.write_text("Traceback ...\nValueError: embedding model not found\n\n")
-    with pytest.raises(DaemonUnavailableError, match="embedding model not found"):
+    log.write_text("Traceback ...\nValueError: model not found, api_key=a1b2c3d4e5f6\n\n")
+    with pytest.raises(DaemonUnavailableError, match="model not found") as stopped:
         ensure_daemon(
             _config(), None, poll_s=0, probe_fn=lambda u: "down", spawn_fn=lambda f: FakeProc(1)
         )
+    assert "a1b2c3d4e5f6" not in str(stopped.value)
 
 
 def test_daemon_that_never_initializes_times_out(home):

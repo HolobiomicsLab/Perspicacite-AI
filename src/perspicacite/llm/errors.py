@@ -167,12 +167,9 @@ _SUGGESTED_ACTIONS: dict[str, str] = {
 
 
 def no_model_to_answer(config: Any) -> str | None:
-    """Say why no answer can be written: the model has no key, and no free one replaces it.
-
-    None when a model can be asked.
-    """
+    """Say why no answer can be written, or return None when a language model can be asked."""
     name = missing_llm_key(config) if config is not None else None
-    if name is None or getattr(config.llm, "free_tier_fallback_models", None):
+    if name is None:
         return None
     return (
         f"No key for the language model '{config.llm.default_provider}': "

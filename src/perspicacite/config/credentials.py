@@ -391,17 +391,22 @@ def get_credential(name: str, config: Any = None) -> str | None:
 
 
 def missing_llm_key(config: Any = None) -> str | None:
-    """Return the registry name of the key that ``llm.default_provider`` lacks.
+    """Return the registry name of the key without which no language model can be asked.
 
-    None when the key is set, and for a provider that takes none here (an agent
-    CLI, Ollama).
+    None when ``llm.default_provider`` has its key or takes none (an agent CLI,
+    Ollama), and when the free models of OpenRouter stand in for it.
     """
     config = _resolve_config(config)
     llm = getattr(config, "llm", None)
     if llm is None:
         return None
-    name = LLM_PROVIDER_CREDENTIALS.get((llm.default_provider or "anthropic").lower())
-    return name if name and not get_credential(name, config) else None
+    provider = (llm.default_provider or "anthropic").lower()
+    name = LLM_PROVIDER_CREDENTIALS.get(provider)
+    settings = (getattr(llm, "providers", None) or {}).get(provider)
+    if name is None or getattr(settings, "executable", None) or get_credential(name, config):
+        return None
+    free_models = getattr(llm, "free_tier_fallback_models", None)
+    return None if free_models and get_credential("openrouter", config) else name
 
 
 def contact_email(config: Any = None) -> str | None:

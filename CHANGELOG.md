@@ -47,7 +47,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   kept in the embedding cache. No knowledge base has to be built again.
 - The server starts without the key of a language model, and its log says which key is missing. The
   search and passage tools work. Reports, the web chat and `query` answer at once with the name of
-  the key, which `get_server_info` gives in `llm.missing_key`.
+  the key, which `get_server_info` gives in `llm.missing_key`. Nothing is refused when an agent
+  command, the free models of OpenRouter or the model of the MCP client can answer.
   `PERSPICACITE_ALLOW_MISSING_LLM_KEYS`, which skipped the refusal to start, is no longer read.
 
 ### Fixed

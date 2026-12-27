@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 import httpx
 
+from perspicacite.config.credentials import redact
 from perspicacite.config.home import data_home, is_home_config
 from perspicacite.logging import get_logger
 
@@ -166,7 +167,7 @@ def ensure_daemon(
                 )
             if proc is not None and proc.poll() is not None:
                 log_path = data_home() / "logs" / LOG_NAME
-                last = _why_it_stopped(log_path)
+                last = redact(_why_it_stopped(log_path))
                 raise DaemonUnavailableError(
                     f"perspicacite serve exited with code {proc.returncode}"
                     + (f": {last}" if last else "")

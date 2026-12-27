@@ -2386,7 +2386,9 @@ async def generate_report(
             next_step="Carry out the research yourself: follow the recipe below.",
             recipe=harness_research.recipe(),
         )
-    if refusal := no_model_to_answer(state.config):
+    # With sampling, the client may lend its own model.
+    lent = getattr(getattr(state.config, "llm", None), "use_mcp_sampling", False)
+    if not lent and (refusal := no_model_to_answer(state.config)):
         return _json_error(refusal, llm_failed=True)
 
     import uuid as _uuid
@@ -7899,7 +7901,8 @@ async def get_server_info() -> str:
         "kb_count", "auth_token_configured", "credentials": [{"name", "source"}],
         "llm": {"provider", "model", "missing_key", "last_call", "budget"}, "initialized"}.
         ``missing_key`` names the variable to set when the language model has no key: the
-        search tools work without it, the tools that ask the model fail. Null otherwise.
+        search tools work without it, the tools that ask the model fail, unless the client
+        lends its own (``llm.use_mcp_sampling``). Null when a model can be asked.
         ``budget`` holds what was used since the server started and the limits of
         ``llm.budget``, or null.
     """

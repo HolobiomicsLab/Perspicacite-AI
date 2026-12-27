@@ -27,13 +27,24 @@ def test_the_message_says_what_works_and_what_to_do(without_key):
     assert "search and passage tools work without it" in said
 
 
-def test_nothing_is_said_when_a_model_can_be_asked(without_key, monkeypatch):
-    without_key.llm.free_tier_fallback_models = ["openrouter/free"]
-    assert no_model_to_answer(without_key) is None
-    without_key.llm.free_tier_fallback_models = []
+def test_nothing_is_said_when_the_model_has_its_key(without_key, monkeypatch):
     monkeypatch.setenv("DEEPSEEK_API_KEY", "test-llm-key")
     assert no_model_to_answer(without_key) is None
     assert no_model_to_answer(None) is None
+
+
+def test_free_models_stand_in_when_they_have_their_own_key(without_key, monkeypatch):
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.delenv("OR_API_KEY", raising=False)
+    without_key.llm.free_tier_fallback_models = ["openrouter/free"]
+    assert no_model_to_answer(without_key).startswith(SAID)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-llm-key")
+    assert no_model_to_answer(without_key) is None
+
+
+def test_a_provider_that_runs_as_a_command_needs_no_key(without_key):
+    without_key.llm.providers["deepseek"].executable = "my-agent"
+    assert no_model_to_answer(without_key) is None
 
 
 async def test_the_server_goes_on_and_its_log_names_the_key(without_key, monkeypatch, caplog):
@@ -67,6 +78,16 @@ async def test_a_report_answers_at_once(without_key, monkeypatch):
     assert answer["success"] is False
     assert answer["llm_failed"] is True
     assert answer["error"].startswith(SAID)
+
+
+async def test_a_report_goes_on_when_the_client_may_lend_its_model(without_key, monkeypatch):
+    without_key.llm.use_mcp_sampling = True
+    monkeypatch.setattr(mcp_server.mcp_state, "config", without_key)
+    monkeypatch.setattr(mcp_server.mcp_state, "initialized", True)
+    monkeypatch.setattr(mcp_server.mcp_state, "session_store", None)
+    report = getattr(mcp_server.generate_report, "fn", mcp_server.generate_report)
+    answer = json.loads(await report(query="q", kb_name="x"))
+    assert SAID not in answer.get("error", "")
 
 
 def test_a_question_from_the_command_line_answers_at_once(tmp_path, monkeypatch):
