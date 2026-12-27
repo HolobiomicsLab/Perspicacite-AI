@@ -91,11 +91,12 @@ def test_daemon_that_exits_points_at_its_log(home):
 def test_exit_reason_comes_from_the_log(home):
     log = home / "logs" / "serve.log"
     log.parent.mkdir(parents=True)
-    log.write_text("Traceback ...\nRuntimeError: LLM preflight failed: key not set\n\n")
-    with pytest.raises(DaemonUnavailableError, match="LLM preflight failed"):
+    log.write_text("Traceback ...\nValueError: model not found, api_key=a1b2c3d4e5f6\n\n")
+    with pytest.raises(DaemonUnavailableError, match="model not found") as stopped:
         ensure_daemon(
             _config(), None, poll_s=0, probe_fn=lambda u: "down", spawn_fn=lambda f: FakeProc(1)
         )
+    assert "a1b2c3d4e5f6" not in str(stopped.value)
 
 
 def test_daemon_that_never_initializes_times_out(home):
@@ -222,3 +223,35 @@ def test_mcp_command_no_start_reports_on_stderr(home, monkeypatch):
     assert "no Perspicacité daemon" in result.output
     # --no-start never creates a data home.
     assert not (home / "config.yml").exists()
+
+
+def test_a_daemon_that_stops_is_explained_by_its_error(tmp_path):
+    from perspicacite.bridge import _why_it_stopped
+
+    log = tmp_path / "serve.log"
+    assert _why_it_stopped(log) == ""
+    log.write_text("INFO: starting\n\nkilled\n")
+    assert _why_it_stopped(log) == "killed"
+    log.write_text(
+        "KeyError: 'an older one'\n"
+        "Traceback (most recent call last):\n"
+        "    raise ValueError(\n"
+        "ValueError: embedding model not found\n\n"
+        "ERROR:    Application startup failed. Exiting.\n"
+    )
+    assert _why_it_stopped(log) == "ValueError: embedding model not found"
+    with log.open("a") as later:  # the log keeps the earlier starts
+        later.write("INFO: starting\nkilled\n")
+    assert _why_it_stopped(log) == "killed"
+    log.write_text("ValidationError: 1 error\nserver.port\n\nERROR:    Application startup failed.\n")
+    assert _why_it_stopped(log) == "ValidationError: 1 error server.port"
+
+
+def test_the_reason_shows_no_part_of_a_key(tmp_path, monkeypatch):
+    from perspicacite.bridge import _why_it_stopped
+
+    monkeypatch.setenv("OPENAI_API_KEY", "quartz-violin-meadow-lantern")
+    log = tmp_path / "serve.log"
+    log.write_text("ValueError: refused quartz-violin-meadow-lantern\n")
+    for limit in range(20, 60):  # wherever the text is cut
+        assert "quartz" not in _why_it_stopped(log, limit)

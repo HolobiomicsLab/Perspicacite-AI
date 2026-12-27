@@ -56,6 +56,8 @@ def folders(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path
     """The current folder with its configuration, and another configuration."""
     monkeypatch.delenv("PERSPICACITE_CONFIG_PATH", raising=False)
     monkeypatch.setenv("PERSPICACITE_HOME", str(tmp_path / "no-home"))
+    for variable in ("DEEPSEEK_API_KEY", "OPENAI_API_KEY"):
+        monkeypatch.setenv(variable, "test-llm-key")
     here, other = _write_config(tmp_path / "here"), _write_config(tmp_path / "other")
     monkeypatch.chdir(here.parent)
     return here, other
@@ -95,11 +97,12 @@ def test_a_base_is_deleted_where_the_configuration_says(folders: tuple[Path, Pat
 
 
 def test_a_question_without_the_key_of_a_model_says_so_in_one_line(
-    folders: tuple[Path, Path],
+    folders: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.delenv("DEEPSEEK_API_KEY")
     result = _run("query", "q")
     assert result.exit_code == 1
-    assert "Error: LLM preflight failed" in result.output
+    assert "Error: No key for the language model 'deepseek'" in result.output
     assert "DEEPSEEK_API_KEY" in result.output
     assert isinstance(result.exception, SystemExit)
 

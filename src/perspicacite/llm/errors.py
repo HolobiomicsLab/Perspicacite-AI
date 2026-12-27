@@ -13,6 +13,13 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from typing import Any
+
+from perspicacite.config.credentials import (
+    LLM_PROVIDER_CREDENTIALS,
+    env_names,
+    missing_llm_key,
+)
 
 
 class LLMError(RuntimeError):
@@ -159,6 +166,25 @@ _SUGGESTED_ACTIONS: dict[str, str] = {
 }
 
 
+def no_model_to_answer(config: Any) -> str | None:
+    """Say why no answer can be written, or return None when a language model can be asked."""
+    name = missing_llm_key(config) if config is not None else None
+    if name is None:
+        return None
+    return (
+        f"No key for the language model '{config.llm.default_provider}': "
+        f"{' or '.join(env_names(name, config))} is not set. The search and passage tools work "
+        "without it; reports and the web chat do not. Put the key in .env or in the environment "
+        "and start the server again, or choose another `llm.default_provider`."
+    )
+
+
+def _key_variables(provider: str) -> str:
+    """Name the environment variables that hold the key of ``provider``."""
+    credential = LLM_PROVIDER_CREDENTIALS.get(provider.lower())
+    return " or ".join(env_names(credential)) if credential else "the key of this provider"
+
+
 def suggested_action(provider: str, *, hint: str | None = None) -> str:
     """Return a human-readable next-step message.
 
@@ -172,10 +198,9 @@ def suggested_action(provider: str, *, hint: str | None = None) -> str:
     """
     if hint == "missing_or_invalid_key":
         return (
-            "API key is missing or invalid. Set the appropriate "
-            "`*_API_KEY` env var (or use the matching `config.<provider>.example.yml` "
-            "preset), or switch this stage to `claude_cli` / another provider "
-            "via `llm.providers_per_stage`."
+            f"API key is missing or invalid. Set {_key_variables(provider)} in .env or in the "
+            "environment and start the server again, or choose another provider with "
+            "`llm.default_provider` (`llm.providers_per_stage` for one stage)."
         )
     return _SUGGESTED_ACTIONS.get(
         provider,

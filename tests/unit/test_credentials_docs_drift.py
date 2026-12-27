@@ -56,7 +56,6 @@ EXAMPLE_FILES = (
 # Non-credential variables .env.example may list (all read by src/).
 ENV_EXAMPLE_EXTRA = {
     AUTH_TOKEN_ENV,
-    "PERSPICACITE_ALLOW_MISSING_LLM_KEYS",
     "PERSPICACITE_LOG_LEVEL",
 }
 

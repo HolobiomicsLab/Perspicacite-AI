@@ -19,6 +19,7 @@ from __future__ import annotations
 import contextlib
 import fcntl
 import os
+import re
 import subprocess
 import sys
 import time
@@ -27,6 +28,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 import httpx
 
+from perspicacite.config.credentials import redact
 from perspicacite.config.home import data_home, is_home_config
 from perspicacite.logging import get_logger
 
@@ -40,6 +42,8 @@ Probe = Literal["up", "starting", "down", "foreign"]
 DEFAULT_WAIT_S = 120.0
 LOCK_NAME = "daemon.lock"
 LOG_NAME = "serve.log"
+_ERROR_LINE = re.compile(r"[\w.]*(?:Error|Exception)(?:: |$)")
+_STARTUP_FAILED = "Application startup failed"
 
 
 class DaemonUnavailableError(RuntimeError):
@@ -105,8 +109,11 @@ def spawn_daemon(config_file: Path | None) -> subprocess.Popen:
         log.close()
 
 
-def _last_log_line(path: Path, limit: int = 300) -> str:
-    """The daemon log's last non-empty line: usually why it stopped."""
+def _why_it_stopped(path: Path, limit: int = 500) -> str:
+    """Return the last line of the daemon log, or the error above it when the start failed.
+
+    The log keeps the earlier starts, so an error counts only when it ended this one.
+    """
     try:
         with open(path, "rb") as handle:
             handle.seek(0, os.SEEK_END)
@@ -114,10 +121,14 @@ def _last_log_line(path: Path, limit: int = 300) -> str:
             lines = handle.read().decode("utf-8", "replace").splitlines()
     except OSError:
         return ""
-    for line in reversed(lines):
-        if line.strip():
-            return line.strip()[:limit]
-    return ""
+    written = [line.strip() for line in lines if line.strip()]
+    if not written:
+        return ""
+    errors = [number for number, line in enumerate(written) if _ERROR_LINE.match(line)]
+    failed_at_start = errors and _STARTUP_FAILED in written[-1]
+    reason = " ".join(written[errors[-1] : -1]) if failed_at_start else written[-1]
+    # Masked before it is cut: the start of a key would not be recognised.
+    return redact(reason)[:limit]
 
 
 @contextlib.contextmanager
@@ -157,7 +168,7 @@ def ensure_daemon(
                 )
             if proc is not None and proc.poll() is not None:
                 log_path = data_home() / "logs" / LOG_NAME
-                last = _last_log_line(log_path)
+                last = _why_it_stopped(log_path)
                 raise DaemonUnavailableError(
                     f"perspicacite serve exited with code {proc.returncode}"
                     + (f": {last}" if last else "")

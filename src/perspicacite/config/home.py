@@ -72,6 +72,12 @@ knowledge_base:
   # model it was built with; changing this affects new knowledge bases only.
   embedding_model: {DEFAULT_LOCAL_EMBEDDING_MODEL}
 
+llm:
+  # The model that writes answers. Reports and the web chat need the key of this
+  # provider, here DEEPSEEK_API_KEY; the search tools work without it.
+  default_provider: deepseek
+  default_model: deepseek-chat
+
 # auth:
 #   enabled: true
 #   token: "<long random string>"   # then required on /api/* and /mcp

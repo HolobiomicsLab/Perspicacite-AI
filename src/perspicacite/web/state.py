@@ -8,63 +8,16 @@ import `app_state` from this module; the FastAPI lifespan calls
 from __future__ import annotations
 
 import logging
-import os
 from typing import Any
 
-from perspicacite.config.credentials import (
-    LLM_PROVIDER_CREDENTIALS,
-    apply_exported_env,
-    env_names,
-    get_credential,
-)
+from perspicacite.config.credentials import apply_exported_env
 from perspicacite.config.paths import guard_session_db_path
 from perspicacite.jobs.registry import JobRegistry
+from perspicacite.llm.errors import no_model_to_answer
 from perspicacite.memory.session_store import SessionStore
 from perspicacite.provenance.store import ProvenanceStore
 
 logger = logging.getLogger(__name__)
-
-
-def _preflight_llm_keys(config: Any) -> None:
-    """Refuse to serve when the configured default LLM provider's API key is
-    missing.
-
-    F-31. The provider -> key mapping is the credential registry's
-    ``LLM_PROVIDER_CREDENTIALS``, shared with ``llm/providers.py``. A key
-    resolves from the environment (canonical name or alias) or from
-    ``keys.<name>`` in config.yml. Unknown provider names (agent CLIs,
-    ollama) are left to the provider itself.
-
-    Operators can bypass with PERSPICACITE_ALLOW_MISSING_LLM_KEYS=1 (for
-    offline dev / mocked-LLM tests). Bypass logs a loud WARN so the choice
-    is visible in the startup log.
-    """
-    llm_cfg = getattr(config, "llm", None)
-    if llm_cfg is None:
-        return
-    default_provider = (llm_cfg.default_provider or "anthropic").lower()
-    credential = LLM_PROVIDER_CREDENTIALS.get(default_provider)
-    if not credential:
-        # Unknown provider name — let the provider itself complain later.
-        return
-    if get_credential(credential, config):
-        return
-    candidates = " or ".join(env_names(credential, config))
-    if os.environ.get("PERSPICACITE_ALLOW_MISSING_LLM_KEYS"):
-        logger.warning(
-            "preflight_llm_key_missing_bypassed provider=%s env=%s — calls will fail",
-            default_provider, candidates,
-        )
-        return
-    raise RuntimeError(
-        f"LLM preflight failed: default_provider='{default_provider}' but "
-        f"{candidates} is not set in the environment and keys.{credential} "
-        f"is empty in config.yml. Export the key (in .env, ~/.zshrc or the "
-        f"launching shell); if it's already set there, run "
-        f"`source ~/.zshrc` (or `source ~/.profile`) in this shell. Or set "
-        f"PERSPICACITE_ALLOW_MISSING_LLM_KEYS=1 to bypass for offline / "
-        f"mocked-LLM development."
-    )
 
 
 class AppState:
@@ -118,11 +71,13 @@ class AppState:
         if exported:
             logger.debug("credentials_exported_from_config env_vars=%s", exported)
 
-        # F-31: Preflight check — refuse to serve when the configured default
-        # LLM provider's API key isn't in env. Silent 401s deep in the RAG
-        # pipeline are the second-worst kind of bug (after silent 200s).
-        if for_answers:
-            _preflight_llm_keys(config)
+        # The search tools ask no model: a missing key does not stop the server.
+        if for_answers and (warning := no_model_to_answer(config)):
+            logger.warning(
+                "%s If it is in your shell profile, run `source ~/.zshrc` (or `source "
+                "~/.profile`) in this shell first.",
+                warning,
+            )
 
         # Initialize LLM
         self.llm_client = AsyncLLMClient(config.llm)

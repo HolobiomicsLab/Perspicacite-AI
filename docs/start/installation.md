@@ -13,8 +13,10 @@ A one-line install with `uvx` is planned. Until it exists, install from source a
   `brew install uv` (macOS) or `curl -LsSf https://astral.sh/uv/install.sh | sh` (Linux and
   macOS), then check with `uv --version`.
 - **git.**
-- **One LLM provider key.** `config.example.yml` uses Anthropic (`ANTHROPIC_API_KEY`). OpenAI,
-  DeepSeek, Gemini, Mistral, MiniMax, OpenRouter and local Ollama also work.
+- **One LLM provider key**, for reports and the web chat. `config.example.yml` uses Anthropic
+  (`ANTHROPIC_API_KEY`). OpenAI, DeepSeek, Gemini, Mistral, MiniMax, OpenRouter and local Ollama
+  also work. The search and passage tools need no key: an agent can search and read with them, and
+  write the answer itself.
 - **Optional: Node.js 20.9 or later and npm**, only for the Next.js web app (`./dev.sh`).
 
 ## 1. Clone and install
@@ -129,8 +131,9 @@ knowledge_base:
   embedding_model: "all-MiniLM-L6-v2"   # local, no key needed
 ```
 
-If you use another provider, change `llm.default_provider` (and `default_model`) to match. The
-server refuses to start when the key of `llm.default_provider` is missing.
+If you use another provider, change `llm.default_provider` (and `default_model`) to match. When
+the key of `llm.default_provider` is missing, the server starts and its log says so: the search
+tools work, and what asks the model fails with the name of the key.
 
 The default embedding model runs locally with sentence-transformers. Hosted embedders such as
 `text-embedding-3-small` need `OPENAI_API_KEY` in addition to your chat-provider key. A KB keeps
@@ -225,16 +228,13 @@ With the service running, the [stdio bridge](harnesses/other.md) finds it and co
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| `LLM preflight failed: default_provider='X' but ... is not set` | No key for `llm.default_provider` in the shell, `.env` or `config.yml`. | Add the key, or change `llm.default_provider`. Run `uv run perspicacite -c config.yml keys` to see each source. |
+| `No key for the language model` in the log, or `API key is missing or invalid` in an answer | No key for `llm.default_provider` in the shell, `.env` or `config.yml`. | Add the key, or change `llm.default_provider`, and start again. Run `uv run perspicacite -c config.yml keys` to see each source. |
 | The key is in `~/.zshrc` but the server does not see it | Non-interactive shells (agents, `nohup`, systemd, CI) do not read `~/.zshrc`. | Put the key in `.env` in the repository root. |
 | `/api/health` does not answer for a minute | First start loads the embedding model. | Wait. Logs are in `logs/web_app_*.log`. |
 | `Address already in use` on port 8000 | Another process holds the port. | `lsof -nP -i :8000` to find it, or start with `--port 8001` and use that port everywhere. |
 | `refusing to serve on '0.0.0.0' without an API token` | A non-loopback `server.host` or `mcp.host` with no token. | Keep `127.0.0.1`, or set `PERSPICACITE_AUTH_TOKEN`. The token protects `/api/*` and `/mcp`. |
 | `pdf_cookies_missing` warning | No institutional cookies. | Harmless. See [institutional PDF access](../guides/institutional-pdf-access.md) if you need paywalled PDFs. |
 | Nothing comes from Semantic Scholar or arXiv | They need the `scilex` extra and are searched only when named. | `uv sync --extra scilex`; the `warnings` of a search give the reason for each database left out; see [Search backends](../reference/search-backends.md). |
-
-For offline development with a mocked LLM, `PERSPICACITE_ALLOW_MISSING_LLM_KEYS=1` skips the
-key check. LLM calls then fail.
 
 ## Next
 

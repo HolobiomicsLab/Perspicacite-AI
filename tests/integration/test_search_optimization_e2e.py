@@ -49,6 +49,7 @@ async def test_multi_turn_chat_search_uses_grounded_optimized_query():
 
         # Wire up a minimal config so query_optimization settings are readable.
         _state_mod.app_state.config = Config()
+        _state_mod.app_state.config.keys.deepseek = "test-llm-key"
 
         # Wire up a stub LLM client whose complete() consumes our fake responses.
         stub_llm = MagicMock()

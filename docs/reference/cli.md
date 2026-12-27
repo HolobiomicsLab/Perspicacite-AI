@@ -399,7 +399,9 @@ Create the data home (~/.perspicacite, or $PERSPICACITE_HOME) and its config.
 ```text
 Writes a commented config.yml that serves on 127.0.0.1:8000 and embeds
 with a small local model (no API key needed), and creates data/ and logs/.
-API keys go in the environment or in a .env file in the data home.
+API keys go in the environment or in a .env file in the data home. The
+search tools need none; reports and the web chat need the key of
+llm.default_provider.
 ```
 
 | Option | Type | Default | Description |

@@ -20,6 +20,8 @@ def test_suggested_action_missing_key_does_not_say_wait_for_quota():
     assert "quota" not in msg.lower()
     assert "api key" in msg.lower()
     assert "missing or invalid" in msg.lower()
+    assert "ANTHROPIC_API_KEY" in msg
+    assert "the key of this provider" in suggested_action("home", hint="missing_or_invalid_key")
 
 
 def test_suggested_action_quota_keeps_wait_wording():
@@ -64,6 +66,15 @@ def test_auth_hint_detects_quota():
     ]
     for c in cases:
         assert _auth_hint(c) == "quota_exceeded", c
+
+
+def test_auth_hint_of_a_key_refused_by_deepseek_or_openai():
+    from perspicacite.llm.client import _auth_hint
+
+    deepseek = '{"error":{"message":"Authentication Fails (governor)","type":"authentication_error"}}'
+    assert _auth_hint(deepseek) == "missing_or_invalid_key"
+    assert _auth_hint("Incorrect API key provided: sk-x.") == "missing_or_invalid_key"
+    assert _auth_hint("authentication_error: usage limit reached") == "quota_exceeded"
 
 
 def test_auth_hint_unknown_falls_back():

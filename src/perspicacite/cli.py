@@ -799,12 +799,15 @@ async def _run_query(
     mode: str,
 ) -> None:
     """Run a RAG query and print the answer + sources to stdout."""
+    from perspicacite.llm.errors import no_model_to_answer
     from perspicacite.models.rag import RAGMode, RAGRequest
     from perspicacite.rag import harness_research
 
     if harness_research.is_off(config, mode):
         click.echo(f"\n{harness_research.MESSAGE}", err=True)
         sys.exit(1)
+    if refusal := no_model_to_answer(config):
+        raise click.ClickException(refusal)
 
     state = await _build_app_state_for_cli(config, for_answers=True)
 
@@ -2419,7 +2422,9 @@ def init(force: bool) -> None:
     \b
     Writes a commented config.yml that serves on 127.0.0.1:8000 and embeds
     with a small local model (no API key needed), and creates data/ and logs/.
-    API keys go in the environment or in a .env file in the data home.
+    API keys go in the environment or in a .env file in the data home. The
+    search tools need none; reports and the web chat need the key of
+    llm.default_provider.
     """
     from perspicacite.config.home import HomeExistsError, data_home, init_home
 
@@ -2431,6 +2436,10 @@ def init(force: bool) -> None:
     click.echo(f"Data home: {data_home()}")
     click.echo(f"Config:    {path}")
     click.echo("Next: `perspicacite serve`, or `perspicacite mcp` from an AI harness.")
+    click.echo(
+        "Reports and the web chat need the key of a language model: put DEEPSEEK_API_KEY, or "
+        f"that of another llm.default_provider, in the environment or in {data_home() / '.env'}."
+    )
 
 
 @cli.command()
@@ -2609,9 +2618,7 @@ def main() -> None:
     `load_dotenv` defaults to `override=False`, so a key in `.env` cannot
     silently shadow what the user already has in their shell. This makes
     the README/getting-started promise ("Edit `.env` and add at least one
-    API key") actually work — without it, the preflight in
-    `perspicacite.web.state._preflight_llm_keys` raises even when `.env`
-    has the right key.
+    API key") actually work.
     """
     try:
         from dotenv import find_dotenv, load_dotenv

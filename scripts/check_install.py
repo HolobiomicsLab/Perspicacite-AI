@@ -119,13 +119,14 @@ def _describe_source(source: str, name: str, from_dotenv: set[str]) -> str:
 
 
 def _check_provider_key(cfg: Any, error: str | None, from_dotenv: set[str]) -> tuple[str, str]:
-    """The key of ``llm.default_provider``, resolved like the startup preflight."""
+    """The key of ``llm.default_provider``: without it the server starts and searches only."""
     if cfg is None:
         return "FAIL", f"cannot check: {error}"
     from perspicacite.config.credentials import (
         LLM_PROVIDER_CREDENTIALS,
         credential_source,
         env_names,
+        missing_llm_key,
     )
 
     provider = (cfg.llm.default_provider or "anthropic").lower()
@@ -135,8 +136,11 @@ def _check_provider_key(cfg: Any, error: str | None, from_dotenv: set[str]) -> t
     source = credential_source(name, cfg)
     if source != "unset":
         return "OK", f"{provider}: {_describe_source(source, name, from_dotenv)}"
-    return "FAIL", (
-        f"no key for default_provider '{provider}' — set keys.{name} in config.yml "
+    if missing_llm_key(cfg) is None:
+        return "OK", f"{provider}: no key, but an agent CLI or free models answer"
+    return "WARN", (
+        f"no key for default_provider '{provider}': search works, reports and the web chat "
+        f"do not — set keys.{name} in config.yml "
         f"or {' / '.join(env_names(name, cfg))} in the shell or .env "
         "(tip: if set in your shell config, run `source ~/.zshrc` or `source ~/.profile`)"
     )

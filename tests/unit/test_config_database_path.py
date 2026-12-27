@@ -48,7 +48,6 @@ async def test_app_state_opens_the_configured_database(monkeypatch, tmp_path):
 
     target = tmp_path / "instance" / "memory.db"
     monkeypatch.setenv("PERSPICACITE_DB_PATH", str(target))
-    monkeypatch.setenv("PERSPICACITE_ALLOW_MISSING_LLM_KEYS", "1")
     # A throwaway instance whose configured DB does not exist yet.
     monkeypatch.setenv("PERSPICACITE_ALLOW_NEW_DB", "1")
     monkeypatch.setenv("PERSPICACITE_DB_CHROMA_PATH", str(tmp_path / "chroma"))

@@ -98,7 +98,8 @@ keys:
   # Env: GITHUB_TOKEN, or the variable named by github.token_env_var
   github: ""
   # LLM provider keys. Exported to the environment for LiteLLM when set only
-  # here. The startup preflight needs the key of llm.default_provider.
+  # here. Reports and the web chat need the key of llm.default_provider; the
+  # search tools work without it.
   # Env: OPENAI_API_KEY (LLM and embeddings)
   openai: ""
   # Env: ANTHROPIC_API_KEY
@@ -119,8 +120,8 @@ keys:
 # LLM Configuration — Anthropic default
 # API keys: keys.<provider> above, or the provider's environment variable
 # (ANTHROPIC_API_KEY, OPENAI_API_KEY, DEEPSEEK_API_KEY, OPENROUTER_API_KEY,
-# MINIMAX_API_KEY, GEMINI_API_KEY, MISTRAL_API_KEY). The startup preflight
-# checks the key of default_provider below.
+# MINIMAX_API_KEY, GEMINI_API_KEY, MISTRAL_API_KEY). At start, the log says when
+# the key of default_provider below is missing.
 # =============================================================================
 
 llm:

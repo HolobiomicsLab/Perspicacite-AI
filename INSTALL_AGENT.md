@@ -128,7 +128,7 @@ uv run perspicacite -c config.yml list-kb
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| `LLM preflight failed: default_provider='X' but ... is not set` | No key for the default provider in the shell, `.env` or `config.yml`. | Ask the user to add it to `.env`; rerun `keys`. |
+| `No key for the language model` in the log, or `API key is missing or invalid` in an answer | No key for the default provider in the shell, `.env` or `config.yml`. The search tools work; reports and the web chat fail. | Ask the user to add it to `.env`; rerun `keys` and start the server again. |
 | Key in `~/.zshrc` not seen | Non-interactive shell. | Move the key to `.env`. |
 | `Address already in use` on 8000 | Another process holds the port. | `lsof -nP -i :8000`; ask before stopping it, or use `serve --port 8001` and that port everywhere. |
 | `refusing to serve on ... without an API token` | Non-loopback host in `config.yml`. | Set `server.host` and `mcp.host` back to `127.0.0.1`. |

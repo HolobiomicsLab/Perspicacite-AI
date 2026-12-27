@@ -18,6 +18,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, PrivateAttr, field_validator, model_validator
 
 from perspicacite.integrations import retraction_watch
+from perspicacite.llm.errors import no_model_to_answer
 from perspicacite.models.rag import RAGMode
 from perspicacite.pipeline.asb.response import build_asb_response_metadata
 from perspicacite.provenance.collector import ProvenanceCollector
@@ -662,6 +663,10 @@ async def agentic_chat_stream(request: ChatRequest, conversation_id: str | None 
             )
         except Exception as e:
             logger.warning(f"Failed to save user message: {e}")
+
+    if refusal := no_model_to_answer(getattr(app_state, "config", None)):
+        yield f"data: {json.dumps({'type': 'error', 'message': refusal})}\n\n"
+        return
 
     # --- Optional auto-translation to English for retrieval ---
     # We translate before dispatching to any mode so KB search + web

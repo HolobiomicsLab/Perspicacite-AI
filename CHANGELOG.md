@@ -45,6 +45,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The first reading of a long paper computes the vectors of its pieces, up to about a hundred.
   For five papers it takes 1 second with the local model and about 3 with a remote one. They are
   kept in the embedding cache. No knowledge base has to be built again.
+- The server starts without the key of a language model, and its log says which key is missing. The
+  search and passage tools work. Reports, the web chat and `query` answer at once with the name of
+  the key, which `get_server_info` gives in `llm.missing_key`. Nothing is refused when an agent
+  command, the free models of OpenRouter or the model of the MCP client can answer.
+  `PERSPICACITE_ALLOW_MISSING_LLM_KEYS`, which skipped the refusal to start, is no longer read.
 
 ### Fixed
 
@@ -255,6 +260,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A table written in Markdown is stored with a mark after each row, as those of XML articles. The
   line breaks are lost in a knowledge base, so a part of a long table was read without its caption
   and its column headings. This serves the papers and files added from then on.
+- `perspicacite init` says which key the reports and the web chat need, and writes the provider and
+  model in `config.yml`. When the server does not start, `perspicacite mcp` gives the error itself
+  instead of "Application startup failed".
+- A key that DeepSeek or OpenAI refuses is reported as missing or invalid. The message said that the
+  quota was exhausted and advised to wait.
 
 ### Removed
 

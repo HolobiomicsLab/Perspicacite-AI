@@ -149,8 +149,8 @@ knowledge_base:
 
 ```yaml
 llm:
-  # Schema default: deepseek. config.example.yml ships anthropic. The startup
-  # preflight needs the key of this provider (see `keys`).
+  # Schema default: deepseek. config.example.yml ships anthropic. Reports and the
+  # web chat need the key of this provider (see `keys`); the search tools do not.
   default_provider: "deepseek"       # deepseek | openai | anthropic | openrouter | minimax | ollama | agent_cli
   default_model: "deepseek-chat"
 
