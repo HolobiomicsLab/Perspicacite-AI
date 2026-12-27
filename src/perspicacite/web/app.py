@@ -1,9 +1,4 @@
-"""FastAPI application — instantiation, lifespan, root + favicon, router mounts.
-
-Logging is configured at the top of this module before any structlog-using
-imports (e.g. perspicacite.memory.session_store via perspicacite.logging),
-because basicConfig is a no-op once handlers are attached.
-"""
+"""FastAPI application — instantiation, lifespan, root + favicon, router mounts."""
 
 from __future__ import annotations
 
@@ -12,35 +7,13 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
 
-# ── Logging setup MUST run before any imports that may trigger structlog ──
-_log_dir = Path("logs")
-_log_dir.mkdir(exist_ok=True)
-_log_file = _log_dir / f"web_app_{datetime.now().strftime('%Y%m%d_%H%M%S')}.log"
-
-_log_fmt = logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s")
-_file_handler = logging.FileHandler(_log_file)
-_file_handler.setFormatter(_log_fmt)
-_stream_handler = logging.StreamHandler()
-_stream_handler.setFormatter(_log_fmt)
-
-_root = logging.getLogger()
-_root.setLevel(logging.INFO)
-_root.addHandler(_file_handler)
-_root.addHandler(_stream_handler)
-
-# Every record on these handlers (httpx request URLs included) goes
-# through credentials.redact().
-from perspicacite.logging import install_redaction_filter  # noqa: E402
-
-install_redaction_filter()
-
-# Now safe to import modules that use structlog.
 from fastapi import FastAPI
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from perspicacite.config.credentials import redact
 from perspicacite.llm.embeddings import EmbeddingFailedError
+from perspicacite.logging import install_redaction_filter
 from perspicacite.rag import harness_research
 from perspicacite.web import auth
 from perspicacite.web.routers import (
@@ -102,6 +75,29 @@ _DEEP_RESEARCH_OPTION = (
 )
 
 
+def keep_server_log(folder: Path = Path("logs")) -> None:
+    """Write the log of this server to a new file, and to the screen when nothing does yet.
+
+    Called when a server starts, not when this module is imported: every command imports it.
+    """
+    root = logging.getLogger()
+    if any(isinstance(handler, logging.FileHandler) for handler in root.handlers):
+        return
+    folder.mkdir(exist_ok=True)
+    new: list[logging.Handler] = [
+        logging.FileHandler(folder / f"web_app_{datetime.now():%Y%m%d_%H%M%S}.log")
+    ]
+    if not root.handlers:
+        new.append(logging.StreamHandler())
+        root.setLevel(logging.INFO)
+    for handler in new:
+        handler.setFormatter(
+            logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s")
+        )
+        root.addHandler(handler)
+    install_redaction_filter()
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Application lifespan manager.
@@ -112,6 +108,7 @@ async def lifespan(app: FastAPI):
     call also sweeps every other logger that owns handlers (LiteLLM,
     huggingface_hub, transformers).
     """
+    keep_server_log()
     install_redaction_filter()
     await app_state.initialize()
     yield

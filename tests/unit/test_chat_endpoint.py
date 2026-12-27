@@ -218,3 +218,14 @@ def test_stream_error_message_for_failed_llm_names_the_cause():
     message = _stream_error_message(event.data)
     assert "language model" in message
     assert "RuntimeError: insufficient credit" in message
+
+
+def test_unknown_mode_is_refused():
+    """The basic mode ran under the unknown name, and nothing said so."""
+    from pydantic import ValidationError
+
+    from perspicacite.web.routers.chat import ChatRequest
+
+    with pytest.raises(ValidationError, match="Unknown mode 'fast'.*basic, advanced"):
+        ChatRequest(query="q", mode="fast")
+    assert ChatRequest(query="q", mode="agentic").mode == "agentic"
