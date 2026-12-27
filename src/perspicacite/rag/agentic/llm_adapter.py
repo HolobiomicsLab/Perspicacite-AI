@@ -21,10 +21,11 @@ class LLMAdapter:
 
     async def complete(
         self,
-        prompt: str,
+        prompt: str = "",
         temperature: float = 0.7,
         max_tokens: int = 4096,
         *,
+        messages: list[dict[str, Any]] | None = None,
         chunks: Any = None,
         config: Any = None,
     ) -> str:
@@ -35,6 +36,7 @@ class LLMAdapter:
             prompt: The prompt text
             temperature: Sampling temperature
             max_tokens: Max tokens to generate
+            messages: Given instead of ``prompt`` by code shared with the other modes.
             chunks: Optional iterable of DocumentChunk objects whose figure_refs may
                 be wrapped into the user message as image attachments (multimodal).
             config: Optional Perspicacité Config (required alongside ``chunks`` to
@@ -43,7 +45,7 @@ class LLMAdapter:
         Returns:
             Generated text
         """
-        base_messages = [{"role": "user", "content": prompt}]
+        base_messages = messages or [{"role": "user", "content": prompt}]
         messages = base_messages
 
         if chunks is not None and config is not None:

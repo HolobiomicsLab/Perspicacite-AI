@@ -1,6 +1,8 @@
 """Command-line interface for Perspicacité v2."""
 
 import asyncio
+import contextlib
+import json
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -91,6 +93,22 @@ def _enter_data_home(ctx: click.Context) -> None:
     logger.debug("using_data_home", home=str(home))
 
 
+# These commands print their result at once: the log of the start would bury it. -v shows it.
+_PRINT_THEIR_RESULT = frozenset(
+    {
+        "check-cookies",
+        "delete-kb",
+        "export-kb",
+        "init",
+        "keys",
+        "list-kb",
+        "query",
+        "service",
+        "version",
+    }
+)
+
+
 class _DataHomeCommand(click.Command):
     """A subcommand that runs inside the data home when its config is there."""
 
@@ -132,6 +150,8 @@ def cli(ctx: click.Context, config: Path | None, verbose: bool) -> None:
     # Override log level if verbose
     if verbose:
         cfg.logging.level = "DEBUG"
+    elif ctx.invoked_subcommand in _PRINT_THEIR_RESULT and cfg.logging.level == "INFO":
+        cfg.logging.level = "WARNING"
 
     # Keys held in config.yml (keys.<name>) that libraries such as LiteLLM
     # read from os.environ; a value already in the shell is never replaced.
@@ -157,7 +177,7 @@ def cli(ctx: click.Context, config: Path | None, verbose: bool) -> None:
         },
     )
 
-    # Store config in context (also the raw path for AppState)
+    # Store config in context (also the raw path for `serve`)
     ctx.obj["config"] = cfg
     ctx.obj["config_path"] = str(config) if config else None
     # The file actually read, explicit or found on the search path.
@@ -252,8 +272,10 @@ def serve(
     import uvicorn
 
     from perspicacite.web import app
+    from perspicacite.web.app import keep_server_log
     from perspicacite.web.state import app_state as _app_state
     _app_state._config_path = ctx.obj.get("config_path")
+    keep_server_log()
 
     if config.mcp.enabled:
         # Start MCP server alongside FastAPI
@@ -266,6 +288,17 @@ def serve(
             reload=config.server.reload,
             log_config=uvicorn_log_config(),
         )
+
+
+_RESOLVE_MISSING_DOIS = click.option(
+    "--resolve-missing-dois",
+    is_flag=True,
+    default=False,
+    help=(
+        "Look for the DOI of the entries that have none, from their title. Each match is checked "
+        "on the title, an author and the year, and shown. Up to a few seconds per entry."
+    ),
+)
 
 
 @cli.command()
@@ -303,6 +336,7 @@ def serve(
         "'abstract_only' skips PDF download (~80% faster for large corpora)."
     ),
 )
+@_RESOLVE_MISSING_DOIS
 @click.pass_context
 def create_kb(
     ctx: click.Context,
@@ -312,6 +346,7 @@ def create_kb(
     session_db: Path | None,
     chroma_dir: Path | None,
     ingest_mode: str | None,
+    resolve_missing_dois: bool,
 ) -> None:
     """Create a new knowledge base (from BibTeX when --from-bibtex is set)."""
     config = ctx.obj["config"]
@@ -323,11 +358,9 @@ def create_kb(
         # collection. Papers can be added later via `add-to-kb` or via
         # POST /api/kb/{name}/dois/async.
         from perspicacite.models.kb import KnowledgeBase, chroma_collection_name_for_kb
-        from perspicacite.web.state import AppState
 
         async def _create_empty() -> dict[str, Any]:
-            state = AppState()
-            await state.initialize()
+            state = await _build_app_state_for_cli(ctx.obj["config"])
             existing = await state.session_store.get_kb_metadata(name)
             if existing is not None:
                 raise FileExistsError(f"KB '{name}' already exists")
@@ -384,6 +417,7 @@ def create_kb(
                 description=description,
                 session_db=session_db,
                 chroma_dir=chroma_dir,
+                resolve_missing_dois=resolve_missing_dois,
             )
         )
     except FileExistsError as e:
@@ -406,6 +440,22 @@ def create_kb(
         f"   PDF download: attempted={st['attempted']} success={st['success']} "
         f"failed={st['failed']} no_doi={st['skipped_no_doi']}"
     )
+    _say_what_dois_are_found(result["dois_found"])
+    _say_what_is_left_out(result["left_out"])
+
+
+def _say_what_dois_are_found(found: dict[str, str]) -> None:
+    """Show each DOI that a title gave, so that it can be checked."""
+    for title, doi in found.items():
+        click.echo(f"   DOI found from the title: {doi}  {title[:80]}")
+
+
+def _say_what_is_left_out(entries: list[dict[str, Any]]) -> None:
+    """Name the entries of a BibTeX file that are not in the knowledge base, and why."""
+    if entries:
+        click.echo(f"   Not added: {len(entries)}")
+    for entry in entries:
+        click.echo(f"     - {(entry['title'] or entry['key'])[:90]}: {entry['reason']}")
 
 
 @cli.command("add-to-kb")
@@ -439,6 +489,7 @@ def create_kb(
         "'abstract_only' skips PDF download (~80% faster for large corpora)."
     ),
 )
+@_RESOLVE_MISSING_DOIS
 @click.pass_context
 def add_to_kb(
     ctx: click.Context,
@@ -447,6 +498,7 @@ def add_to_kb(
     session_db: Path | None,
     chroma_dir: Path | None,
     ingest_mode: str | None,
+    resolve_missing_dois: bool,
 ) -> None:
     """Add papers from a BibTeX file to an existing knowledge base."""
     config = ctx.obj["config"]
@@ -466,6 +518,7 @@ def add_to_kb(
                 bib_path=from_bibtex,
                 session_db=session_db,
                 chroma_dir=chroma_dir,
+                resolve_missing_dois=resolve_missing_dois,
             )
         )
     except FileNotFoundError as e:
@@ -476,13 +529,18 @@ def add_to_kb(
         click.echo(f"Error: {e}", err=True)
         sys.exit(1)
 
-    click.echo(f"\n  Papers added: {result['new_papers']}, new chunks: {result['chunks_added']}")
+    click.echo(
+        f"\n  Papers added: {result['new_papers']}, new chunks: {result['chunks_added']}, "
+        f"already there: {result['skipped']}"
+    )
     st = result["pdf_stats"]
     click.echo(
         f"  PDF download: attempted={st['attempted']} success={st['success']} "
         f"failed={st['failed']} no_doi={st['skipped_no_doi']}"
     )
     click.echo(f"  KB total: {result['total_papers']} papers, {result['total_chunks']} chunks")
+    _say_what_dois_are_found(result["dois_found"])
+    _say_what_is_left_out(result["left_out"])
 
 
 @cli.command()
@@ -493,11 +551,9 @@ def list_kb(ctx: click.Context, as_json: bool) -> None:
     """List all knowledge bases (name, paper count, chunk count, embedding model)."""
     import asyncio
 
-    from perspicacite.web.state import AppState
 
     async def _run() -> None:
-        state = AppState()
-        await state.initialize()
+        state = await _build_app_state_for_cli(ctx.obj["config"])
         kbs = await state.session_store.list_kbs()
         if as_json:
             import json as _json
@@ -560,13 +616,13 @@ def list_kb(ctx: click.Context, as_json: bool) -> None:
 @click.option(
     "--provider",
     "-p",
-    default="anthropic",
-    help="LLM provider",
+    default=None,
+    help="LLM provider (default: from config)",
 )
 @click.option(
     "--model",
     default=None,
-    help="LLM model",
+    help="LLM model (default: from config, or a usual one of --provider)",
 )
 @click.pass_context
 def query(
@@ -574,18 +630,24 @@ def query(
     query: str,
     kb: str,
     mode: str,
-    provider: str,
+    provider: str | None,
     model: str | None,
 ) -> None:
     """Query a knowledge base."""
+    from perspicacite.llm.providers import resolve_default_model
+
     config = ctx.obj["config"]
+    llm = config.llm
+    llm.default_provider = provider or llm.default_provider
+    # A provider chosen here does not know the model that config.yml names for another one.
+    llm.default_model = model or resolve_default_model(llm.default_provider, llm.default_model)
 
     click.echo(f"🔍 Querying '{kb}' with {mode} mode...")
     click.echo(f"   Query: {query}")
-    click.echo(f"   Provider: {provider}")
+    click.echo(f"   Model: {llm.default_provider}/{llm.default_model}")
 
     # Run async query
-    asyncio.run(_run_query(config, query, kb, mode, provider, model))
+    asyncio.run(_run_query(config, query, kb, mode))
 
 
 @cli.command("ingest-local")
@@ -608,23 +670,22 @@ def ingest_local(
 ) -> None:
     """Ingest local files/directories into a KB (no server needed)."""
     from perspicacite.integrations.local_docs import ingest_local_documents
-    from perspicacite.web.state import AppState
+
 
     async def _run() -> None:
-        # honor the global -c config (else AppState loads the default config.yml and
-        # uses the wrong embedding model — breaks ingest into a differently-embedded KB).
-        state = AppState(config_path=ctx.obj.get("config_path"))
-        await state.initialize()
+        state = await _build_app_state_for_cli(ctx.obj["config"])
 
         class _Reg:
+            error: str | None = None
+
             async def publish(self, jid, ev):
                 pass
 
             async def finish(self, jid, res):
-                self._res = res
+                pass
 
             async def fail(self, jid, err):
-                self._err = err
+                self.error = err
 
         reg = _Reg()
         result = await ingest_local_documents(
@@ -635,7 +696,9 @@ def ingest_local(
             job_id="cli",
             recursive=recursive,
         )
-        click.echo(f"Done: {result}")
+        if reg.error:
+            raise click.ClickException(reg.error)
+        click.echo(f"Added {result['added_chunks']} chunks from {result['files']} files to '{kb}'")
 
     asyncio.run(_run())
 
@@ -693,6 +756,7 @@ async def _create_kb_from_bibtex(
     description: str | None,
     session_db: Path,
     chroma_dir: Path,
+    resolve_missing_dois: bool = False,
 ) -> dict[str, Any]:
     from perspicacite.pipeline.bibtex_kb import create_kb_from_bibtex
 
@@ -703,6 +767,7 @@ async def _create_kb_from_bibtex(
         description=description,
         session_db=session_db,
         chroma_dir=chroma_dir,
+        resolve_missing_dois=resolve_missing_dois,
     )
 
 
@@ -713,6 +778,7 @@ async def _add_bibtex_to_existing_kb(
     bib_path: Path,
     session_db: Path,
     chroma_dir: Path,
+    resolve_missing_dois: bool = False,
 ) -> dict[str, Any]:
     from perspicacite.pipeline.bibtex_kb import add_bibtex_to_existing_kb
 
@@ -722,6 +788,7 @@ async def _add_bibtex_to_existing_kb(
         bib_path=bib_path,
         session_db=session_db,
         chroma_dir=chroma_dir,
+        resolve_missing_dois=resolve_missing_dois,
     )
 
 
@@ -730,8 +797,6 @@ async def _run_query(
     query: str,
     kb: str,
     mode: str,
-    provider: str,
-    model: str | None,
 ) -> None:
     """Run a RAG query and print the answer + sources to stdout."""
     from perspicacite.llm.errors import no_model_to_answer
@@ -744,10 +809,7 @@ async def _run_query(
     if refusal := no_model_to_answer(config):
         raise click.ClickException(refusal)
 
-    from perspicacite.web.state import AppState
-
-    state = AppState()
-    await state.initialize()
+    state = await _build_app_state_for_cli(config, for_answers=True)
 
     # Verify the KB exists so we fail fast with a clear message instead
     # of letting the RAG engine spit a chroma error.
@@ -764,22 +826,13 @@ async def _run_query(
     }
     rag_mode = mode_map.get(mode, RAGMode.BASIC)
 
-    # Effective model/provider: explicit flag → config default → dataclass default.
-    # When the provider is chosen but the model falls through to the global
-    # default, substitute a provider-appropriate model if they clearly
-    # mismatch (e.g. -p anthropic with default_model gpt-5.4-mini).
-    from perspicacite.llm.providers import resolve_default_model
-
-    eff_provider = provider or config.llm.default_provider
-    eff_model = model or resolve_default_model(eff_provider, config.llm.default_model)
-
     request = RAGRequest(
         query=query,
         kb_name=kb,
         mode=rag_mode,
         stream=False,
-        provider=eff_provider,
-        model=eff_model,
+        provider=config.llm.default_provider,
+        model=config.llm.default_model,
     )
 
     # Use the same RAGEngine the web/MCP layers use.
@@ -806,7 +859,9 @@ async def _run_query(
                 except Exception:
                     pass
             elif etype == "error" and data:
-                click.echo(f"\n❌ Error from RAG engine: {data}", err=True)
+                with contextlib.suppress(ValueError):
+                    data = json.loads(data).get("message") or data
+                click.echo(f"\n❌ {data}", err=True)
                 sys.exit(1)
     except Exception as exc:
         click.echo(f"\n❌ Query failed: {exc}", err=True)
@@ -853,9 +908,9 @@ async def _run_query(
 )
 @click.option(
     "--method",
-    type=click.Choice(["bm25", "llm"]),
+    type=click.Choice(["bm25"]),
     default="bm25",
-    help="Screening method",
+    help="Screening method. The MCP tool screen_papers can also ask a language model.",
 )
 @click.option(
     "--threshold",
@@ -883,26 +938,22 @@ def screen_papers_cmd(
 
     import bibtexparser
 
+    from perspicacite.models.latex import latex_to_text
+    from perspicacite.pipeline.bibtex_kb import read_entries
     from perspicacite.search.screening import screen_papers
 
-    if method == "llm":
-        raise click.ClickException(
-            "LLM screening from the CLI is not wired in this version; "
-            "use --method bm25 (or the screen_papers MCP tool for LLM scoring)."
-        )
-
-    ref_entries = bibtexparser.loads(Path(input_bib).read_text()).entries
-    cand_db = bibtexparser.loads(Path(cand_bib).read_text())
-    cand_entries = cand_db.entries
+    ref_entries, _ = read_entries(Path(input_bib).read_text(encoding="utf-8"))
+    cand_entries, unread = read_entries(Path(cand_bib).read_text(encoding="utf-8"))
+    _say_what_is_left_out(unread)
     if not cand_entries:
         raise click.ClickException("No entries found in the candidates .bib file.")
 
-    refs = [f"{e.get('title', '')} {e.get('abstract', '')}".strip() for e in ref_entries]
-    cands = [
-        {"title": e.get("title", ""), "abstract": e.get("abstract", ""), "_entry": e}
-        for e in cand_entries
-    ]
-    results = screen_papers(cands, reference=refs or "", method="bm25", threshold=threshold)
+    def plain(entry: dict[str, Any]) -> dict[str, str]:
+        return {field: latex_to_text(entry.get(field, "")) for field in ("title", "abstract")}
+
+    refs = [" ".join(plain(e).values()).strip() for e in ref_entries]
+    cands = [{**plain(e), "_entry": e} for e in cand_entries]
+    results = screen_papers(cands, reference=refs or "", method=method, threshold=threshold)
 
     kept_entries = [r.item["_entry"] for r in results if r.kept]
     out_db = bibtexparser.bibdatabase.BibDatabase()
@@ -990,6 +1041,15 @@ def pubmed_search_cmd(
         click.echo(f"Wrote {len(papers)} entries to {output_bib}")
 
 
+def _row_of_paper(rows: list[dict[str, Any]], paper_id: str) -> dict[str, Any] | None:
+    """Find a paper by its id. A DOI is stored with or without ``doi:``, by the way it came in."""
+    wanted = paper_id.removeprefix("doi:").lower()
+    for row in rows:
+        if str(row.get("paper_id") or "").removeprefix("doi:").lower() == wanted:
+            return row
+    return None
+
+
 @cli.command("build-capsule")
 @click.option("--paper", "paper_id", required=True, help="Paper ID (e.g. doi:10.1234/abc)")
 @click.option("--kb", required=True, help="KB to enumerate papers from")
@@ -1003,28 +1063,23 @@ def build_capsule_cmd(ctx, paper_id: str, kb: str, force: bool) -> None:
         build_capsule as _build,
     )
     from perspicacite.pipeline.capsule_builder import (
-        locate_cached_pdf,
         resolve_paper_from_metadata,
     )
-    from perspicacite.web.state import AppState
 
     async def _run() -> None:
-        state = AppState()
-        await state.initialize()
+        state = await _build_app_state_for_cli(ctx.obj["config"])
         kb_meta = await state.session_store.get_kb_metadata(kb)
         if kb_meta is None:
             click.echo(f"Error: KB '{kb}' not found", err=True)
             raise SystemExit(1)
         rows = await state.vector_store.list_paper_metadata(kb_meta.collection_name)
-        _norm_pid = paper_id[4:] if paper_id.startswith("doi:") else paper_id
-        row = next((r for r in rows if r.get("paper_id") == _norm_pid), None)
+        row = _row_of_paper(rows, paper_id)
         if row is None:
             click.echo(f"Error: paper '{paper_id}' not in KB '{kb}'", err=True)
             raise SystemExit(1)
         paper = resolve_paper_from_metadata(row)
-        pdf_path = locate_cached_pdf(row)
         res = await _build(
-            paper=paper, pdf_path=pdf_path,
+            paper=paper,
             kb_name=kb, app_state=state, force=force,
         )
         click.echo(f"Done: {res}")
@@ -1043,14 +1098,11 @@ def build_capsules_cmd(ctx, kb_name: str, force: bool) -> None:
         build_capsule as _build,
     )
     from perspicacite.pipeline.capsule_builder import (
-        locate_cached_pdf,
         resolve_paper_from_metadata,
     )
-    from perspicacite.web.state import AppState
 
     async def _run() -> None:
-        state = AppState()
-        await state.initialize()
+        state = await _build_app_state_for_cli(ctx.obj["config"])
         kb_meta = await state.session_store.get_kb_metadata(kb_name)
         if kb_meta is None:
             click.echo(f"Error: KB '{kb_name}' not found", err=True)
@@ -1059,10 +1111,9 @@ def build_capsules_cmd(ctx, kb_name: str, force: bool) -> None:
         counts = {"built": 0, "skipped": 0, "errored": 0}
         for row in rows:
             paper = resolve_paper_from_metadata(row)
-            pdf_path = locate_cached_pdf(row)
             try:
                 res = await _build(
-                    paper=paper, pdf_path=pdf_path,
+                    paper=paper,
                     kb_name=kb_name, app_state=state, force=force,
                 )
                 status = res.get("status", "errored")
@@ -1099,22 +1150,19 @@ def fetch_resources_cmd(
     from perspicacite.pipeline.external.fetch_orchestrator import (
         fetch_paper_resources,
     )
-    from perspicacite.web.state import AppState
 
     kinds: list[str] | None = (
         [k.strip() for k in include.split(",") if k.strip()] if include else None
     )
 
     async def _run() -> None:
-        state = AppState()
-        await state.initialize()
+        state = await _build_app_state_for_cli(ctx.obj["config"])
         kb_meta = await state.session_store.get_kb_metadata(kb_name)
         if kb_meta is None:
             click.echo(f"Error: KB '{kb_name}' not found", err=True)
             raise SystemExit(1)
         rows = await state.vector_store.list_paper_metadata(kb_meta.collection_name)
-        _norm_pid = paper_id[4:] if paper_id.startswith("doi:") else paper_id
-        row = next((r for r in rows if r.get("paper_id") == _norm_pid), None)
+        row = _row_of_paper(rows, paper_id)
         if row is None:
             click.echo(f"Error: paper '{paper_id}' not in KB '{kb_name}'", err=True)
             raise SystemExit(1)
@@ -1317,7 +1365,8 @@ def import_browser_cookies_cmd(
 @click.option("--require-abstract/--no-require-abstract", default=False,
               help="Drop hits without an abstract.")
 @click.option("--article-type", default=None,
-              help='Filter by type, e.g. "review".')
+              type=click.Choice(["review", "article", "conference", "preprint"]),
+              help="Search for one type of paper.")
 @click.option("--dry-run", is_flag=True, default=False,
               help="Show which DOIs would be added without fetching PDFs.")
 @click.option("--json", "as_json", is_flag=True, default=False,
@@ -1398,11 +1447,9 @@ def search_to_kb_cmd(
         SearchFilter,
         search_filter_and_ingest,
     )
-    from perspicacite.web.state import AppState
 
     async def _run() -> None:
-        state = AppState()
-        await state.initialize()
+        state = await _build_app_state_for_cli(ctx.obj["config"])
         flt = SearchFilter(
             min_year=min_year,
             max_year=max_year,
@@ -1530,11 +1577,9 @@ def delete_kb_cmd(
         perspicacite delete-kb _smoketest_st2kb -y
         perspicacite delete-kb scratch_kb --keep-collection
     """
-    from perspicacite.web.state import AppState
 
     async def _run() -> None:
-        state = AppState()
-        await state.initialize()
+        state = await _build_app_state_for_cli(ctx.obj["config"])
         kb = await state.session_store.get_kb_metadata(name)
         if not kb:
             click.echo(f"KB '{name}' not found.", err=True)
@@ -1630,11 +1675,9 @@ def expand_kb_cmd(
     """
     from perspicacite.pipeline.search_to_kb import SearchFilter
     from perspicacite.pipeline.snowball import expand_kb_via_citations
-    from perspicacite.web.state import AppState
 
     async def _run() -> None:
-        state = AppState()
-        await state.initialize()
+        state = await _build_app_state_for_cli(ctx.obj["config"])
         flt = SearchFilter(
             min_year=min_year, max_year=max_year,
             min_citations=min_citations, require_doi=True,
@@ -1779,11 +1822,9 @@ def export_kb_cmd(
         perspicacite export-kb -k metabo_llm -o ./exports/metabo --with-supplementary
     """
     from perspicacite.pipeline.export_kb import export_kb
-    from perspicacite.web.state import AppState
 
     async def _run() -> None:
-        state = AppState()
-        await state.initialize()
+        state = await _build_app_state_for_cli(ctx.obj["config"])
         report = await export_kb(
             app_state=state,
             kb_name=kb_name,
@@ -2020,12 +2061,20 @@ def _echo_probe_advice(results: list) -> None:
                    "rejected at the edge before any session is read.")
 
 
-async def _build_app_state_for_cli(config: Any) -> Any:
-    """Test seam: thin wrapper so unit tests can patch this without
-    constructing the full AppState."""
+async def _build_app_state_for_cli(config: Any, *, for_answers: bool = False) -> Any:
+    """Open the stores and the services on the configuration of the command.
+
+    ``config`` is what ``-c`` or the search path gave when the command started. Reading a file
+    again here would take the one of the current folder, and its knowledge bases. Only a command
+    that writes an answer needs the key of a language model.
+    """
     from perspicacite.web.state import AppState
-    state = AppState()
-    await state.initialize()
+
+    state = AppState(config=config)
+    try:
+        await state.initialize(for_answers=for_answers)
+    except RuntimeError as exc:
+        raise click.ClickException(str(exc)) from exc
     return state
 
 

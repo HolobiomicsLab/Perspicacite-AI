@@ -3,9 +3,11 @@ from __future__ import annotations
 
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
 import pytest
 
 from perspicacite.models.papers import PaperSource
+from perspicacite.search import europepmc_search
 
 _SAMPLE_RESPONSE = {
     "resultList": {
@@ -104,7 +106,7 @@ async def test_search_empty_result():
 
 
 @pytest.mark.asyncio
-async def test_http_error_returns_empty():
+async def test_an_error_reaches_the_aggregator():
     from perspicacite.search.europepmc_search import EuropePMCSearchProvider
     provider = EuropePMCSearchProvider()
 
@@ -115,8 +117,8 @@ async def test_http_error_returns_empty():
         mock_client.get = AsyncMock(side_effect=Exception("network error"))
         mock_client_cls.return_value = mock_client
 
-        papers = await provider.search("query")
-    assert papers == []
+        with pytest.raises(Exception, match=r"network error|connection refused|auth failed"):
+            await provider.search("query")
 
 
 def test_provider_metadata():
@@ -126,3 +128,54 @@ def test_provider_metadata():
     assert "biomedical" in p.domains
     assert p.tier == "reliable"
     assert p.retry == 0
+
+
+def _provider_answered_by(monkeypatch, answer):
+    client = httpx.AsyncClient
+    monkeypatch.setattr(
+        europepmc_search.httpx, "AsyncClient",
+        lambda **_: client(transport=httpx.MockTransport(answer)),
+    )
+    return europepmc_search.EuropePMCSearchProvider()
+
+
+@pytest.mark.asyncio
+async def test_a_full_text_search_that_fails_leaves_the_titles_and_says_so(monkeypatch):
+    def answer(request):
+        if "TITLE_ABS" not in request.url.params["query"]:
+            return httpx.Response(500)
+        return httpx.Response(200, json={"resultList": {"result": [{"id": "1", "title": "One"}]}})
+
+    provider = _provider_answered_by(monkeypatch, answer)
+    assert [p.title for p in await provider.search("lipids", max_results=3)] == ["One"]
+    assert provider.last_warning["kind"] == "partial_results"
+    assert "500" in provider.last_warning["error"]
+
+    await provider.search("lipids", max_results=1)
+    assert provider.last_warning is None
+
+
+@pytest.mark.asyncio
+async def test_titles_and_abstracts_come_before_the_full_text(monkeypatch):
+    """A word said in passing in the full text brought papers of another topic."""
+    asked = []
+
+    def answer(request):
+        asked.append(request.url.params["query"])
+        first = "TITLE_ABS" in asked[-1]
+        found = [{"id": i, "title": f"Paper {i}"} for i in (["1"] if first else ["2", "1", "3"])]
+        return httpx.Response(200, json={"resultList": {"result": found}})
+
+    provider = _provider_answered_by(monkeypatch, answer)
+
+    found = await provider.search("ion mobility: lipids?", max_results=3)
+    assert asked == ["TITLE_ABS:(ion mobility  lipids)", "ion mobility: lipids?"]
+    assert [p.title for p in found] == ["Paper 1", "Paper 2", "Paper 3"]
+
+    asked.clear()
+    await provider.search("lipids", max_results=1, year_min=2020)
+    assert asked == ["(TITLE_ABS:(lipids)) AND (FIRST_PDATE:[2020-01-01 TO 2100-12-31])"]
+
+    asked.clear()
+    await provider.search('AUTH:"Huber F" AND TITLE:spectra', max_results=3)
+    assert asked == ['AUTH:"Huber F" AND TITLE:spectra']

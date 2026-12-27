@@ -8,6 +8,7 @@ import `app_state` from this module; the FastAPI lifespan calls
 from __future__ import annotations
 
 import logging
+from typing import Any
 
 from perspicacite.config.credentials import apply_exported_env
 from perspicacite.config.paths import guard_session_db_path
@@ -22,7 +23,7 @@ logger = logging.getLogger(__name__)
 class AppState:
     """Application state with agentic orchestrator and RAG engine."""
 
-    def __init__(self, config_path: str | None = None):
+    def __init__(self, config_path: str | None = None, config: Any = None):
         self.llm_client = None
         self.embedding_provider = None
         self.vector_store = None
@@ -38,9 +39,15 @@ class AppState:
         # the same config file as the CLI (previously it re-called load_config()
         # with no path and always loaded the default config.yml).
         self._config_path: str | None = config_path
+        # The configuration that a command has read already, instead of a file.
+        self._given_config = config
 
-    async def initialize(self):
-        """Initialize all components."""
+    async def initialize(self, *, for_answers: bool = True):
+        """Initialize all components.
+
+        ``for_answers=False`` is for a command that only reads or fills the stores: it needs
+        neither the key of a language model, nor the reranker, nor a fresh list of retractions.
+        """
         if self.initialized:
             return
 
@@ -50,12 +57,12 @@ class AppState:
         # (e.g. different ports / embedding models) work correctly.
         from perspicacite.config.loader import load_config
         from perspicacite.llm import AsyncLLMClient
-        from perspicacite.llm.embeddings import create_embedding_provider
+        from perspicacite.llm.embeddings import provider_from_config
         from perspicacite.rag.agentic import AgenticOrchestrator, LLMAdapter
         from perspicacite.rag.tools import ToolRegistry
         from perspicacite.retrieval import ChromaVectorStore
 
-        config = load_config(self._config_path)
+        config = self._given_config or load_config(self._config_path)
 
         # LiteLLM and huggingface read their keys from os.environ. The CLI
         # exports config-held keys (keys.<name>) at start; do it here too so
@@ -65,7 +72,7 @@ class AppState:
             logger.debug("credentials_exported_from_config env_vars=%s", exported)
 
         # The search tools ask no model: a missing key does not stop the server.
-        if warning := no_model_to_answer(config):
+        if for_answers and (warning := no_model_to_answer(config)):
             logger.warning(
                 "%s If it is in your shell profile, run `source ~/.zshrc` (or `source "
                 "~/.profile`) in this shell first.",
@@ -78,15 +85,9 @@ class AppState:
 
         # Initialize embeddings (uses factory so local sentence-transformers
         # models like "all-MiniLM-L6-v2" work without an OpenAI key).
-        # use_local_fallback=False: the local fallback only ever wraps API models,
-        # but it has a DIFFERENT dimension (MiniLM 384 vs OpenAI 3072), so on any API
-        # error it silently emits 384-dim vectors that a 3072-dim collection rejects —
-        # poisoning ingests. Fail loud on API errors instead. (Local models are
-        # unaffected: the factory returns them without a fallback wrapper.)
-        self.embedding_provider = create_embedding_provider(
-            model=config.knowledge_base.embedding_model,
-            use_local_fallback=False,
-        )
+        # No local fallback: on any API error it silently emits 384-dim vectors that
+        # a 3072-dim collection rejects. Fail loud on API errors instead.
+        self.embedding_provider = provider_from_config(config)
         logger.info("Embedding provider initialized")
 
         # Pre-warm the cross-encoder reranker if it isn't cached yet.
@@ -100,7 +101,9 @@ class AppState:
         # empty reranker_model) — e.g. strong-embedder configs that don't rerank.
         _reranker_model = getattr(config.rag_modes, "reranker_model", None)
         _reranker_enabled = getattr(config.rag_modes, "reranker_enabled", True)
-        if _reranker_enabled and _reranker_model:
+        if not for_answers:
+            pass
+        elif _reranker_enabled and _reranker_model:
             _prewarm_reranker(_reranker_model)
         else:
             logger.info(
@@ -222,7 +225,7 @@ class AppState:
 
         from perspicacite.integrations import retraction_watch
 
-        if known := retraction_watch.shared_list(self):
+        if for_answers and (known := retraction_watch.shared_list(self)):
             known.refresh_in_background()
 
         self.initialized = True

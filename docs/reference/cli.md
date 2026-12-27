@@ -67,6 +67,7 @@ Add papers from a BibTeX file to an existing knowledge base.
 | `--session-db` | path | — | SQLite DB for KB metadata (default: config database.path, else data/perspicacite.db) |
 | `--chroma-dir` | path | — | Chroma persist directory (default: from config database.chroma_path) |
 | `--ingest-mode` | auto or full_text or abstract_only | — | Override knowledge_base.ingest_mode for this run. 'abstract_only' skips PDF download (~80% faster for large corpora). |
+| `--resolve-missing-dois` | flag | `false` | Look for the DOI of the entries that have none, from their title. Each match is checked on the title, an author and the year, and shown. Up to a few seconds per entry. |
 
 ## `build-capsule`
 
@@ -132,6 +133,7 @@ Create a new knowledge base (from BibTeX when --from-bibtex is set).
 | `--session-db` | path | — | SQLite DB for KB metadata (default: config database.path, else data/perspicacite.db) |
 | `--chroma-dir` | path | — | Chroma persist directory (default: from config database.chroma_path) |
 | `--ingest-mode` | auto or full_text or abstract_only | — | Override knowledge_base.ingest_mode for this run. 'abstract_only' skips PDF download (~80% faster for large corpora). |
+| `--resolve-missing-dois` | flag | `false` | Look for the DOI of the entries that have none, from their title. Each match is checked on the title, an author and the year, and shown. Up to a few seconds per entry. |
 
 ## `delete-kb`
 
@@ -489,8 +491,8 @@ Query a knowledge base.
 |---|---|---|---|
 | `--kb`, `-k` | text | `default` | Knowledge base to query |
 | `--mode`, `-m` | basic or advanced or deep_research or profound or contradiction | `basic` | RAG mode. agentic + literature_survey aren't supported by the CLI ask path. deep_research is off by default: it runs in your own agent. |
-| `--provider`, `-p` | text | `anthropic` | LLM provider |
-| `--model` | text | — | LLM model |
+| `--provider`, `-p` | text | — | LLM provider (default: from config) |
+| `--model` | text | — | LLM model (default: from config, or a usual one of --provider) |
 
 ## `screen-papers`
 
@@ -505,7 +507,7 @@ Screen candidate papers for relevance to a reference set's topic (BM25).
 | `--input` | path | required | Reference .bib file (defines the topic) |
 | `--candidates` | path | required | Candidate .bib file to screen |
 | `--output` | path | required | Output .bib file of kept papers |
-| `--method` | bm25 or llm | `bm25` | Screening method |
+| `--method` | bm25 | `bm25` | Screening method. The MCP tool screen_papers can also ask a language model. |
 | `--threshold` | float | `0.3` | Keep papers scoring >= this (0..1) |
 | `--csv` | path | — | Optional CSV report of all candidates + scores |
 
@@ -545,7 +547,7 @@ Examples:
 | `--max-year` | integer | — | Drop hits after this year. |
 | `--min-citations` | integer | — | Drop hits below this citation count. |
 | `--require-abstract` / `--no-require-abstract` | flag | `false` | Drop hits without an abstract. |
-| `--article-type` | text | — | Filter by type, e.g. "review". |
+| `--article-type` | review or article or conference or preprint | — | Search for one type of paper. |
 | `--dry-run` | flag | `false` | Show which DOIs would be added without fetching PDFs. |
 | `--json` | flag | `false` | Emit the full IngestReport as JSON. |
 | `--description` | text | — | KB description (used only when creating). |

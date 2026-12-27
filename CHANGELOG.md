@@ -9,8 +9,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `create-kb` and `add-to-kb` take `--resolve-missing-dois`. BibTeX entries without a DOI, as Google
+  Scholar writes them, get the one of their title, author and year. The command shows each one.
+
 ### Changed
 
+- The text of PDFs is read with PDFium, in 0.1 s instead of 2.8 s for a typical paper. The server
+  answers other requests in the meantime. Papers already in a knowledge base keep their text: create
+  it again to read them anew.
+- The figures of a PDF are cut out of its pages whole, with their axes, panels and legend. PyMuPDF,
+  which was never installed, is no longer needed. In the web page, the simple and advanced modes
+  show under the answer the figures that the passages read mention.
+- A search in a knowledge base finds the papers that hold the words of the question, and no longer
+  only those that the vectors bring. On 216 questions about 525 metabolomics papers, with
+  `text-embedding-3-large`, the right paper comes first for 91 % of them, instead of 79 % in the
+  advanced mode and `search_fused_passages`, and of 71 % in the basic mode and the other search
+  tools. The scores of the passages change scale: they are the mean of the similarity and of the
+  share of the question's words held. `use_hybrid: false` leaves the words out.
+- A search in several databases merges their lists by adding ranks. The lists were put end to end,
+  so the first database filled the answer: with twenty results asked, all came from PubMed, and
+  what Valency and OpenAlex had found was cut off. On twelve topics, 12.3 of the first 20 papers
+  are now about the topic, against 9.2.
+- Europe PMC is searched in titles and abstracts first, and in the full text when they give too
+  few papers. On the same topics, 8 of its first 20 papers are about the topic, against 3.
+- A search without named databases always asks the documented defaults, asks DBLP for computer
+  science only, and no longer waits for CORE, which is still searched when named.
+- The pieces of a paper that a report or `search_fused_passages` reads are ranked by their words
+  and by their own vectors. The second order was the rank of the 1,000-word passage they come from.
+  On papers never used before, the text read now holds more of the evidence. With the default
+  local model, 136 questions of peer reviewers (PeerQA) go from 47 to 66 % at 8,000 characters
+  per paper, and from 65 to 77 % at 12,000. With `text-embedding-3-large`, 173 questions on
+  metabolomics papers go from 80 to 92 %, and from 93 to 97 %.
+- The first reading of a long paper computes the vectors of its pieces, up to about a hundred.
+  For five papers it takes 1 second with the local model and about 3 with a remote one. They are
+  kept in the embedding cache. No knowledge base has to be built again.
 - The server starts without the key of a language model, and its log says which key is missing. The
   search and passage tools work. Reports, the web chat and `query` answer at once with the name of
   the key, which `get_server_info` gives in `llm.missing_key`.
@@ -18,11 +52,223 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Some models think before they answer, such as Mistral 5 and GPT-5, and their thoughts count in
+  the limit of the answer. The short calls of the server, for a query, a score or a list, could
+  come back empty: 800 tokens of thoughts and no word. A call cut before its first word is now
+  sent again with 4,096 more tokens, and the next calls to that model have this room at once. Where
+  the provider refuses more, the model is asked to think less. A model that does not think is
+  called as before.
+- `extract_parameters_from_passages`, `extract_failure_modes_from_passages` and
+  `extract_claims_from_passages` gave an empty list and `success` when the answer of the model
+  could not be read. They now say it. The first two read three passages per call instead of
+  eight, four calls at a time. They keep what is read within 80 s, and report the rest in
+  `warnings`; the limit used to end the call without a result. All three keep what precedes a cut
+  in the answer.
+- `llm.budget` limits what the language models use. The setting was documented and nothing read it:
+  whoever had set a limit in tokens or in dollars had none. All the requests of a server now share
+  one count, streamed answers included. The answer that goes over a limit is given, since it is
+  paid, and the next calls are refused with the reason. Prices come from `llm.pricing_overrides`,
+  from the software, then from LiteLLM. With a limit in dollars, a model without a known price is
+  refused before it is called. `get_server_info` tells what was used.
+- Papers, files and web pages added to a knowledge base get the vectors of the embedding model it
+  was indexed with. They got those of the server's current model. When the sizes differed the
+  addition failed; when they were equal, as for `all-MiniLM-L6-v2` and `all-MiniLM-L12-v2`, the two
+  kinds were mixed without a word and searches ranked by chance. The three ways that refused
+  the addition (from a search, from GitHub and from an ASB run) now accept it.
+- When this model does not answer, nothing is added and the error names it. The commands
+  that read a BibTeX file no longer go on with a local model whose vectors do not match.
+- `chunk_size`, `chunk_overlap` and `chunking_method` serve whatever way a paper comes in. Only the
+  BibTeX command and two MCP tools used them. The others, by DOI, from a search, from Zotero and from
+  the web page, cut every paper in chunks of 1,000 words.
+- `contextual_retrieval_tier` had no effect, although the documentation describes it: nothing gave
+  this setting to the code that reads it. It now serves the papers added from then on. If you have
+  set `summary` or `chunk`, additions now call a language model.
+- The words that two chunks of a paper share are removed for any `chunk_overlap`. With the default
+  settings, one paper in four was read with up to 199 of its last words twice.
+- The web chat refuses an unknown `mode` and lists the modes. It ran `basic` under the unknown name.
+- A file added again after a change replaces its former text. The knowledge base kept the old text,
+  while the tool reported the addition. This also holds for the files of a code repository, and for
+  a paper given again with its `full_text`.
+- What is already in a knowledge base is not embedded a second time. `add-to-kb` and
+  `add_papers_to_kb` skip the papers whose text is there, as the other imports do.
+- The numbers of papers and chunks of a knowledge base are counted in it. Each addition added to the
+  former numbers, so papers or files added twice counted twice, files did not count as papers, and
+  skills were not counted at all. The next addition corrects the numbers of an existing one.
+- A paper is found by its DOI with or without `doi:`. Those of BibTeX files had it in their id, so
+  importing the same DOI another way stored the paper twice. New ones have the DOI alone.
+- A knowledge base of more than 32,766 chunks can be read. It showed no paper, could not be
+  exported, and its papers could not be found by title, without an error.
+- The chunks of local files and of code are embedded with their title and their section, as those of
+  papers and as the documentation says.
+- `build_capsule` and `build-capsules` work for a paper whose PDF was downloaded. They stopped on an
+  error of the store as soon as the text had two paragraphs. They no longer add the text a second
+  time: the chunks of the knowledge base that mention a figure or a cited resource are marked.
+- The capsules built at each import hold the text, the cited repositories and datasets, and the
+  figures of the PDF. They were empty, because neither the text nor the PDF was given to them.
+  `build-capsules` completes the empty ones.
+- A capsule of several sections can be added with `ingest-local`. It failed for the same reason.
+- Titles, authors, journals and abstracts of a BibTeX file are kept as plain text: `Louis-Félix`, not
+  `Louis-F{\'e}lix`. Searches, answers and citations showed the LaTeX. The name of an organisation
+  stays whole, and `and others` is no longer an author.
+- A paper of a BibTeX file whose text is closed is added with the abstract that was found, as the
+  documentation says. The command and the web page dropped it without a word.
+- `create-kb`, `add-to-kb`, the web page and the REST API name the entries that are not added, with
+  the reason. The commands counted them as papers, and an entry with a missing comma or brace
+  disappeared.
+- Every type of BibTeX entry is read, `@online` and `@software` included. An abbreviation that no
+  `@string` defines no longer stops the import. DOIs written `http://dx.doi.org/…` or with `\_` are
+  understood, and an entry with an arXiv number and no DOI gets the DOI of its preprint.
+- The journal of a paper is kept in the knowledge base. Exports, citations and the statistics page
+  had none. Papers already there get it when they are added again.
+- On the web page, the card of a knowledge base shows its new numbers after an import.
+- The RIS and CSL exports list every author. They wrote the whole list as one name. In BibTeX, `&`,
+  `_`, `#` and `$` are escaped, and two papers of the same author and year get different keys.
+- An author whose name came as `Lopez, R.` is one author. Such names were joined with commas, and
+  exports made two authors of each. New papers hold `R. Lopez`; older ones are read correctly.
+- `export-kb --with-supplementary` copies the files. It looked for them in a folder that never exists.
+- The DOI of a reference is looked up from its title at the pace that Crossref asks for. One search
+  in three was refused, and the reference stayed without a DOI.
+- A DOI found from a title is that of the same work. The rule was loose enough to accept another
+  paper with an author of the same name, or the response of the authors to the reviewers. Well-known
+  papers were missed, because the supporting files of others filled the first answers.
+- `search_literature` keeps the abstracts and DOIs that Crossref gave within its ten seconds. When
+  the time ran out, it dropped them all.
+- The text of PDFs is closer to what the pages show. Words cut at the end of a line are joined,
+  names such as PubChem stay whole, accented letters are kept and line numbers are left out. A sign
+  that cannot be read shows as `�`.
+- A PDF whose fonts do not say which characters they draw no longer gives a paper made of random
+  letters. The abstract is used instead.
+- A web page that a publisher served in place of a PDF no longer stays in the cache as the PDF of
+  the paper, and a damaged PDF no longer hides the abstract.
+- A passage is linked to the figure it mentions when it names a panel ("Fig. 2a"), several figures
+  ("Figs. 3 and 4"), a supplementary figure or a scheme. "Supplementary Fig. 2" was linked to
+  Figure 2 of the paper.
+- The addresses of the figures of a capsule (`/api/capsule/…/figures` and `/figure/…`) work. The
+  server answered with an error 500.
+- `multimodal.vision_allowlist` is obeyed. The list was fixed in the code.
+- The local embedding models read each chunk whole. They read its first 256 tokens only, about a
+  fifth of it, so what a paper says further on did not help to find it. A knowledge base made with
+  such a model must be created again to benefit.
+- With a local model, a text without words no longer shifts the vectors of the texts that follow.
+- `knowledge_base.embedding_timeout_s` holds for each batch of a local model, so a long document is
+  no longer refused.
+- The basic mode and `rag_modes.basic.use_hybrid: true` use the words of the question, as the
+  documentation said. Only a request with explicit weights did, to reorder papers already chosen.
+- Words next to a sign, such as "(FBMN)" or "networking?", are recognised in the searches by words.
+- `list_knowledge_bases` no longer advises agents to leave the words out with large embedding models.
+- The agentic mode did not work through `generate_report` nor through the engine: it gave a bare
+  text to a client that takes messages. Only the web page wrapped the client, and there the
+  weights of the hybrid search failed the other way round. The mode now also uses the model that
+  the request names.
+- `generate_report` refuses an unknown `mode` and lists the modes. It ran `advanced` and gave back
+  the unknown name.
+- Every MCP tool answers with `success`, as the guide for agents says. Fourteen tools, for local
+  files, URLs, capsules and Zotero, left it out.
+- Files and web pages sent to a knowledge base that does not exist are an error, and so is an
+  ingestion that fails. `ingest_local_documents` and `ingest_urls_to_kb` answered `success` with
+  no chunk added, and `build_capsules_for_kb` with no capsule built.
+- When one of these tools stops on an exception, the agent reads its reason, with the keys masked.
+  It read only "Error calling tool".
+- `extract_claims_from_passages` gives its claims when the private package that checks them is
+  missing, with a warning. It crashed as soon as it found one.
+- `general_web_search` says that it needs the `browser` extra, or that DuckDuckGo refused. It gave
+  an empty list with `success`.
+- `screen_papers` takes titles, DOIs and records in the same list, as its description says.
+- `search_by_passage` and `get_relevant_passages` name the knowledge base when it is the only one;
+  the `chunk_id` began with `None:`.
+- A web page that refuses the browser name, as Wikipedia does, is asked again as `Perspicacite`.
+- OpenAlex is searched on a plain install. It needed the `scilex` extra, against what the
+  documentation says, so most searches relied on Europe PMC alone.
+- A named database that cannot be searched comes back with its reason: a key, a contact address, a
+  setting or the `scilex` extra. `suggest_databases` no longer recommends such a database, and
+  the web page says why it is greyed.
+- The web page offered CORE, IEEE and Springer, which the search did not know. DBLP works from the
+  page with the `scilex` extra.
+- `article_type` had no effect in `search_literature`, `build_kb_from_search` and
+  `search-to-kb`. OpenAlex, PubMed and Europe PMC are now asked for this type only (`review`,
+  `article`, `conference` or `preprint`), and what the other databases return is sorted. Another
+  word is refused.
+- A search for more than 25 papers asks each database for that many. It asked for 25.
+- The failure of Europe PMC, CORE, INSPIRE, ADS, DBLP or Google Scholar is in
+  `errors_by_database` or `warnings`. It passed for a search without result.
+- The embedding cache (`knowledge_base.embedding_cache_enabled`, on by default) had no effect: the
+  server never opened it. It now keeps the vectors that it computes in `data/embedding_cache.db`,
+  about 0.1 MB per paper with the default local model. A cache that cannot be opened or written is
+  left out, with a warning in the log.
+- Several settings of the web page had no effect. The slider for recent papers was dropped before
+  the search. In the agentic mode, a choice of several knowledge bases searched none of them, and a
+  base indexed with another embedding model than the server's gave nothing. The agentic mode now
+  also follows `recency_weight` when it searches a knowledge base, in `generate_report` too.
+- A question that names a knowledge base that does not exist is an error, in every mode. The answer
+  came from a search of the literature, and nothing said so.
+- The `context` of a question, given by the client or drawn from the answer before it, reaches the
+  literature search of the `basic` mode when the answer is streamed. It was lost on the way.
+- `POST /api/chat` with `stream: false` treats the `basic` mode as the others. A failure is an HTTP
+  502 with its reason, where it gave an empty answer with status 200. The exchange is kept in the
+  conversation. `auto_translate` and `pre_screen` apply, as documented.
+- The page shows the tokens that the model counted for the whole answer. It showed a guess made
+  from the visible text, without the passages sent to the model: 9 where 8,754 were read.
+  The guess is now marked "≈", and stays when the provider does not tell. `POST /api/chat` gives
+  the same numbers in `usage`, or null.
+- The commands work on the configuration given with `-c`. Only `serve`, `ingest-local` and the
+  BibTeX commands did. The others read the `config.yml` of the current folder or of the data home:
+  `perspicacite -c other.yml delete-kb x` deleted the knowledge base `x` of another store.
+- `query` asks the model of the configuration. It asked Anthropic unless told otherwise, with the
+  model name of the configured provider, and stopped on an error.
+- Only `query` needs the key of a language model. `list-kb`, `delete-kb`, `export-kb`,
+  `ingest-local` and the others refused to start without one, and first loaded a reranking model of
+  90 MB that they do not use.
+- `ingest-local` ends with an error when the knowledge base does not exist or a file cannot be
+  read. `build-capsule` and `fetch-resources` find a paper whether its id starts with `doi:` or not.
+- A command no longer makes a `logs` folder with a new file where it is run, and a server writes
+  each line of its log once on the screen. The log of the start no longer comes before the result
+  of the short commands: `-v` shows it.
+- Screening by words (`bm25`, the default of `screen_papers`) drops papers. Each word of the topic
+  gave the same floor to every paper, so one that shared no word with it passed the threshold. On
+  846 papers found for 12 topics, the default threshold of 0.3 kept all of them, the 155 off the
+  topic included. It now keeps 98 % of the 324 papers on the topic and drops a third of the 155.
+  For one query, the order of the papers is the same and their scores are lower.
+  `search_literature`, `build_kb_from_search` and `expand_kb_via_citations` use the same score when
+  asked to screen.
+- `perspicacite://info` and `get_usage_guide` list the 55 tools of the server and not 51. They left
+  out `general_web_search`, `ingest_url`, `ingest_urls_to_kb` and `zotero_get_attachment_bytes`.
+- Without `pyoxigraph`, the claim graph tools say that it is missing. They stopped on an unexplained
+  error.
+- Without `indicium`, the messages say how to install it. They called it a private package, and it is
+  on PyPI since November 2026.
+- Two questions asked at the same time in the agentic mode no longer share their papers. The second
+  one emptied the list of the first, whose answer then cited the papers of the other.
+- The agentic mode reads in each paper what answers the question, as the basic and advanced modes do.
+  It read the first 14,000 characters of a paper, and answered that the evidence was missing when it
+  stood further.
+- The agentic mode reads first the papers that it judged closest to the question. It read closely the
+  first eight in the order they were found, among twenty or more.
+- The agentic mode reads every paper that its search in a knowledge base returns. It scored them
+  again against each other and dropped those under the middle, often half of them.
+- The sources of the agentic mode say in `kb_name` which knowledge base they come from.
+- The PubMed Central id that OpenAlex gives is read again. OpenAlex now writes it as an address, and
+  Europe PMC was asked for `PMChttps://www.ncbi.nlm.nih.gov/...`, which it does not know. The papers
+  that only Europe PMC gives in full came with their abstract, or from a PDF.
+- One malformed claim in the answer of a model no longer loses the others, or stops
+  `extract_claims_from_passages`.
+- A literature survey of the papers of a knowledge base finds them. When a search brings nothing new,
+  the survey takes the papers of the base. It looked for their text under a wrong name, found none,
+  and answered that there was no paper.
+- The automatic choice of knowledge bases (`kb_name: "auto"` in the web chat) searches the best
+  match when none was indexed with the model of the server. It asked to restart the server.
+- A table written in Markdown is stored with a mark after each row, as those of XML articles. The
+  line breaks are lost in a knowledge base, so a part of a long table was read without its caption
+  and its column headings. This serves the papers and files added from then on.
 - `perspicacite init` says which key the reports and the web chat need, and writes the provider and
   model in `config.yml`. When the server does not start, `perspicacite mcp` gives the error itself
   instead of "Application startup failed".
 - A key that DeepSeek or OpenAI refuses is reported as missing or invalid. The message said that the
   quota was exhausted and advised to wait.
+
+### Removed
+
+- `screen-papers --method llm`, which always ended with an error. The MCP tool `screen_papers`
+  offers it.
 
 ## [2.2.0] - 2026-12-26
 

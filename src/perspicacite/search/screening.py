@@ -103,6 +103,22 @@ def _cosine(a: list[float], b: list[float]) -> float:
     return max(0.0, dot / (na * nb))
 
 
+# The BM25 score that gives 0.5 on the scale from 0 to 1. Chosen on 846 papers that searches on 12
+# topics had found, judged by a language model: the default threshold of 0.3 then keeps 98 % of
+# those on the topic and drops a third of those off it.
+_HALF_SCORE = 1.5
+
+
+def _bm25_scores(index: BM25Plus, reference: list[str]) -> list[float]:
+    """Return the BM25 score of each candidate: 0 when it shares no word with the reference.
+
+    ``rank_bm25`` gives every candidate a floor for each word of the reference. This leaves the
+    order as it is, but a paper without any of these words already passed the threshold.
+    """
+    floor = sum((index.idf.get(word) or 0.0) * index.delta for word in reference)
+    return [max(0.0, float(score) - floor) for score in index.get_scores(reference)]
+
+
 def _topn_mean(scores: list[float], n: int) -> float:
     """Mean of the top-``n`` scores (all of them if fewer). Empty -> 0."""
     if not scores:
@@ -169,19 +185,11 @@ def screen_papers(
     # Score each candidate as the max score across all reference queries
     raw_scores = [0.0] * len(candidates)
     for ref_tokens in ref_token_lists:
-        scores = bm25.get_scores(ref_tokens)
-        for i, s in enumerate(scores):
+        for i, s in enumerate(_bm25_scores(bm25, ref_tokens)):
             if s > raw_scores[i]:
-                raw_scores[i] = float(s)
+                raw_scores[i] = s
 
-    # Absolute saturation function: s / (s + k). With k≈3 this gives a
-    # threshold of 0.5 at BM25 score ≈3, matching where ms-marco rerank
-    # and LLM-judge produce "borderline relevant" papers in practice.
-    # The 'score' field is comparable across BM25/rerank/LLM tiers and
-    # the threshold has consistent semantics. Tie-broken at score ties by
-    # raw BM25 to preserve in-batch ordering.
-    _K = 3.0
-    norm_scores = [float(s) / (float(s) + _K) for s in raw_scores]
+    norm_scores = [s / (s + _HALF_SCORE) for s in raw_scores]
 
     results = [
         ScreenResult(
@@ -215,7 +223,8 @@ def screen_papers_setwise_bm25(
     """BM25 two-level aggregation mirroring the embedding scorer. Per-paper raw
     score = mean of the candidate's top-``intra_k`` BM25 scores over that paper's
     texts; candidate raw = mean of the top-``top_n`` papers; then ``s/(s+k)``
-    saturation to [0,1] (same k as ``screen_papers``).
+    saturation to [0,1]. Its callers use the order: ``_bm25_scores`` says why the
+    values themselves cannot be held against a threshold.
     """
     cands = list(candidates)
     if not cands:

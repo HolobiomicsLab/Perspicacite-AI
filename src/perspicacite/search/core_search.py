@@ -20,7 +20,8 @@ class CORESearchProvider:
 
     name = "core"
     description = "CORE open-access aggregator search (free, optional API key)"
-    domains: ClassVar[list[str]] = ["general"]
+    # Searched only when named: slow without a key, and it covers what the others hold.
+    domains: ClassVar[list[str]] = []
     tier: str = "reliable"
     retry: int = 0
 
@@ -59,7 +60,7 @@ class CORESearchProvider:
                 data = resp.json()
             except Exception as exc:
                 logger.warning("core_search_error", error=str(exc), query=query[:80])
-                return []
+                raise  # the aggregator reports it
 
         papers: list[Paper] = []
         for item in data.get("results") or []:

@@ -51,27 +51,20 @@ jobs:
         run: pip install -e ".[dev]"
 
       - name: Smoke + config tests (fast, mocked)
-        # Deselect tool-inventory params that can't run in CI:
-        #   * search_literature/web_search/general_web_search/search_skill_kb
-        #     invoke real external search APIs (SemanticScholar/web) — not
-        #     stubbed by the smoke MagicMock state, so they hit the network
-        #     and time out.
-        #   * build_claim_graph/claim_graph_status/query_claim_graph/
-        #     get_claim_figures/get_claim_links/claim_graph_export need the
-        #     local-only indicium KG stack (indicium-adapters is not on PyPI).
+        # Deselect tool-inventory params that can't run in CI: search_literature
+        # and web_search invoke real external search APIs, which the smoke
+        # MagicMock state does not stub, so they hit the network and time out.
         run: |
           pytest tests/integration/ -m "smoke or config" \
             --deselect "tests/integration/test_mcp_smoke.py::test_tool_inventory[search_literature]" \
-            --deselect "tests/integration/test_mcp_smoke.py::test_tool_inventory[general_web_search]" \
-            --deselect "tests/integration/test_mcp_smoke.py::test_tool_inventory[search_skill_kb]" \
             --deselect "tests/integration/test_mcp_smoke.py::test_tool_inventory[web_search]" \
-            --deselect "tests/integration/test_mcp_smoke.py::test_tool_inventory[build_claim_graph]" \
-            --deselect "tests/integration/test_mcp_smoke.py::test_tool_inventory[claim_graph_status]" \
-            --deselect "tests/integration/test_mcp_smoke.py::test_tool_inventory[query_claim_graph]" \
-            --deselect "tests/integration/test_mcp_smoke.py::test_tool_inventory[get_claim_figures]" \
-            --deselect "tests/integration/test_mcp_smoke.py::test_tool_inventory[get_claim_links]" \
-            --deselect "tests/integration/test_mcp_smoke.py::test_tool_inventory[claim_graph_export]" \
             -v --timeout=30 --timeout-method=signal --no-header
+
+      - name: End-to-end, web page and MCP server tests
+        run: |
+          pytest tests/e2e tests/web tests/pipeline tests/test_mcp_server.py \
+            -m "not live and not slow and not perf" \
+            --timeout=60 --timeout-method=signal --no-header --tb=short
 
       - name: Unit tests (safe subset)
         # The indicium knowledge-graph layer depends on the private sibling

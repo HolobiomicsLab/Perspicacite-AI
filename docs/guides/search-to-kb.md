@@ -1,7 +1,7 @@
 # Search-to-KB: Building a Knowledge Base from a Literature Search
 
 The `search-to-kb` workflow lets you build a focused knowledge base without a
-pre-existing `.bib` file. One command runs a SciLEx multi-database search, filters and
+pre-existing `.bib` file. One command runs a multi-database search, filters and
 optionally screens the results, downloads full texts, and indexes everything into a new
 or existing KB.
 
@@ -9,7 +9,7 @@ or existing KB.
 
 ## Prerequisites
 
-- SciLEx installed: `uv sync --extra scilex`
+- For Semantic Scholar and arXiv only: `uv sync --extra scilex`
 - A `config.yml` with an LLM key (for `--screen llm`) and `keys.contact_email`
   (or `PERSPICACITE_CONTACT_EMAIL` in the environment)
 - The server does not need to be running — `search-to-kb` is a standalone command
@@ -42,7 +42,7 @@ calls and keep KBs focused:
 | `--max-year YEAR` | Drop papers published after this year |
 | `--min-citations N` | Drop papers with fewer than N citations |
 | `--require-abstract` | Drop papers without an abstract |
-| `--article-type TYPE` | Filter by article type (e.g., `journal-article`) |
+| `--article-type TYPE` | Search for one type of paper: `review`, `article`, `conference` or `preprint` |
 
 Papers without a DOI are filtered out too — the download pipeline is keyed on DOIs,
 so a hit without one cannot be fetched. That drop is not silent: it shows up as
@@ -85,7 +85,9 @@ perspicacite -c config.yml search-to-kb \
 ```
 
 The `--screen-threshold` range is 0.0–1.0. A threshold of 0.5 for LLM screening
-keeps papers the model rates as clearly relevant.
+keeps papers the model rates as clearly relevant. With BM25, a paper that shares no word with
+the query scores 0. On 846 papers found for 12 topics, a threshold of 0.3 kept 98 % of those on
+the topic and dropped a third of those off it; 0.5 kept 74 % and dropped 79 %.
 
 ---
 

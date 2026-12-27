@@ -30,6 +30,14 @@ noted. Base (no rerank) figures are 5–14 pp lower.
 ### Model
 `sentence-transformers/all-MiniLM-L6-v2` — 384-dim, ~90 MB, runs on CPU in <10 ms/query.
 
+A local model reads only the first tokens of a text, 256 for this one, while a stored chunk has
+1,000 words. A longer text is therefore read window after window, and its vector is the mean of
+theirs. On 525 metabolomics papers and 216 questions about one of them, the right paper came first
+for 78 % of the questions instead of 67 %. A chunk takes about 50 ms on a processor.
+
+A knowledge base created with version 2.2.0 or earlier keeps vectors made from the start of each
+chunk. Create it again to benefit.
+
 ### Benchmarked results (SciFact dev, 188 claims with evidence)
 
 | Mode | Over-retrieve | Reranker | NDCG@10 | R@5 | MRR |

@@ -1,6 +1,8 @@
 """Tests for CSL JSON + RIS exporters (Wave 4.5)."""
 
+import pytest
 
+from perspicacite.models.papers import Author
 from perspicacite.pipeline.export_kb import (
     render_csl_json_entry,
     render_ris_entry,
@@ -104,3 +106,32 @@ def test_ris_omits_missing_fields():
     out = render_ris_entry(paper)
     assert "DO  - " not in out
     assert "AB  - " not in out
+
+
+@pytest.mark.parametrize(
+    ("held", "families"),
+    [
+        ("Louis-Félix Nothias, J. D. van der Waals", ["Nothias", "van der Waals"]),
+        ("Lopez, R., van der Burg, S., Li, J. J.", ["Lopez", "van der Burg", "Li"]),
+        ("Zheng, Zhi, Teh, Yee Whye", ["Zheng", "Teh"]),
+        ("Zhiyu Li, Chen, Ding, Simin Niu", ["Li", "Chen", "Niu"]),
+        ("Team OLMo, :, Allyson Ettinger", ["OLMo", "Ettinger"]),
+        ("Doe, Jane", ["Doe"]),
+        ("Plato", ["Plato"]),
+        ([{"given": "Jane"}], [None]),
+    ],
+)
+def test_authors_as_a_knowledge_base_holds_them(held, families):
+    paper = {"title": "T", "year": 2020, "authors": held}
+    assert [a.get("family") for a in render_csl_json_entry(paper)["author"]] == families
+    assert render_ris_entry(paper).count("AU  - ") == len(families)
+
+
+def test_a_name_is_stored_given_name_first():
+    names = ["Lopez, R.", "Louis-Félix Nothias", "King, Jr., Martin", "Plato"]
+    assert [Author(name=name).given_first for name in names] == [
+        "R. Lopez",
+        "Louis-Félix Nothias",
+        "Martin King Jr.",
+        "Plato",
+    ]

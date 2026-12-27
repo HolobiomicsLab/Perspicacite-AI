@@ -4,7 +4,7 @@ Routes on ``request.reasoning_strategy`` to one of four strategy modules.
 Subplan A ships ``provenance`` and ``contradiction``; unshipped strategies
 return a single error StreamEvent pointing to the planned sprint.
 
-The private ``indicium`` package is required, alongside ``pyoxigraph`` from the
+The ``indicium`` package is required, alongside ``pyoxigraph`` from the
 ``graph`` extra. When either is missing we yield a friendly error event.
 """
 
@@ -70,9 +70,9 @@ class ReasoningRAGMode(BaseRAGMode):
                 data=json.dumps(
                     {
                         "message": (
-                            "Reasoning mode requires indicium, a private "
-                            "maintainer-only package, plus pyoxigraph "
-                            "(uv sync --extra graph)."
+                            "Reasoning mode requires indicium (uv pip install "
+                            "indicium-standard indicium-adapters) and "
+                            "pyoxigraph (uv sync --extra graph)."
                         )
                     }
                 ),

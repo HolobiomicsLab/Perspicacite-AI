@@ -218,14 +218,14 @@ async def _query_dblp(sparql: str) -> list[dict[str, Any]]:
                     error=f"{type(exc).__name__}: {exc!r}",
                     timeout_s=25.0,
                 )
-                return []
+                raise  # the aggregator reports it
             except Exception as exc:
                 logger.warning(
                     "dblp_sparql_query_error",
                     error=f"{type(exc).__name__}: {exc!r}",
                     timeout_s=25.0,
                 )
-                return []
+                raise  # the aggregator reports it
         return []
 
 
@@ -268,7 +268,7 @@ class DBLPSPARQLSearchProvider:
     description: ClassVar[str] = (
         "DBLP citation-ranked title search + SemOpenAlex abstract enrichment (free SPARQL)"
     )
-    domains: ClassVar[list[str]] = ["general"]
+    domains: ClassVar[list[str]] = ["cs"]
     tier: ClassVar[str] = "external"   # 30 s timeout via DomainAwareAggregator
     retry: ClassVar[int] = 1
 

@@ -23,6 +23,7 @@ from langchain_text_splitters import Language, RecursiveCharacterTextSplitter
 from perspicacite.models.documents import ChunkMetadata, DocumentChunk
 from perspicacite.models.kb import ChunkConfig
 from perspicacite.models.papers import Paper
+from perspicacite.pipeline.markdown_tables import mark_table_rows
 
 _EXT_TO_LANG: dict[str, str] = {
     ".py": "python",
@@ -233,6 +234,19 @@ def _to_chunk_config(config: Any) -> ChunkConfig:
     return ChunkConfig(method=method, chunk_size=chunk_size, chunk_overlap=chunk_overlap)
 
 
+def number_chunks(chunks: list[DocumentChunk], paper_id: str) -> list[DocumentChunk]:
+    """Number the chunks of a paper that was cut part by part: each part had begun at 0."""
+    return [
+        chunk.model_copy(
+            update={
+                "id": f"{paper_id}_{index}",
+                "metadata": chunk.metadata.model_copy(update={"chunk_index": index}),
+            }
+        )
+        for index, chunk in enumerate(chunks)
+    ]
+
+
 async def chunk_document(
     text: str,
     paper: Paper,
@@ -249,6 +263,8 @@ async def chunk_document(
                                                     (falls back to splitter on None)
     - everything else → ``chunk_text``
     """
+    if content_type in ("markdown", "text"):
+        text = mark_table_rows(text)
     if content_type == "markdown" and getattr(config, "markdown_heading_aware", True):
         return _chunk_markdown(text, paper, config)
 

@@ -186,6 +186,12 @@ async def _cross_check_arxiv_title(
         disc.title = arxiv_title
 
 
+def _pmcid_of(value: object) -> str | None:
+    """Return "PMC123" from "PMC123", "123" or an address of PubMed Central."""
+    digits = re.search(r"\d+$", str(value or "").rstrip("/"))
+    return f"PMC{digits.group()}" if digits else None
+
+
 def _discovery_cache_path(doi: str) -> Path:
     safe = doi.replace("/", "_").replace(":", "-")
     return _CACHE_DIR / f"{safe}_discovery.json"
@@ -244,6 +250,8 @@ def _paper_discovery_from_cache_record(
         for key, value in record.items()
         if key not in {"schema_version", "fetched_at"}
     }
+    # Records written before 2.3 can hold "PMChttps://www.ncbi.nlm.nih.gov/pmc/articles/123".
+    payload["pmcid"] = _pmcid_of(payload.get("pmcid"))
     try:
         return PaperDiscovery(**payload)
     except (TypeError, ValueError):
@@ -605,11 +613,7 @@ async def discover_paper_sources(
                 disc.year = int(py)
 
             ids = work.get("ids") or {}
-            # OpenAlex may return PMCID with or without "PMC" prefix
-            pmcid = ids.get("pmcid")
-            if pmcid and not pmcid.startswith("PMC"):
-                pmcid = f"PMC{pmcid}"
-            disc.pmcid = pmcid
+            disc.pmcid = _pmcid_of(ids.get("pmcid"))
             disc.arxiv_id = _extract_arxiv_id_from_openalex(work)
 
             # OA URL

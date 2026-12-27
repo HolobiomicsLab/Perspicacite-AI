@@ -39,6 +39,7 @@ async def test_reports_install_facts(state, tmp_path, monkeypatch):
         "model": state.llm.default_model,
         "missing_key": "DEEPSEEK_API_KEY",
         "last_call": None,
+        "budget": None,
     }
     monkeypatch.setenv("DEEPSEEK_API_KEY", "test-llm-key")
     assert json.loads(await mcp_server.get_server_info())["llm"]["missing_key"] is None
