@@ -84,7 +84,7 @@ src/perspicacite/
       arxiv.py               # arXiv HTML + PDF
       biorxiv.py             # bioRxiv/medRxiv JATS XML
       crossref.py            # Crossref metadata enrichment
-    parsers/pdf.py           # PyMuPDF-based parser
+    parsers/pdf.py           # text of PDFs, with PDFium
     bibtex_kb.py             # BibTeX → KB pipeline
   rag/
     engine.py                # RAGEngine (routes to mode handlers)

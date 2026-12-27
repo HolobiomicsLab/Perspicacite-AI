@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `create-kb` and `add-to-kb` take `--resolve-missing-dois`. BibTeX entries without a DOI, as Google
   Scholar writes them, get the one of their title, author and year. The command shows each one.
 
+### Changed
+
+- The text of PDFs is read with PDFium, in 0.1 s instead of 2.8 s for a typical paper. The server
+  answers other requests in the meantime. Papers already in a knowledge base keep their text: create
+  it again to read them anew.
+
 ### Fixed
 
 - Some models think before they answer, such as Mistral 5 and GPT-5, and their thoughts count in
@@ -97,6 +103,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   papers were missed, because the supporting files of others filled the first answers.
 - `search_literature` keeps the abstracts and DOIs that Crossref gave within its ten seconds. When
   the time ran out, it dropped them all.
+- The text of PDFs is closer to what the pages show. Words cut at the end of a line are joined,
+  names such as PubChem stay whole, accented letters are kept and line numbers are left out. A sign
+  that cannot be read shows as `�`.
+- A PDF whose fonts do not say which characters they draw no longer gives a paper made of random
+  letters. The abstract is used instead.
+- A web page that a publisher served in place of a PDF no longer stays in the cache as the PDF of
+  the paper, and a damaged PDF no longer hides the abstract.
 
 ## [2.2.0] - 2026-12-26
 
