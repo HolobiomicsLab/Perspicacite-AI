@@ -142,16 +142,10 @@ youtube-ingest = [
   "youtube-transcript-api>=0.6",
 ]
 
-# Optional headless Chromium for last-resort title->DOI discovery and
-# bot-walled HTML capture. Enabled with `pdf_download.headless_browser:
-# true` in config.yml. When absent, the title_resolver and html_capture
-# modules silently skip the Chromium tier and use only HTTP-based
-# fallbacks.
-#
-# After installing the extra, also run `playwright install chromium`
-# to download the browser binary (~150MB):
-#   uv pip install -e ".[browser]"
-#   playwright install chromium
+# Optional browser for the general web search, Google Scholar without
+# SerpApi and the last tier of the title->DOI lookup. Uses Google Chrome;
+# without it, also run `playwright install chromium` (~150MB). See
+# docs/reference/search-backends.md, section Browser.
 browser = [
   "playwright>=1.40",
 ]

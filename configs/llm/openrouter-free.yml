@@ -159,7 +159,7 @@ search:
     - pubchem
     - core
 
-# Google Scholar requires Playwright: uv pip install -e '[browser]' && playwright install chromium
+# Google Scholar requires: uv sync --extra browser, and Google Chrome or playwright install chromium
 google_scholar:
   enabled: false
 

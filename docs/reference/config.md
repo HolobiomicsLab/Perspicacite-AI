@@ -51,8 +51,9 @@ uv run perspicacite -c config.yml keys --json
 | `keys.semantic_scholar` | `SEMANTIC_SCHOLAR_API_KEY`, `SCILEX_SEMANTIC_SCHOLAR_API_KEY` | `pdf_download.semantic_scholar_api_key` | Semantic Scholar search and citation fallback above the public throttle. |
 | `keys.openalex` | `OPENALEX_API_KEY`, `SCILEX_OPENALEX_API_KEY` | — | OpenAlex key, sent as `api_key=` on SciLEx and direct OpenAlex calls; prepaid credits beyond the free daily budget. |
 | `keys.valency` | `VALENCY_API_KEY` | — | Bearer token for the Valency MCP server (`https://mcp.valency.io/`). |
-| `keys.serpapi` | `SERPAPI_API_KEY`, `SERPAPI_KEY` | `google_scholar.serpapi_api_key` | Google Scholar through SerpApi instead of headless Chromium. SerpApi has a small free tier and paid plans. |
+| `keys.serpapi` | `SERPAPI_API_KEY`, `SERPAPI_KEY` | `google_scholar.serpapi_api_key` | Google Scholar through SerpApi instead of a browser. SerpApi has a small free tier and paid plans. |
 | `keys.openrouter` | `OPENROUTER_API_KEY`, `OR_API_KEY` | `google_scholar.openrouter_api_key` | OpenRouter LLM provider, free-tier rotation and the Google Scholar CAPTCHA fallback. Exported to the environment when set only in config. |
+| `keys.browser_endpoint` | `PERSPICACITE_BROWSER_ENDPOINT` | — | Address, with its token, of a running browser to use instead of Google Chrome for the general web search and Google Scholar. See [Browser](search-backends.md#browser). |
 | `keys.ads` | `ADS_API_KEY` | `search.ads_api_key` | NASA ADS provider (free token; skipped without it). |
 | `keys.core` | `CORE_API_KEY` | `search.core_api_key` | CORE provider at a higher rate limit (optional). |
 | `keys.springer` | `SPRINGER_API_KEY`, `SCILEX_SPRINGER_API_KEY` | `pdf_download.springer_api_key` | Springer Nature full text and the SciLEx Springer collector. |

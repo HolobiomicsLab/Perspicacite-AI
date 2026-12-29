@@ -61,6 +61,7 @@ def test_registry_spec_table():
         "valency": ("VALENCY_API_KEY",),
         "serpapi": ("SERPAPI_API_KEY", "SERPAPI_KEY"),
         "openrouter": ("OPENROUTER_API_KEY", "OR_API_KEY"),
+        "browser_endpoint": ("PERSPICACITE_BROWSER_ENDPOINT",),
         "ads": ("ADS_API_KEY",),
         "core": ("CORE_API_KEY",),
         "springer": ("SPRINGER_API_KEY", "SCILEX_SPRINGER_API_KEY"),

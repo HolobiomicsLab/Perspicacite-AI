@@ -35,7 +35,7 @@ Every setting Perspicacité reads from `config.yml`, generated from the pydantic
 | `search` | section | — | Search provider routing configuration. See [`search`](#search). |
 | `github` | section | — | GitHub fetcher knobs (2026-05-15 spec). See [`github`](#github). |
 | `bundles` | section | — | Skill-bundle ingest knobs (2026-05-15 spec). See [`bundles`](#bundles). |
-| `google_scholar` | section | — | Google Scholar search via headless Chromium (optional [browser] dep). See [`google_scholar`](#google_scholar). |
+| `google_scholar` | section | — | Google Scholar search in a browser (optional [browser] dep). See [`google_scholar`](#google_scholar). |
 | `anchor` | section | — | Quote-anchoring / claim-verification policy (R3). See [`anchor`](#anchor). |
 | `keys` | section | — | Credentials; the environment wins (see config/credentials.py). See [`keys`](#keys). |
 | `custom_databases` | section | — | User-defined databases that appear in the composer DB picker. Each entry needs an id, label, and homepage URL — the favicon is auto-fetched from the homepage. Searches are not yet wired to custom entries; they're for visual/config presence only. See [`custom_databases[]`](#custom_databases). |
@@ -582,12 +582,12 @@ Skill-bundle ingest knobs (2026-05-15 spec).
 
 ## `google_scholar`
 
-Google Scholar search via headless Chromium (optional [browser] dep).
+Google Scholar search in a browser (optional [browser] dep).
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `enabled` | bool | `false` | Enable Google Scholar provider. Requires `playwright` optional dep: `uv pip install -e ".[browser]" && playwright install chromium`. |
-| `headless` | bool | `true` | Run Chromium headless. Set False for debugging. |
+| `enabled` | bool | `false` | Enable Google Scholar provider. Requires `playwright` optional dep: `uv sync --extra browser`, and Google Chrome or `playwright install chromium`. |
+| `headless` | bool | `true` | Run the browser without a window. Set False for debugging. The browser of keys.browser_endpoint decides for itself. |
 | `delay_seconds` | float (≥ 0.5, ≤ 30.0) | `2.0` | Polite delay between requests (seconds). Do not lower below 1.0. |
 | `max_results` | int (≥ 1, ≤ 50) | `20` | Hard cap on results per search call. |
 | `user_agent` | str | `"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"` | Browser User-Agent string sent to Scholar. |
@@ -595,7 +595,7 @@ Google Scholar search via headless Chromium (optional [browser] dep).
 | `openrouter_api_key` | str | unset | Deprecated: use keys.openrouter (env OPENROUTER_API_KEY, OR_API_KEY). OpenRouter API key. Credential: see [Keys](search-backends.md#keys). |
 | `openrouter_fallback_model` | str | `"deepseek/deepseek-chat"` | OpenRouter model for CAPTCHA fallback. 'deepseek/deepseek-chat' (DeepSeek-V3) is cheap and works with Exa-backed search. For native search use: 'anthropic/claude-haiku-4-5' or 'openai/gpt-4o-mini'. |
 | `openrouter_fallback_domains` | list[str] | `["arxiv.org", "biorxiv.org", "chemrxiv.org", "pubmed.ncbi.nlm.nih.gov", "europepmc.org", "semanticscholar.org", "crossref.org", "nature.com", "sciencedirect.com", "springer.com", "wiley.com"]` | Exa search restricted to these academic domains. |
-| `serpapi_api_key` | str | unset | Deprecated: use keys.serpapi (env SERPAPI_API_KEY, SERPAPI_KEY). SerpApi key for the Google Scholar engine. When set (and the google_scholar provider is enabled), the reliable SerpApi backend is used instead of headless-Chromium scraping. Also read from SERPAPI_API_KEY / SERPAPI_KEY env vars. Free tier: 100 searches/mo. Credential: see [Keys](search-backends.md#keys). |
+| `serpapi_api_key` | str | unset | Deprecated: use keys.serpapi (env SERPAPI_API_KEY, SERPAPI_KEY). SerpApi key for the Google Scholar engine. When set (and the google_scholar provider is enabled), the reliable SerpApi backend is used instead of a browser. Also read from SERPAPI_API_KEY / SERPAPI_KEY env vars. Free tier: 100 searches/mo. Credential: see [Keys](search-backends.md#keys). |
 
 ## `anchor`
 
@@ -620,6 +620,7 @@ Credentials, one field per entry of the registry in ``config/credentials.py``.
 | `valency` | str | unset | Bearer token for the Valency MCP server (https://mcp.valency.io/). Credential: see [Keys](search-backends.md#keys). |
 | `serpapi` | str | unset | SerpApi key for the Google Scholar engine. Credential: see [Keys](search-backends.md#keys). |
 | `openrouter` | str | unset | OpenRouter key: LLM provider and Google Scholar CAPTCHA fallback. Credential: see [Keys](search-backends.md#keys). |
+| `browser_endpoint` | str | unset | Address, with its token, of a running browser to use instead of Google Chrome. Credential: see [Keys](search-backends.md#keys). |
 | `ads` | str | unset | NASA ADS token (required for the ADS provider). Credential: see [Keys](search-backends.md#keys). |
 | `core` | str | unset | CORE API v3 key (optional; raises the rate limit). Credential: see [Keys](search-backends.md#keys). |
 | `springer` | str | unset | Springer Nature API key. Credential: see [Keys](search-backends.md#keys). |

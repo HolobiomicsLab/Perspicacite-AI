@@ -1401,9 +1401,9 @@ def import_browser_cookies_cmd(
               help="Max title→DOI lookups per run. Hits beyond the "
                    "budget keep no DOI and are reported, not hidden.")
 @click.option("--resolve-doi-browser", is_flag=True, default=False,
-              help="Add the headless-Chromium Google Scholar tier to "
+              help="Add a Google Scholar tier, read in a browser, to "
                    "title→DOI resolution. Slower; needs the 'browser' "
-                   "extra and 'playwright install chromium'.")
+                   "extra.")
 @click.pass_context
 def search_to_kb_cmd(
     ctx: click.Context,

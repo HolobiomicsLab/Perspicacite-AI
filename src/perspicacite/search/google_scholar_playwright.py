@@ -1,16 +1,14 @@
-"""Google Scholar search provider via headless Chromium.
+"""Google Scholar search provider, in a browser.
 
-Requires the ``[browser]`` optional dependency::
-
-    uv pip install -e ".[browser]"
-    playwright install chromium
+Requires the ``[browser]`` optional dependency; ``perspicacite.browser``
+chooses the browser.
 
 The public API is the same as all other search providers:
 ``name``, ``domains``, ``tier``, ``retry`` class-level attributes and an
 ``async search(query, max_results, year_min, year_max)`` coroutine.
 
-Playwright is imported lazily inside ``_render_and_extract_cards`` so the
-module is importable even when the optional dep is absent.  Tests replace
+Playwright is imported lazily by ``open_browser`` so the module is
+importable even when the optional dep is absent.  Tests replace
 ``_render_and_extract_cards`` at the module level to avoid any browser.
 """
 from __future__ import annotations
@@ -22,6 +20,7 @@ import re
 from typing import Any, ClassVar
 from urllib.parse import quote
 
+from perspicacite.browser import open_browser
 from perspicacite.logging import get_logger
 from perspicacite.models.papers import Author, Paper, PaperSource
 
@@ -29,8 +28,6 @@ from perspicacite.models.papers import Author, Paper, PaperSource
 # Lets search() distinguish "CAPTCHA block" from "genuinely no results"
 # via identity check (cards is _CAPTCHA_SENTINEL).
 _CAPTCHA_SENTINEL: list[dict[str, str]] = []
-
-_INSTALL_BROWSER = "`uv sync --extra browser`, then `uv run playwright install chromium`"
 
 logger = get_logger("perspicacite.search.google_scholar_playwright")
 
@@ -182,6 +179,38 @@ def _extract_doi_from_url(url: str) -> str | None:
     return None
 
 
+async def _text_of(card_el: Any, selector: str) -> str:
+    """Text of the first ``selector`` in a card, or "" when there is none."""
+    el = await card_el.query_selector(selector)
+    return (await el.inner_text()).strip() if el else ""
+
+
+async def _read_cards(page: Any) -> list[dict[str, str]]:
+    """Read the results of a Scholar page.
+
+    Each dict has keys: ``title``, ``url``, ``meta`` (authors, venue, year),
+    ``snippet`` and ``footer`` ("Cited by N Related articles ...").
+    """
+    cards: list[dict[str, str]] = []
+    for card_el in await page.query_selector_all(".gs_ri"):
+        # Strip the [PDF]/[HTML] prefixes Scholar adds
+        title = re.sub(r"^\[(PDF|HTML|CITATION|BOOK)\]\s*", "", await _text_of(card_el, ".gs_rt"))
+        if not title:
+            continue
+        # The href may contain a doi.org or arxiv URL
+        link_el = await card_el.query_selector(".gs_rt a")
+        cards.append(
+            {
+                "title": title,
+                "url": (await link_el.get_attribute("href") or "") if link_el else "",
+                "meta": await _text_of(card_el, ".gs_a"),
+                "snippet": await _text_of(card_el, ".gs_rs"),
+                "footer": await _text_of(card_el, ".gs_fl"),
+            }
+        )
+    return cards
+
+
 async def _render_and_extract_cards(
     url: str,
     *,
@@ -189,91 +218,33 @@ async def _render_and_extract_cards(
     headless: bool,
     user_agent: str,
 ) -> list[dict[str, str]]:
-    """Launch Chromium, navigate to ``url``, return raw card dicts.
+    """Open ``url`` in a browser and return the raw cards of the page.
 
-    Each dict has keys: ``title``, ``url``, ``meta``, ``snippet``.
-    Raises ``ScholarError`` when playwright is not installed or on any error.
+    See ``_read_cards`` for the keys. Raises ``ScholarError`` when there is no
+    browser or on any error.
 
     This function is the **single Playwright seam** — tests replace it
     with a sync or async mock that returns pre-built card lists.
     """
     try:
-        from playwright.async_api import async_playwright  # type: ignore[import-not-found]
-    except ImportError:
-        logger.warning(
-            "google_scholar_playwright_missing",
-            hint=_INSTALL_BROWSER,
-        )
-        raise ScholarError(f"there is no browser on the server. Run {_INSTALL_BROWSER}") from None
+        async with open_browser(headless=headless) as browser:
+            ctx = await browser.new_context(user_agent=user_agent)
+            page = await ctx.new_page()
+            await page.goto(url, wait_until="domcontentloaded", timeout=30_000)
 
-    try:
-        async with async_playwright() as pw:
-            browser = await pw.chromium.launch(headless=headless)
-            try:
-                ctx = await browser.new_context(user_agent=user_agent)
-                page = await ctx.new_page()
-                await page.goto(url, wait_until="domcontentloaded", timeout=30_000)
+            # Polite delay *after* the page loads
+            await asyncio.sleep(delay)
 
-                # Polite delay *after* the page loads
-                await asyncio.sleep(delay)
+            # CAPTCHA detection
+            html = await page.content()
+            if "captcha" in html.lower() or "unusual traffic" in html.lower():
+                logger.warning("google_scholar_captcha_detected", url=url[:100])
+                return _CAPTCHA_SENTINEL
 
-                # CAPTCHA detection
-                html = await page.content()
-                if "captcha" in html.lower() or "unusual traffic" in html.lower():
-                    logger.warning("google_scholar_captcha_detected", url=url[:100])
-                    return _CAPTCHA_SENTINEL
-
-                cards: list[dict[str, str]] = []
-                for card_el in await page.query_selector_all(".gs_ri"):
-                    # Title text (strip [PDF]/[HTML] prefixes Scholar adds)
-                    title = ""
-                    title_el = await card_el.query_selector(".gs_rt")
-                    if title_el:
-                        raw = (await title_el.inner_text()).strip()
-                        title = re.sub(r"^\[(PDF|HTML|CITATION|BOOK)\]\s*", "", raw)
-
-                    # Title link href (may contain doi.org or arxiv URL)
-                    href = ""
-                    link_el = await card_el.query_selector(".gs_rt a")
-                    if link_el:
-                        href = (await link_el.get_attribute("href")) or ""
-
-                    # Author / venue / year line
-                    meta = ""
-                    meta_el = await card_el.query_selector(".gs_a")
-                    if meta_el:
-                        meta = (await meta_el.inner_text()).strip()
-
-                    # Abstract snippet
-                    snippet = ""
-                    snip_el = await card_el.query_selector(".gs_rs")
-                    if snip_el:
-                        snippet = (await snip_el.inner_text()).strip()
-
-                    # Footer (contains "Cited by N Related articles ...")
-                    footer = ""
-                    footer_el = await card_el.query_selector(".gs_fl")
-                    if footer_el:
-                        footer = (await footer_el.inner_text()).strip()
-
-                    if title:
-                        cards.append(
-                            {
-                                "title": title,
-                                "url": href,
-                                "meta": meta,
-                                "snippet": snippet,
-                                "footer": footer,
-                            }
-                        )
-                return cards
-            finally:
-                await browser.close()
+            return await _read_cards(page)
     except Exception as exc:
         logger.warning("google_scholar_render_failed", error=str(exc), url=url[:100])
         reason = str(exc).strip().splitlines()[0] if str(exc).strip() else type(exc).__name__
-        if "Executable doesn't exist" in reason:
-            reason = f"the browser is missing on the server. Run {_INSTALL_BROWSER}"
         raise ScholarError(reason) from exc
 
 
@@ -282,7 +253,7 @@ class ScholarError(RuntimeError):
 
 
 class GoogleScholarPlaywrightProvider:
-    """Google Scholar via headless Chromium.
+    """Google Scholar in a browser.
 
     Implements the same protocol as EuropePMCSearchProvider,
     CORESearchProvider, etc. — drop it into DomainAwareAggregator.
@@ -294,7 +265,7 @@ class GoogleScholarPlaywrightProvider:
 
     name: ClassVar[str] = "google_scholar"
     description: ClassVar[str] = (
-        "Google Scholar via headless Chromium (browser extra required)"
+        "Google Scholar in a browser (browser extra required)"
     )
     domains: ClassVar[list[str]] = ["general"]  # broad coverage across all domains
     tier: ClassVar[str] = "flaky"  # slow + rate-limited -> flaky tier (2.25x timeout)
@@ -348,8 +319,8 @@ class GoogleScholarPlaywrightProvider:
         **_: Any,
     ) -> list[Paper]:
         # Preference order: OpenRouter Exa-style academic web search first
-        # (when configured) — Google Scholar reliably CAPTCHA's headless
-        # Chromium, so trying Playwright first usually wastes a slow
+        # (when configured) — Google Scholar reliably CAPTCHA's a headless
+        # browser, so trying Playwright first usually wastes a slow
         # round-trip. We still fall through to Playwright if OpenRouter
         # returns nothing or isn't enabled, so behaviour stays "Scholar
         # answers something" rather than "OpenRouter failed, give up".

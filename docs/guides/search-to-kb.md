@@ -197,8 +197,8 @@ Two common causes:
 
 ## Google Scholar as a fallback database
 
-When OpenAlex is out of credit, Google Scholar still works. It is driven by a
-headless Chromium, so it is slower (~6s/query) than the REST backends, but it
+When OpenAlex is out of credit, Google Scholar still works. It is read in a
+browser, so it is slower (~6s/query) than the REST backends, but it
 covers preprints and proceedings the metadata APIs miss:
 
 ```bash
@@ -211,11 +211,12 @@ It needs the browser extra, which is **not** part of the default install:
 
 ```bash
 uv sync --extra browser   # name your other extras too, e.g. --extra scilex
-uv run playwright install chromium
+uv run playwright install chromium   # only without Google Chrome
 ```
 
-Without it the provider logs `google_scholar_playwright_missing` and returns
-zero hits — another zero that does not mean "no literature".
+Without it the provider returns zero hits and a warning that says what to
+install — another zero that does not mean "no literature". See
+[Browser](../reference/search-backends.md#browser) for the browser that is used.
 
 Scholar returns many results with no DOI in the link. Three recovery steps run
 in order, cheapest first:
@@ -266,7 +267,7 @@ perspicacite -c config.yml search-to-kb \
 **Every match is verified.** The lookup walks OpenAlex → Crossref → Semantic
 Scholar → arXiv and accepts a candidate only when the author tokens overlap, the
 year is within ±1, and the titles pass a Jaccard similarity floor. The optional
-`--resolve-doi-browser` tier scrapes Google Scholar with headless Chromium and
+`--resolve-doi-browser` tier scrapes Google Scholar with a browser and
 additionally confirms each scraped DOI through Crossref. A miss is always
 preferred to a loose match: a wrong DOI in a bibliography is worse than a paper
 that never got ingested.
@@ -277,7 +278,7 @@ that never got ingested.
 |------|---------|---------|
 | `--resolve-missing-dois` | off | Enable the lookup at all |
 | `--resolve-doi-budget N` | 25 | Max lookups per run; hits beyond it are reported under `over_budget`, never hidden |
-| `--resolve-doi-browser` | off | Add the headless-Chromium Scholar tier (slow; needs the `browser` extra) |
+| `--resolve-doi-browser` | off | Add the Scholar tier, read in a browser (slow; needs the `browser` extra) |
 
 Concurrency is capped at 4, and results — hits *and* misses — are memoised for
 the life of the process, so re-running overlapping queries in one server session

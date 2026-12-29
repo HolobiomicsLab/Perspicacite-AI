@@ -119,6 +119,14 @@ CREDENTIALS: tuple[CredentialSpec, ...] = (
         description="OpenRouter key: LLM provider and Google Scholar CAPTCHA fallback.",
     ),
     CredentialSpec(
+        name="browser_endpoint",
+        env=("PERSPICACITE_BROWSER_ENDPOINT",),
+        kind="token",
+        description=(
+            "Address, with its token, of a running browser to use instead of Google Chrome."
+        ),
+    ),
+    CredentialSpec(
         name="ads",
         env=("ADS_API_KEY",),
         legacy_paths=("search.ads_api_key",),

@@ -713,8 +713,8 @@ async def search_filter_and_ingest(
     before filtering, so providers that don't return DOIs (Google
     Scholar in particular) can still feed a KB. It costs network
     round-trips, so it is bounded by ``resolve_doi_budget`` and off by
-    default; ``resolve_doi_browser`` additionally enables the headless
-    Chromium tier. Outcome counts land in ``report.doi_backfill``.
+    default; ``resolve_doi_browser`` additionally enables the browser
+    tier. Outcome counts land in ``report.doi_backfill``.
     """
     flt = flt or SearchFilter()
     report = IngestReport(query=query, kb_name=kb_name)

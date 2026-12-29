@@ -402,9 +402,8 @@ async def _resolve_push_input(inp: dict, *, http_client: Any) -> tuple[dict, str
                 resolve_doi_from_title,
             )
 
-            # Headless Chromium tier 5 is opt-in via env var. Avoids
-            # ImportError + 150MB Chromium download for the common
-            # case where the four HTTP tiers are enough. Agents with
+            # The browser tier is opt-in via env var: it is slow, and
+            # the four HTTP tiers are enough in the common case. Agents with
             # a browser MCP available (e.g. ``claude-in-chrome``)
             # can pre-resolve the title themselves and pass the DOI
             # to ``push_to_zotero`` directly — see tool docstring.
@@ -935,7 +934,7 @@ async def general_web_search(
     relevance_method: str = "bm25",
     min_relevance: float = 0.0,
 ) -> str:
-    """General-web search via DuckDuckGo HTML interface + headless Chromium.
+    """General-web search via the HTML interface of DuckDuckGo, in a browser.
 
     Distinct from ``search_literature`` / ``web_search`` which both target
     academic databases (valency, openalex, pubmed, europepmc, ...). Use this when you need software docs, GitHub repos,
@@ -947,9 +946,10 @@ async def general_web_search(
     dicts. Optional LLM-judged relevance filtering via ``relevance_method``
     + ``min_relevance`` mirrors ``search_literature``.
 
-    **Requires** the ``browser`` extra on the server (``uv sync --extra browser``,
-    then ``uv run playwright install chromium``). Without it, or when DuckDuckGo
-    refuses the search, the answer is an error that says so.
+    **Requires** the ``browser`` extra on the server (``uv sync --extra browser``)
+    and a browser: Google Chrome, else the one of ``uv run playwright install
+    chromium``. Without it, or when DuckDuckGo refuses the search, the answer is
+    an error that says so.
 
     Args:
         query: Free-text web search query.
@@ -3441,8 +3441,8 @@ async def push_to_zotero(
        with no DOI and no usable URL, a title-based resolver walks
        OpenAlex -> Crossref -> Semantic Scholar -> arXiv to recover a
        DOI. Setting ``PERSPICACITE_HEADLESS_BROWSER=1`` adds a fifth
-       Chromium -> Google Scholar tier (requires the ``[browser]``
-       extra + ``playwright install chromium``).
+       tier that reads Google Scholar in a browser (requires the
+       ``[browser]`` extra).
 
     **Agent-side hint:** if you have a browser MCP available (e.g.,
     ``claude-in-chrome``), you can pre-resolve a title to a DOI yourself

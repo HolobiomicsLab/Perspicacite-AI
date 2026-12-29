@@ -45,7 +45,7 @@ a later plain `uv sync` removes extras it was not asked for.
 |---|---|
 | `scilex` | More databases, through [SciLEx](https://github.com/Wimmics/SciLEx): Semantic Scholar, arXiv, DBLP, IEEE and Springer. The default databases (Valency, Europe PMC, OpenAlex, PubMed) work without it. |
 | `cookies` | Browser-cookie export for [institutional PDF access](../guides/institutional-pdf-access.md). |
-| `browser` | Headless Chromium for title-to-DOI lookup, bot-walled pages and Google Scholar without SerpApi. Run `uv run playwright install chromium` afterwards. |
+| `browser` | General web search, Google Scholar without SerpApi, and a last try of the title-to-DOI lookup. Uses Google Chrome; without it, run `uv run playwright install chromium` afterwards. See [Browser](../reference/search-backends.md#browser). |
 | `html-ingest` | Better HTML-to-Markdown conversion when ingesting web pages. |
 | `youtube-ingest` | Ingest YouTube captions. |
 | `code-parsing` | tree-sitter chunking for code repositories. |

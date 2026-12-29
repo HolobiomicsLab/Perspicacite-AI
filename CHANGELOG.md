@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `keys.browser_endpoint` names a browser that already runs, such as blood-browser in a container,
+  to use instead of Google Chrome. See [Browser](docs/reference/search-backends.md#browser).
+
+### Changed
+
+- The general web search, Google Scholar without SerpApi and the browser tier of the title → DOI
+  lookup use the Google Chrome of the computer. Playwright's Chromium is needed only without it.
+
 ### Fixed
 
 - The `perspicacite-mcp` skill told agents to leave the words of the question out (`use_hybrid=False`)

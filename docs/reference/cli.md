@@ -558,7 +558,7 @@ Examples:
 | `--rephrase` | integer | `0` | Generate N LLM-rephrased query variants for coverage. Each variant runs its own SciLEx search; hits are deduped by DOI. 0 = single query only. |
 | `--resolve-missing-dois` | flag | `false` | Recover DOIs for hits that arrive without one (Google Scholar, DBLP, …) by looking the title up in OpenAlex/Crossref/Semantic Scholar/arXiv. Every match is verified on author, year and title before it is used. Without this, such hits are dropped as 'no_doi'. |
 | `--resolve-doi-budget` | integer | `25` | Max title→DOI lookups per run. Hits beyond the budget keep no DOI and are reported, not hidden. |
-| `--resolve-doi-browser` | flag | `false` | Add the headless-Chromium Google Scholar tier to title→DOI resolution. Slower; needs the 'browser' extra and 'playwright install chromium'. |
+| `--resolve-doi-browser` | flag | `false` | Add a Google Scholar tier, read in a browser, to title→DOI resolution. Slower; needs the 'browser' extra. |
 
 ## `serve`
 

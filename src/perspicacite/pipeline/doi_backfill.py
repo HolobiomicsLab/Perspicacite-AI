@@ -224,8 +224,8 @@ async def backfill_missing_dois(
             the budget keep their empty DOI and are counted under
             ``over_budget`` — never dropped quietly.
         concurrency: Max simultaneous resolutions.
-        enable_browser: Add ``title_resolver``'s headless-Chromium
-            Google Scholar tier after the HTTP tiers. Slower and needs
+        enable_browser: Add ``title_resolver``'s Google Scholar tier,
+            read in a browser, after the HTTP tiers. Slower and needs
             the ``browser`` extra; off by default.
         http_client: Optional ``httpx.AsyncClient`` to reuse. One is
             created and closed here when omitted.

@@ -1556,7 +1556,7 @@ class CustomDatabase(BaseModel):
 
 
 class GoogleScholarConfig(BaseModel):
-    """Google Scholar search via headless Chromium (optional [browser] dep)."""
+    """Google Scholar search in a browser (optional [browser] dep)."""
 
     # Holds deprecated provider keys: never echo inputs in errors.
     model_config = ConfigDict(hide_input_in_errors=True)
@@ -1565,12 +1565,15 @@ class GoogleScholarConfig(BaseModel):
         default=False,
         description=(
             "Enable Google Scholar provider. Requires `playwright` optional dep: "
-            "`uv pip install -e \".[browser]\" && playwright install chromium`."
+            "`uv sync --extra browser`, and Google Chrome or `playwright install chromium`."
         ),
     )
     headless: bool = Field(
         default=True,
-        description="Run Chromium headless. Set False for debugging.",
+        description=(
+            "Run the browser without a window. Set False for debugging. "
+            "The browser of keys.browser_endpoint decides for itself."
+        ),
     )
     delay_seconds: float = Field(
         default=2.0, ge=0.5, le=30.0,
@@ -1634,7 +1637,7 @@ class GoogleScholarConfig(BaseModel):
             "Deprecated: use keys.serpapi (env SERPAPI_API_KEY, SERPAPI_KEY). "
             "SerpApi key for the Google Scholar engine. When set (and the "
             "google_scholar provider is enabled), the reliable SerpApi backend "
-            "is used instead of headless-Chromium scraping. Also read from "
+            "is used instead of a browser. Also read from "
             "SERPAPI_API_KEY / SERPAPI_KEY env vars. Free tier: 100 searches/mo."
         ),
     )
@@ -1693,6 +1696,9 @@ class KeysConfig(BaseModel):
     serpapi: str = Field(default="", repr=False, description=_CREDENTIALS["serpapi"].description)
     openrouter: str = Field(
         default="", repr=False, description=_CREDENTIALS["openrouter"].description
+    )
+    browser_endpoint: str = Field(
+        default="", repr=False, description=_CREDENTIALS["browser_endpoint"].description
     )
     ads: str = Field(default="", repr=False, description=_CREDENTIALS["ads"].description)
     core: str = Field(default="", repr=False, description=_CREDENTIALS["core"].description)
