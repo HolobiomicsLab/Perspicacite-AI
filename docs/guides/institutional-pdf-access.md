@@ -127,7 +127,9 @@ allows. Perspicacité also:
 
 What you get is the text of the page, without its images and without a PDF. The result says
 `content_source: publisher_page`. When there is no text, `attempts` says why: `no_cookies`,
-`daily_limit`, `refused_recently`, or `miss` when the page does not hold the article.
+`daily_limit`, `refused_recently`, or `miss` when the page opened without the article. After a
+`miss`, your institution has no access to the article, or the publisher has signed you out: sign
+in again, then export the cookies.
 
 How long it works after an export depends on the publisher:
 
@@ -135,6 +137,9 @@ How long it works after an export depends on the publisher:
 |---|---|
 | ScienceDirect, Science | Your session only. |
 | ACS, Wiley, RSC | Your session, and the pass of a check against robots that your browser received on your last visit. The pass lasts 15 to 45 minutes, so open the site, export the cookies and import your papers at once. |
+
+The session ends too, when the publisher decides: on 29 December 2026, Wiley had ended it
+80 minutes after the sign-in.
 
 The cookies of a library proxy (`proxy.lib.example.edu`) do not open these pages, because
 Perspicacité goes to the site of the publisher itself.
