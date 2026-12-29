@@ -31,8 +31,11 @@ perspicacite import-browser-cookies \
 The command:
 1. Reads and decrypts the browser's cookie store (using the OS keychain on macOS —
    you may see a permission prompt)
-2. Filters to cookies matching the specified domains
-3. Writes a Netscape-format `cookies.txt` with `chmod 600`
+2. Filters to the cookies that the specified sites receive, those of the domain above
+   included (`.acs.org` for `pubs.acs.org`)
+3. Writes a Netscape-format `cookies.txt` with `chmod 600`, and notes in it which browser
+   the cookies come from (Chrome, Brave and Chromium), because Wiley accepts them from that
+   browser only
 4. Prints the matching `config.yml` block to paste
 
 Typical output:
@@ -137,7 +140,8 @@ institutional cookie.
 If the automated export does not work for your browser or platform, you can use a
 browser extension ("Get cookies.txt LOCALLY", "EditThisCookie", etc.) to export a
 Netscape-format `cookies.txt`. Drop it at the `cookies_path` configured in
-`config.yml` — Perspicacité picks it up the same way.
+`config.yml` — Perspicacité picks it up the same way. Add a line `# Browser: ` followed by the
+User-Agent of your browser if you want the PDFs of Wiley.
 
 ---
 

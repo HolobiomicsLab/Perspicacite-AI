@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `import-browser-cookies` also exports the cookies of the domain above a site (`.acs.org` for
+  `--domain pubs.acs.org`) and notes which browser they come from.
 - The general web search, Google Scholar without SerpApi and the browser tier of the title → DOI
   lookup use the Google Chrome of the computer. Playwright's Chromium is needed only without it.
 
@@ -24,6 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The general web search said that there were no results when DuckDuckGo had refused it. It is now
   an error. DuckDuckGo refused the light Chromium that was used until now; it answers Google Chrome
   and the full Chromium that replaces it.
+- Wiley refused the request for a PDF with your cookies, because it named an old version of Chrome.
+  It now names the browser of the cookies. Export them again to benefit from it.
 - A refusal of Google Scholar without a CAPTCHA, such as HTTP 403, was given as an empty answer. It
   is now a warning.
 - The `perspicacite-mcp` skill told agents to leave the words of the question out (`use_hybrid=False`)

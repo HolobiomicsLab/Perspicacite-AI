@@ -290,7 +290,7 @@ Examples:
 | Option | Type | Default | Description |
 |---|---|---|---|
 | `--browser` | chrome or brave or firefox or edge or opera or chromium or safari or arc | `brave` | Browser to read cookies from. |
-| `--domain` | text (repeatable) | — | Cookie host substring filter. Pass multiple times. E.g. --domain nature.com --domain wiley.com. Required unless --all-domains is given. |
+| `--domain` | text (repeatable) | — | Site to export: a cookie host that holds this text, or the domain above it. Pass multiple times. E.g. --domain nature.com --domain wiley.com. Required unless --all-domains is given. |
 | `--all-domains` | flag | `false` | Export EVERY cookie in the browser, not just publisher domains. This writes your logged-in sessions for every site — bank, mail, everything — to a plaintext file. Almost never what you want. |
 | `--output` | path | `~/.config/perspicacite/cookies.txt` | Where to write the Netscape-format cookies.txt. |
 | `--print-config-snippet` / `--no-print-config-snippet` | flag | `true` | Print the config.yml block to copy. |

@@ -1205,8 +1205,8 @@ def fetch_resources_cmd(
     "--domain", "domains",
     multiple=True,
     help=(
-        "Cookie host substring filter. Pass multiple times. "
-        "E.g. --domain nature.com --domain wiley.com. "
+        "Site to export: a cookie host that holds this text, or the domain above it. "
+        "Pass multiple times. E.g. --domain nature.com --domain wiley.com. "
         "Required unless --all-domains is given."
     ),
 )
@@ -1278,8 +1278,14 @@ def import_browser_cookies_cmd(
     from http.cookiejar import MozillaCookieJar
     from pathlib import Path
 
-    fn = getattr(browser_cookie3, browser_name.lower(), None)
-    if fn is None:
+    from perspicacite.pipeline.download.cookies import (
+        BROWSER_LINE,
+        is_cookie_of,
+        name_of_chromium,
+    )
+
+    reader_class = getattr(browser_cookie3, browser_name.capitalize(), None)
+    if reader_class is None:
         click.echo(f"Unsupported browser: {browser_name}", err=True)
         raise SystemExit(2)
 
@@ -1288,9 +1294,8 @@ def import_browser_cookies_cmd(
 
     click.echo(f"Reading cookies from {browser_name}…")
     try:
-        # Pass domain_name to make extraction cheaper when filter is given.
-        # browser_cookie3.<browser>() returns a CookieJar of all cookies.
-        all_cookies = fn()
+        reader = reader_class()
+        all_cookies = reader.load()
     except Exception as exc:
         click.echo(f"Failed to read {browser_name} cookies: {exc}", err=True)
         click.echo(
@@ -1308,7 +1313,7 @@ def import_browser_cookies_cmd(
     for c in all_cookies:
         total += 1
         host = (c.domain or "").lstrip(".").lower()
-        if domain_filters and not any(df in host for df in domain_filters):
+        if domain_filters and not any(is_cookie_of(c.domain or "", df) for df in domain_filters):
             continue
         jar.set_cookie(c)
         matched += 1
@@ -1319,6 +1324,12 @@ def import_browser_cookies_cmd(
         out.chmod(0o600)
     except OSError:
         pass
+    # These present themselves as the Chrome of their version; other browsers do not.
+    if browser_name.lower() in ("chrome", "brave", "chromium"):
+        source = name_of_chromium(getattr(reader, "cookie_file", None) or "")
+        if source:
+            with out.open("a", encoding="utf-8") as file:
+                file.write(f"{BROWSER_LINE}{source}\n")
 
     click.echo(
         f"Wrote {matched} of {total} cookies to {out}  "

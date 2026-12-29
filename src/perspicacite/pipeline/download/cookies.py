@@ -21,14 +21,68 @@ surfaces stale entries via :mod:`perspicacite.logging`. The CLI
 
 from __future__ import annotations
 
+import sys
 import time
 from collections.abc import Iterable
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
+from http.cookiejar import MozillaCookieJar
+from pathlib import Path
 from typing import Any
 
 # 7 days = soon enough that we should nag the user to re-import
 EXPIRY_SOON_SECONDS = 7 * 24 * 3600
+
+# Comment line of a cookies.txt that names the browser of the cookies. A site that checks for
+# robots takes its cookies back from that browser only, so requests must present the same name.
+BROWSER_LINE = "# Browser: "
+# File that a browser built on Chromium keeps beside its profiles.
+_CHROMIUM_VERSION_FILE = "Last Version"
+_CHROME_SYSTEMS = {
+    "darwin": "Macintosh; Intel Mac OS X 10_15_7",
+    "win32": "Windows NT 10.0; Win64; x64",
+}
+
+
+class BrowserCookieJar(MozillaCookieJar):
+    """The cookies of a file. ``browser_name`` is the User-Agent of their browser, when known."""
+
+    browser_name: str | None = None
+
+
+def chrome_name(version: str) -> str:
+    """The User-Agent of the Chrome of this version, which Brave and Chromium also present."""
+    system = _CHROME_SYSTEMS.get(sys.platform, "X11; Linux x86_64")
+    return (
+        f"Mozilla/5.0 ({system}) AppleWebKit/537.36 (KHTML, like Gecko) "
+        f"Chrome/{version.split('.')[0]}.0.0.0 Safari/537.36"
+    )
+
+
+def name_of_chromium(cookie_store: str | Path) -> str | None:
+    """The User-Agent of the browser built on Chromium that owns this cookie store, if it says."""
+    for folder in Path(cookie_store).parents:
+        version = folder / _CHROMIUM_VERSION_FILE
+        if version.is_file():
+            return chrome_name(version.read_text(encoding="utf-8").strip())
+    return None
+
+
+def is_cookie_of(cookie_domain: str, wanted: str) -> bool:
+    """Whether a browser may send this cookie to the wanted site, given by name or part of a name.
+
+    A site also uses the cookies of the domain above it: ``.acs.org`` for ``pubs.acs.org``.
+    """
+    host = cookie_domain.lstrip(".").lower()
+    return wanted in host or (cookie_domain.startswith(".") and wanted.endswith(f".{host}"))
+
+
+def _noted_browser(path: Path) -> str | None:
+    """The browser that the export noted in the cookie file."""
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        if line.startswith(BROWSER_LINE):
+            return line.removeprefix(BROWSER_LINE).strip()
+    return None
 
 
 @dataclass
@@ -201,9 +255,6 @@ def build_cookie_jar(cookies_path: str) -> Any:
     :func:`retrieve_paper_content`, and any caller that builds its own
     ``httpx.AsyncClient`` all attach cookies the same way.
     """
-    from http.cookiejar import MozillaCookieJar
-    from pathlib import Path
-
     from perspicacite.logging import get_logger as _gl
     _logger = _gl("perspicacite.pipeline.download.cookies")
     try:
@@ -211,8 +262,9 @@ def build_cookie_jar(cookies_path: str) -> Any:
         if not p.exists():
             _logger.warning("pdf_cookies_path_missing", path=str(p))
             return None
-        jar = MozillaCookieJar(str(p))
+        jar = BrowserCookieJar(str(p))
         jar.load(ignore_discard=True, ignore_expires=True)
+        jar.browser_name = _noted_browser(p)
         _logger.info("pdf_cookies_loaded", path=str(p), count=len(jar))
         return jar
     except Exception as e:
