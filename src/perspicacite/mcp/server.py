@@ -297,14 +297,15 @@ def _download_kwargs(
     *,
     include_landing_capture: bool = False,
     include_pdf_cache: bool = False,
+    include_publisher_pages: bool = False,
     **overrides: Any,
 ) -> dict[str, Any]:
     """Publisher-download keyword args for a pipeline call, from the registry.
 
     Every MCP content fetch goes through ``credentials.download_kwargs`` so
     no path drops a credential (Elsevier) or the cookie jar. Landing-page
-    capture and the PDF cache are opt-in, so each tool keeps its own
-    behaviour.
+    capture, the PDF cache and the pages opened in Chrome are opt-in, so each
+    tool keeps its own behaviour.
 
     Args:
         config: The active ``Config`` (or None for the registered one).
@@ -312,6 +313,7 @@ def _download_kwargs(
             accept are dropped; a callable taking ``**kwargs`` keeps all.
         include_landing_capture: Add ``enable_landing_capture=True``.
         include_pdf_cache: Add ``pdf_cache_dir`` when ``pdf_download.cache_pdfs`` is on.
+        include_publisher_pages: Add ``browser_pages_per_day``.
         **overrides: Values that replace the builder's.
 
     Returns:
@@ -326,6 +328,7 @@ def _download_kwargs(
             config,
             include_landing_capture=include_landing_capture,
             include_pdf_cache=include_pdf_cache,
+            include_publisher_pages=include_publisher_pages,
         ),
         **overrides,
     }
@@ -1245,7 +1248,7 @@ async def _retrieve_paper(state: Any, doi: str) -> Any:
     from perspicacite.pipeline.download import retrieve_paper_content
     from perspicacite.pipeline.download.cookies import build_authenticated_client
 
-    pdf_kwargs: dict[str, Any] = _download_kwargs(state.config)
+    pdf_kwargs: dict[str, Any] = _download_kwargs(state.config, include_publisher_pages=True)
     async with build_authenticated_client(
         cookies_path=pdf_kwargs["cookies_path"], timeout=120.0,
     ) as client:
@@ -2124,7 +2127,7 @@ async def add_papers_to_kb(
 
         # Download PDFs
         pdf_stats = {"attempted": 0, "success": 0, "failed": 0}
-        pdf_kwargs: dict[str, Any] = _download_kwargs(state.config)
+        pdf_kwargs: dict[str, Any] = _download_kwargs(state.config, include_publisher_pages=True)
 
         from perspicacite.pipeline.download import retrieve_paper_content
         from perspicacite.pipeline.download.cookies import build_authenticated_client
@@ -3109,7 +3112,10 @@ async def add_dois_to_kb(
         collection_name = chroma_collection_name_for_kb(kb_name)
 
         pdf_kwargs: dict[str, Any] = _download_kwargs(
-            state.config, include_landing_capture=True, include_pdf_cache=True
+            state.config,
+            include_landing_capture=True,
+            include_pdf_cache=True,
+            include_publisher_pages=True,
         )
         cookies_path: str | None = pdf_kwargs["cookies_path"]
 

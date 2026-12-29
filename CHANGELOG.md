@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `keys.browser_endpoint` names a browser that already runs, such as blood-browser in a container,
   to use instead of Google Chrome. See [Browser](docs/reference/search-backends.md#browser).
+- `pdf_download.browser_pages_per_day` lets Perspicacité read an article on the page of its
+  publisher, in Google Chrome with your cookies, when no other route gave the full text. It is off
+  by default. See [Publishers that refuse
+  programs](docs/guides/institutional-pdf-access.md#publishers-that-refuse-programs).
 
 ### Changed
 

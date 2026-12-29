@@ -230,6 +230,7 @@ pdf_download:
   # Browser-cookie institutional access
   cookies_path: null           # path to Netscape cookies.txt
   cookie_domains: []           # domains to attach cookies to (empty = all)
+  browser_pages_per_day: 0     # article pages opened in Chrome, for each publisher (0 = none)
 
   # Credentials live under keys: (see above). Deprecated fallbacks, still read:
   #   unpaywall_email -> keys.contact_email    elsevier_api_key -> keys.elsevier

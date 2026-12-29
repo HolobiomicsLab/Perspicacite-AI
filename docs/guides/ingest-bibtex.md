@@ -53,6 +53,8 @@ For each entry in the `.bib` file, the pipeline runs:
    - OA PDF via Unpaywall
    - Publisher PDF via publisher-specific API (ACS, Springer, Wiley, Elsevier)
    - Institutional-access PDF if browser cookies are configured
+   - The page of the article in Google Chrome with your cookies, when you allow it (see
+     [publishers that refuse programs](institutional-pdf-access.md#publishers-that-refuse-programs))
    - Abstract only (from Crossref / OpenAlex metadata)
 4. **Cache PDF** — write the PDF bytes to `data/papers/<doi>.pdf` and a `.meta.json`
    sidecar (when `pdf_download.cache_pdfs: true`, the default).

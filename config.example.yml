@@ -397,6 +397,13 @@ pdf_download:
   cookies_path: ""
   cookie_domains: []
 
+  # Some publishers refuse programs even with these cookies. Perspicacité can
+  # then open the page of the article in Google Chrome and read the text there:
+  # at most this many pages a day for each publisher, one at a time. 0 opens
+  # none. Keep it low: mass downloading can cost your institution its access.
+  # See docs/guides/institutional-pdf-access.md.
+  browser_pages_per_day: 0
+
 # =============================================================================
 # MCP Server Configuration
 # =============================================================================

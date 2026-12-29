@@ -211,6 +211,7 @@ async def enrich_papers_with_pdf(
     springer_api_key: str | None = None,
     cookies_path: str | None = None,
     cookie_domains: list[str] | None = None,
+    browser_pages_per_day: int = 0,
     pdf_cache_dir: str | None = None,
     enable_landing_capture: bool = False,
     abstract_only: bool = False,
@@ -285,6 +286,7 @@ async def enrich_papers_with_pdf(
                 springer_api_key=springer_api_key,
                 cookies_path=cookies_path,
                 cookie_domains=cookie_domains,
+                browser_pages_per_day=browser_pages_per_day,
                 pdf_cache_dir=pdf_cache_dir,
                 enable_landing_capture=enable_landing_capture,
             )
@@ -362,7 +364,9 @@ async def create_kb_from_bibtex(
     await session_store.save_kb_metadata(kb)
 
     # BibTeX ingest has always used the PDF cache, without landing capture.
-    pdf_kwargs = download_kwargs(config, include_pdf_cache=True)
+    pdf_kwargs = download_kwargs(
+        config, include_pdf_cache=True, include_publisher_pages=True
+    )
     pdf_parser = PDFParser()
     from perspicacite.pipeline.download.cookies import build_authenticated_client
     async with build_authenticated_client(cookies_path=pdf_kwargs["cookies_path"]) as http_client:
@@ -473,7 +477,9 @@ async def add_bibtex_to_existing_kb(
 
     # Download PDFs
     # BibTeX ingest has always used the PDF cache, without landing capture.
-    pdf_kwargs = download_kwargs(config, include_pdf_cache=True)
+    pdf_kwargs = download_kwargs(
+        config, include_pdf_cache=True, include_publisher_pages=True
+    )
     pdf_parser = PDFParser()
     from perspicacite.pipeline.download.cookies import build_authenticated_client
     async with build_authenticated_client(cookies_path=pdf_kwargs["cookies_path"]) as http_client:

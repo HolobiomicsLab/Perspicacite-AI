@@ -103,6 +103,14 @@ async def test_the_browser_of_the_settings_replaces_chrome(playwright, monkeypat
     assert chromium.is_closed
 
 
+async def test_pages_opened_with_cookies_stay_in_the_installed_browser(playwright, monkeypatch):
+    chromium = playwright()
+    monkeypatch.setenv("PERSPICACITE_BROWSER_ENDPOINT", ADDRESS)
+    async with open_browser(installed_only=True):
+        pass
+    assert chromium.asked == [("chrome", True)]
+
+
 async def test_a_browser_of_the_settings_that_is_down_is_an_error(playwright, monkeypatch):
     """Chrome does not step in unseen, and the token of the address stays out of the message."""
     chromium = playwright(is_reachable=False)

@@ -152,6 +152,10 @@ echo "PERSPICACITE_BROWSER_ENDPOINT=ws://127.0.0.1:9222/?token=$TOKEN" >> .env
 
 The server reads `.env` at start-up, so restart it. To go back to Google Chrome, remove the line.
 
+The pages of articles that are
+[opened with your cookies](../guides/institutional-pdf-access.md#publishers-that-refuse-programs)
+never go to that browser: they stay in the one installed on the computer.
+
 DuckDuckGo refuses the browsers that it takes for robots. The general web search is then an error,
 not zero results. It answered Google Chrome, Playwright's Chromium and blood-browser on 29 December
 2026.

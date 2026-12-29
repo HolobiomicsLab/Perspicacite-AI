@@ -28,11 +28,15 @@ class _Element:
 
 
 class _Page(_Element):
-    def __init__(self, html, status):
+    def __init__(self, html, status, visited):
         super().__init__(BeautifulSoup(html, "lxml"))
         self._status = status
+        self._visited = visited
+        self.url = "about:blank"
 
     async def goto(self, url, **_):
+        self.url = url
+        self._visited.append(url)
         return SimpleNamespace(status=self._status, ok=200 <= self._status < 300)
 
     async def content(self):
@@ -40,12 +44,27 @@ class _Page(_Element):
 
 
 def browser_showing(html, status=200):
-    """Stand in for ``open_browser``: whatever the address, the page is ``html``."""
-    context = SimpleNamespace(new_page=AsyncMock(return_value=_Page(html, status)))
-    browser = SimpleNamespace(new_context=AsyncMock(return_value=context))
+    """Stand in for ``open_browser``: whatever the address, the page is ``html``.
+
+    It keeps what it was given: ``visited`` (addresses), ``cookies``, ``user_agents``, and
+    ``installed_only``, one entry for each time it was opened.
+    """
+    visited, cookies, user_agents, installed = [], [], [], []
+
+    async def new_context(*, user_agent=None, **_):
+        user_agents.append(user_agent)
+        return SimpleNamespace(
+            new_page=AsyncMock(side_effect=lambda: _Page(html, status, visited)),
+            add_cookies=AsyncMock(side_effect=cookies.extend),
+        )
 
     @contextlib.asynccontextmanager
-    async def open_browser(*, headless=True):
-        yield browser
+    async def open_browser(*, headless=True, installed_only=False):
+        installed.append(installed_only)
+        yield SimpleNamespace(new_context=new_context, version="159.0.8154.113")
 
+    open_browser.visited = visited
+    open_browser.cookies = cookies
+    open_browser.user_agents = user_agents
+    open_browser.installed_only = installed
     return open_browser

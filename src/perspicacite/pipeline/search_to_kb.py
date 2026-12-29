@@ -540,7 +540,10 @@ async def ingest_dois_into_kb(
 
     # This path has always enabled public landing-page capture and the PDF cache.
     pdf_kwargs: dict[str, Any] = download_kwargs(
-        app_state.config, include_landing_capture=True, include_pdf_cache=True
+        app_state.config,
+        include_landing_capture=True,
+        include_pdf_cache=True,
+        include_publisher_pages=True,
     )
     cookies_path: str | None = pdf_kwargs["cookies_path"]
 

@@ -189,6 +189,23 @@ async def test_screen_papers_lookup_is_metadata_only_with_credentials(monkeypatc
 
 
 @pytest.mark.asyncio
+async def test_only_a_reader_opens_publisher_pages(monkeypatch, recorder):
+    """Each page counts against a daily allowance: looking up a title must not use it."""
+    monkeypatch.setattr(mcp_server, "mcp_state", _mcp_state(_config(browser_pages_per_day=7)))
+    monkeypatch.setattr(
+        "perspicacite.pipeline.download.unified._load_cached_references", lambda doi: []
+    )
+
+    await _unwrap(mcp_server.get_paper_content)("10.1234/x")
+    await _unwrap(mcp_server.get_paper_references)("10.1234/x")
+    await _unwrap(mcp_server.screen_papers)(["10.1234/x"], query="q")
+    await mcp_server._resolve_push_input({"doi": "10.1234/x"}, http_client=object())
+
+    pages = [kw.get("browser_pages_per_day", 0) for kw in recorder.retrieve_kwargs]
+    assert pages == [7, 0, 0, 0]
+
+
+@pytest.mark.asyncio
 async def test_resolve_push_input_doi_route_carries_contact_email(monkeypatch, recorder):
     cfg = Config()
     cfg.keys.contact_email = "contact@lab.org"

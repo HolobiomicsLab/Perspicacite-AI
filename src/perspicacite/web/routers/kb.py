@@ -421,10 +421,14 @@ def _pdf_kwargs() -> dict:
     Credentials from the registry, plus public landing-page capture and the
     PDF cache, which these routes have always enabled: without the cache a
     downloaded PDF is parsed and discarded, leaving nothing on disk for
-    Zotero push or export-kb to attach.
+    Zotero push or export-kb to attach. They also open publishers' pages in
+    Chrome when ``pdf_download.browser_pages_per_day`` allows it.
     """
     return download_kwargs(
-        app_state.config, include_landing_capture=True, include_pdf_cache=True
+        app_state.config,
+        include_landing_capture=True,
+        include_pdf_cache=True,
+        include_publisher_pages=True,
     )
 
 

@@ -1,4 +1,4 @@
-"""The browser behind the web search, Google Scholar and the title -> DOI lookup.
+"""The browser behind the web search, Google Scholar, the title -> DOI lookup and article pages.
 
 ``keys.browser_endpoint`` names a browser that already runs, reached over the
 Chrome DevTools Protocol. Without it, Google Chrome is started, or Playwright's
@@ -29,11 +29,15 @@ class BrowserUnavailableError(RuntimeError):
 
 
 @contextlib.asynccontextmanager
-async def open_browser(*, headless: bool = True) -> AsyncIterator[Any]:
+async def open_browser(
+    *, headless: bool = True, installed_only: bool = False
+) -> AsyncIterator[Any]:
     """Give a Playwright browser for the length of the block, then close it.
 
     Args:
         headless: False shows the window, when the browser is started here.
+        installed_only: True ignores ``keys.browser_endpoint``. For a page opened with the
+            reader's cookies, which must not go to another program.
 
     Raises:
         BrowserUnavailableError: Playwright or the browser is missing, or the
@@ -48,7 +52,7 @@ async def open_browser(*, headless: bool = True) -> AsyncIterator[Any]:
         ) from None
 
     async with async_playwright() as playwright:
-        endpoint = get_credential("browser_endpoint")
+        endpoint = None if installed_only else get_credential("browser_endpoint")
         if endpoint:
             browser = await _connect(playwright.chromium, endpoint)
         else:

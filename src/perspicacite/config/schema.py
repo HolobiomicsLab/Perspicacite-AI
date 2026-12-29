@@ -1227,6 +1227,16 @@ class PDFDownloadConfig(BaseModel):
             "third-party hosts in the redirect chain)."
         ),
     )
+    browser_pages_per_day: int = Field(
+        default=0,
+        ge=0,
+        description=(
+            "Article pages that may be opened each day, for each publisher, in the "
+            "installed Google Chrome with the cookies of cookies_path, when no other route "
+            "gave the full text. 0 never opens one. Keep it low: publishers forbid mass "
+            "downloading and can close the access of an institution."
+        ),
+    )
     cookie_probe_urls: dict[str, str] = Field(
         default_factory=dict,
         description=(

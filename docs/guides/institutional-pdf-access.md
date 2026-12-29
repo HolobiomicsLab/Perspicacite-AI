@@ -99,6 +99,48 @@ curl -sN "http://127.0.0.1:8000/api/jobs/<job_id>/events"
 
 ---
 
+## Publishers that refuse programs
+
+Several publishers refuse the request of a program, even with your cookies: ScienceDirect,
+Science, ACS, Wiley and RSC did on 29 December 2026. Perspicacité can open the page of the
+article in Google Chrome instead, with the same cookies, and read the text there. This is off
+until you allow a number of pages:
+
+```yaml
+pdf_download:
+  browser_pages_per_day: 20   # for each publisher in cookie_domains; 0 opens none
+```
+
+It needs Google Chrome and the `browser` extra (`uv sync --extra browser`) on the computer that
+runs Perspicacité.
+
+Publishers forbid mass downloading and can close the access of a whole institution. So keep the
+number close to what a person reads in a day, and check what the licence of your institution
+allows. Perspicacité also:
+
+- opens a page only when no other route gave the full text, for a paper that you import into a
+  knowledge base or ask to read. The agentic mode, the import from Zotero and the lookups of
+  metadata open none;
+- opens one page at a time, 20 seconds apart;
+- does not try to pass a check against robots. A publisher that refuses is left alone for a day,
+  or until you export new cookies.
+
+What you get is the text of the page, without its images and without a PDF. The result says
+`content_source: publisher_page`. When there is no text, `attempts` says why: `no_cookies`,
+`daily_limit`, `refused_recently`, or `miss` when the page does not hold the article.
+
+How long it works after an export depends on the publisher:
+
+| Publisher | What it asks for |
+|---|---|
+| ScienceDirect, Science | Your session only. |
+| ACS, Wiley, RSC | Your session, and the pass of a check against robots that your browser received on your last visit. The pass lasts 15 to 45 minutes, so open the site, export the cookies and import your papers at once. |
+
+The cookies of a library proxy (`proxy.lib.example.edu`) do not open these pages, because
+Perspicacité goes to the site of the publisher itself.
+
+---
+
 ## Checking cookie freshness
 
 Session cookies expire. Run `check-cookies` to see which domains are still valid:

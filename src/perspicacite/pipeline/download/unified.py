@@ -5,8 +5,9 @@ Priority flow:
   2. ALTERNATIVE   -- User-configured endpoint (if set)
   3. STRUCTURED    -- PMC JATS XML, then arXiv HTML (sections + references)
   4. PDF TEXT      -- Publisher OA, arXiv PDF, Unpaywall, publisher APIs
-  5. ABSTRACT      -- From discovery metadata
-  6. DISCARD       -- No content available
+  5. WEB PAGE      -- Public page; then the publisher's page in Chrome (if allowed)
+  6. ABSTRACT      -- From discovery metadata
+  7. DISCARD       -- No content available
 """
 
 from __future__ import annotations
@@ -54,6 +55,7 @@ from .pmc import (
     find_europepmc_record,
     get_fulltext_from_pmc,
 )
+from .publisher_page import ROUTE_PUBLISHER_PAGE, read_publisher_page
 from .publisher_routing import is_elsevier_paper, is_wiley_paper
 from .rate_limit import RateLimited, host_key_for_url, polite_get
 from .route_failures import (
@@ -95,6 +97,8 @@ STATUS_SKIP = "skip"
 STATUS_ERROR = "error"
 STATUS_RATE_LIMITED = "rate_limited"
 STATUS_BLOCKED = "blocked"
+# Statuses of a publisher's page that was opened and did not give the article.
+PAGE_ANSWERS = (STATUS_MISS, STATUS_ERROR)
 # ``reason`` of a skip: the host served a bot wall earlier in this call.
 REASON_HOST_WALLED = "host_walled"
 # ``reason`` of a skip: the route failed on an earlier call, not long ago.
@@ -560,6 +564,7 @@ async def retrieve_paper_content(
     springer_api_key: str | None = None,
     cookies_path: str | None = None,
     cookie_domains: list[str] | None = None,
+    browser_pages_per_day: int = 0,
     pdf_cache_dir: str | None = None,
     abstract_only: bool = False,
     enable_landing_capture: bool = False,
@@ -587,6 +592,9 @@ async def retrieve_paper_content(
         aaas_api_key: AAAS API key.
         rsc_api_key: RSC API key.
         springer_api_key: Springer API key.
+        browser_pages_per_day: Pages that Chrome may open each day, for each
+            publisher in cookie_domains, with the cookies of cookies_path,
+            when no other route gave the full text. 0 opens none.
         enable_landing_capture: Try public HTML full text after PDF sources.
             Configured cookies remain available on the supplied client.
         use_failure_cache: Skip a route that failed for this DOI on a recent
@@ -861,6 +869,37 @@ async def retrieve_paper_content(
                 )
                 return _finalize(pc, attempts, throttled_hosts)
             failures.record_attempts(ROUTE_LANDING, attempts[capture_start:])
+
+        # The publisher's page comes last: each one counts against a daily allowance.
+        if (
+            browser_pages_per_day > 0
+            and cookies_path
+            and not failures.should_skip(ROUTE_PUBLISHER_PAGE)
+        ):
+            page_start = len(attempts)
+            page_text = await read_publisher_page(
+                clean,
+                client=client,
+                cookies_path=cookies_path,
+                cookie_domains=cookie_domains,
+                pages_per_day=browser_pages_per_day,
+                attempts=attempts,
+            )
+            if page_text:
+                pc = PaperContent(
+                    success=True,
+                    doi=clean,
+                    content_type=CONTENT_TYPE_FULL_TEXT,
+                    full_text=page_text,
+                    abstract=disc.abstract,
+                    content_source=ROUTE_PUBLISHER_PAGE,
+                    metadata=_metadata_from_discovery(disc, clean),
+                )
+                return _finalize(pc, attempts, throttled_hosts)
+            # A skip or a wall says nothing of this paper: only an answer about it is remembered.
+            answers = [a for a in attempts[page_start:] if a["status"] in PAGE_ANSWERS]
+            if answers:
+                failures.record_attempts(ROUTE_PUBLISHER_PAGE, answers)
 
         # ── STEP 4: ABSTRACT ONLY ───────────────────────────────────────
         abstract_source = "openalex" if disc.title else "unknown"

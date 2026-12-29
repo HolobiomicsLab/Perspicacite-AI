@@ -316,6 +316,15 @@ def test_download_kwargs_adds_no_behaviour_by_default():
     assert cred.download_kwargs(cfg, include_pdf_cache=True)["pdf_cache_dir"] == "data/pdfs"
 
 
+def test_download_kwargs_open_pages_only_for_a_caller_that_asks():
+    cfg = Config(pdf_download={"browser_pages_per_day": 20})
+    assert "browser_pages_per_day" not in cred.download_kwargs(cfg)
+    asked = cred.download_kwargs(cfg, include_publisher_pages=True)
+    assert asked["browser_pages_per_day"] == 20
+    unset = cred.download_kwargs(Config(), include_publisher_pages=True)
+    assert unset["browser_pages_per_day"] == 0
+
+
 def test_apply_exported_env_sets_only_config_held_keys(monkeypatch):
     cfg = Config(
         keys={"anthropic": "test-anthropic", "openai": "test-openai-config", "ncbi": "test-ncbi"},
