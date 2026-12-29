@@ -152,8 +152,9 @@ echo "PERSPICACITE_BROWSER_ENDPOINT=ws://127.0.0.1:9222/?token=$TOKEN" >> .env
 
 The server reads `.env` at start-up, so restart it. To go back to Google Chrome, remove the line.
 
-DuckDuckGo refuses the browsers that it takes for robots. It answered Google Chrome, Playwright's
-Chromium and blood-browser on 29 December 2026.
+DuckDuckGo refuses the browsers that it takes for robots. The general web search is then an error,
+not zero results. It answered Google Chrome, Playwright's Chromium and blood-browser on 29 December
+2026.
 
 ## How searches fan out
 

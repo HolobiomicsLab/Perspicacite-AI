@@ -21,6 +21,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The general web search said that there were no results when DuckDuckGo had refused it. It is now
+  an error. DuckDuckGo refused the light Chromium that was used until now; it answers Google Chrome
+  and the full Chromium that replaces it.
+- A refusal of Google Scholar without a CAPTCHA, such as HTTP 403, was given as an empty answer. It
+  is now a warning.
 - The `perspicacite-mcp` skill told agents to leave the words of the question out (`use_hybrid=False`)
   in the knowledge bases made with a large embedding model. Since 2.3.0 this loses what the search by
   words brings: the right paper first for 71 % of 216 questions instead of 91 %. The skill now says to

@@ -221,7 +221,7 @@ async def _render_and_extract_cards(
     """Open ``url`` in a browser and return the raw cards of the page.
 
     See ``_read_cards`` for the keys. Raises ``ScholarError`` when there is no
-    browser or on any error.
+    browser, when Scholar refuses the page, or on any error.
 
     This function is the **single Playwright seam** — tests replace it
     with a sync or async mock that returns pre-built card lists.
@@ -230,7 +230,7 @@ async def _render_and_extract_cards(
         async with open_browser(headless=headless) as browser:
             ctx = await browser.new_context(user_agent=user_agent)
             page = await ctx.new_page()
-            await page.goto(url, wait_until="domcontentloaded", timeout=30_000)
+            response = await page.goto(url, wait_until="domcontentloaded", timeout=30_000)
 
             # Polite delay *after* the page loads
             await asyncio.sleep(delay)
@@ -241,7 +241,10 @@ async def _render_and_extract_cards(
                 logger.warning("google_scholar_captcha_detected", url=url[:100])
                 return _CAPTCHA_SENTINEL
 
-            return await _read_cards(page)
+            cards = await _read_cards(page)
+            if not cards and response and not response.ok:
+                raise ScholarError(f"Google Scholar refused the search (HTTP {response.status})")
+            return cards
     except Exception as exc:
         logger.warning("google_scholar_render_failed", error=str(exc), url=url[:100])
         reason = str(exc).strip().splitlines()[0] if str(exc).strip() else type(exc).__name__

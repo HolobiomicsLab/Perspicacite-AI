@@ -7,6 +7,7 @@ from __future__ import annotations
 from unittest.mock import patch
 
 import pytest
+from browser_harness import browser_showing
 
 from perspicacite.search.google_scholar_playwright import (
     GoogleScholarPlaywrightProvider,
@@ -393,3 +394,13 @@ async def test_scholar_says_why_it_gave_nothing(monkeypatch):
     chain = GoogleScholarChainProvider([GoogleScholarPlaywrightProvider(delay_seconds=0.0)])
     assert await chain.search("spectra") == []
     assert "playwright install chromium" in chain.last_warning["error"]
+
+
+async def test_a_refusal_without_a_captcha_is_not_an_empty_answer(monkeypatch):
+    from perspicacite.search import google_scholar_playwright as mod
+
+    page = "<p>We're sorry, but your computer may be sending automated queries.</p>"
+    monkeypatch.setattr(mod, "open_browser", browser_showing(page, status=403))
+    provider = GoogleScholarPlaywrightProvider(delay_seconds=0.0)
+    assert await provider.search("spectra") == []
+    assert "HTTP 403" in provider.last_warning["error"]

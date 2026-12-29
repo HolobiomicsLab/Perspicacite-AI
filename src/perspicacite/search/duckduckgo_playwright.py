@@ -31,10 +31,11 @@ from perspicacite.logging import get_logger
 logger = get_logger("perspicacite.search.duckduckgo_playwright")
 
 _DDG_HTML_BASE = "https://html.duckduckgo.com/html/"
+_NOTHING_FOUND = ".no-results"  # the notice of an answer without results
 
-# Sentinel returned on detected bot-challenge pages (DuckDuckGo's
-# anti-abuse interstitial). Lets the caller distinguish "blocked" from
-# "no hits".
+# Sentinel returned when DuckDuckGo did not answer the search: its puzzle
+# against robots, a refusal, or a page that we do not know. Lets the caller
+# distinguish "blocked" from "no hits".
 _BOT_CHALLENGE_SENTINEL: list[dict[str, str]] = []
 
 
@@ -121,8 +122,9 @@ async def _render_and_extract_results(
 
     Each dict has keys: ``title``, ``url``, ``snippet``. Raises
     ``WebSearchError`` when there is no browser or on any error. Returns
-    ``_BOT_CHALLENGE_SENTINEL`` when DuckDuckGo serves its anti-abuse
-    interstitial.
+    ``_BOT_CHALLENGE_SENTINEL`` when the page holds neither results nor the
+    notice that there are none. DuckDuckGo refuses in several ways, whose
+    words change, so an empty answer counts only when the page says it.
 
     Single Playwright seam — tests mock this function to bypass the
     browser entirely.
@@ -131,17 +133,15 @@ async def _render_and_extract_results(
         async with open_browser(headless=headless) as browser:
             ctx = await browser.new_context(user_agent=user_agent)
             page = await ctx.new_page()
-            await page.goto(url, wait_until="domcontentloaded", timeout=30_000)
+            response = await page.goto(url, wait_until="domcontentloaded", timeout=30_000)
             await asyncio.sleep(delay)
 
-            # Bot-challenge detection. DuckDuckGo HTML rarely shows
-            # this but it can on aggressive use; treat as a soft
-            # failure (return sentinel; caller decides).
-            html = await page.content()
-            if "anomaly detected" in html.lower() or "DuckDuckGo robot challenge" in html:
-                logger.warning("duckduckgo_bot_challenge", url=url[:100])
-                return _BOT_CHALLENGE_SENTINEL
-            return await _read_results(page)
+            results = await _read_results(page)
+            if results or await page.query_selector(_NOTHING_FOUND):
+                return results
+            status = response.status if response else None
+            logger.warning("duckduckgo_bot_challenge", status=status, url=url[:100])
+            return _BOT_CHALLENGE_SENTINEL
     except BrowserUnavailableError as exc:
         raise WebSearchError(str(exc)) from exc
     except Exception as exc:
@@ -217,7 +217,10 @@ class DuckDuckGoPlaywrightProvider:
             self.problem = str(exc)
             return []
         if results is _BOT_CHALLENGE_SENTINEL:
-            self.problem = "DuckDuckGo refused the search and asked for a human"
+            self.problem = (
+                "DuckDuckGo gave neither results nor the notice that there are none. "
+                "It takes us for a robot, or its page has changed"
+            )
             return []
         # Cap to max_results
         sliced = results[:max_results]
