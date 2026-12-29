@@ -22,7 +22,7 @@ The Perspicacité MCP server registers **59 tools**, 5 resources and 6 prompts. 
 
 ### `general_web_search`
 
-General-web search via DuckDuckGo HTML interface + headless Chromium.
+General-web search via the HTML interface of DuckDuckGo, in a browser.
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|

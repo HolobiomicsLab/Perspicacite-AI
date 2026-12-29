@@ -46,11 +46,12 @@ def test_no_shared_field_is_dropped():
     """Every config field the download pipeline accepts must be forwarded.
 
     Guards the whole class of bug rather than the known instances: add a
-    credential to both sides and forget the builder, and this fails.
+    credential to both sides and forget the builder, and this fails. The
+    pages opened in Chrome are a behaviour, forwarded only when asked for.
     """
     accepted = set(inspect.signature(retrieve_paper_content).parameters)
     shared = accepted & set(PDFDownloadConfig.model_fields)
-    passed = set(download_kwargs(_config()))
+    passed = set(download_kwargs(_config(), include_publisher_pages=True))
     missing = shared - passed
     assert not missing, f"builder drops {sorted(missing)}"
 

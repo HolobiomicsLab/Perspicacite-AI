@@ -540,7 +540,10 @@ async def ingest_dois_into_kb(
 
     # This path has always enabled public landing-page capture and the PDF cache.
     pdf_kwargs: dict[str, Any] = download_kwargs(
-        app_state.config, include_landing_capture=True, include_pdf_cache=True
+        app_state.config,
+        include_landing_capture=True,
+        include_pdf_cache=True,
+        include_publisher_pages=True,
     )
     cookies_path: str | None = pdf_kwargs["cookies_path"]
 
@@ -713,8 +716,8 @@ async def search_filter_and_ingest(
     before filtering, so providers that don't return DOIs (Google
     Scholar in particular) can still feed a KB. It costs network
     round-trips, so it is bounded by ``resolve_doi_budget`` and off by
-    default; ``resolve_doi_browser`` additionally enables the headless
-    Chromium tier. Outcome counts land in ``report.doi_backfill``.
+    default; ``resolve_doi_browser`` additionally enables the browser
+    tier. Outcome counts land in ``report.doi_backfill``.
     """
     flt = flt or SearchFilter()
     report = IngestReport(query=query, kb_name=kb_name)

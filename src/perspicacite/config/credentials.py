@@ -119,6 +119,14 @@ CREDENTIALS: tuple[CredentialSpec, ...] = (
         description="OpenRouter key: LLM provider and Google Scholar CAPTCHA fallback.",
     ),
     CredentialSpec(
+        name="browser_endpoint",
+        env=("PERSPICACITE_BROWSER_ENDPOINT",),
+        kind="token",
+        description=(
+            "Address, with its token, of a running browser to use instead of Google Chrome."
+        ),
+    ),
+    CredentialSpec(
         name="ads",
         env=("ADS_API_KEY",),
         legacy_paths=("search.ads_api_key",),
@@ -566,6 +574,7 @@ def download_kwargs(
     *,
     include_landing_capture: bool = False,
     include_pdf_cache: bool = False,
+    include_publisher_pages: bool = False,
 ) -> dict[str, Any]:
     """Keyword args for ``retrieve_paper_content`` built from config and registry.
 
@@ -574,8 +583,9 @@ def download_kwargs(
     same names. Credentials resolve through the registry; non-secret
     settings come from ``pdf_download``.
 
-    By default the result adds no behaviour: landing-page capture and the PDF
-    cache are opt-in, so each caller keeps what it did before the registry.
+    By default the result adds no behaviour: landing-page capture, the PDF
+    cache and the pages opened in Chrome are opt-in, so each caller keeps what
+    it did before the registry.
 
     Args:
         config: A ``Config``; ``None`` uses the active config.
@@ -583,6 +593,9 @@ def download_kwargs(
             full-text HTML capture).
         include_pdf_cache: Add ``pdf_cache_dir`` when
             ``pdf_download.cache_pdfs`` is true and a cache dir is set.
+        include_publisher_pages: Add ``browser_pages_per_day``. Only for a
+            paper whose text someone asked for: each page counts against a
+            daily allowance.
 
     Returns:
         ``unpaywall_email``, ``alternative_endpoint``, ``wiley_tdm_token``,
@@ -601,6 +614,9 @@ def download_kwargs(
     kwargs["cookie_domains"] = (
         [d for d in domains if isinstance(d, str)] if isinstance(domains, list | tuple) else []
     )
+    if include_publisher_pages:
+        pages = _get_path(pdf, "browser_pages_per_day")
+        kwargs["browser_pages_per_day"] = pages if isinstance(pages, int) else 0
     if include_landing_capture:
         # Public full-text HTML (PMC, BMC, MDPI, repositories) needs no cookies.
         kwargs["enable_landing_capture"] = True

@@ -61,7 +61,7 @@ A database that answers HTTP 429 is not asked again for five minutes (longer if 
 | `arxiv` | SciLEx | none | arXiv asks for a 3 s gap between requests, so only the most recent years that fit the collection deadline are queried, one query per year (about 9 years at the default 36 s deadline). |
 | `semantic_scholar` | SciLEx | `keys.semantic_scholar` (optional) | Without a key, the public tier throttles almost immediately. With a key, requests start 1 s apart and the pacing adapts: each 429 doubles the gap (up to 16 s, or the server's `Retry-After`) and the request is retried while the collection deadline allows; successes shorten the gap again. A contended key makes searches slower, not empty. When the last retry is refused too, the database is paused for five minutes. The whole year span is sent as one ranged query (`year=2001-2026`). Do not share a key between two running servers: they share its rate limit. |
 | `openalex` | Direct | `keys.openalex` (optional), sent as `api_key=`; `keys.contact_email` is sent as `mailto=`. | Credit-based since 2026: the free tier is 1,000 credits ($0.10) a day and a search costs 10, so about 100 searches a day, reset at 00:00 UTC. KB builds, DOI discovery and citation snowballing call OpenAlex too and draw on the same budget. The whole year span is sent as one ranged query. |
-| `google_scholar` | SerpApi, else headless Chromium | `keys.serpapi` (SerpApi has a small free tier and paid plans); `keys.openrouter` for the CAPTCHA fallback | Needs `google_scholar.enabled: true` and `google_scholar` in `search.enabled_providers`. Without SerpApi, Google answers headless browsing with a CAPTCHA; with `google_scholar.openrouter_fallback_enabled: true` and an OpenRouter key (`OPENROUTER_API_KEY` alone is enough), an OpenRouter web search answers instead. Perspicacité never solves or bypasses a CAPTCHA. |
+| `google_scholar` | SerpApi, else a [browser](#browser) | `keys.serpapi` (SerpApi has a small free tier and paid plans); `keys.openrouter` for the CAPTCHA fallback | Needs `google_scholar.enabled: true` and `google_scholar` in `search.enabled_providers`. Without SerpApi, Google answers a headless browser with a CAPTCHA; with `google_scholar.openrouter_fallback_enabled: true` and an OpenRouter key (`OPENROUTER_API_KEY` alone is enough), an OpenRouter web search answers instead. Perspicacité never solves or bypasses a CAPTCHA. |
 | `valency` | Valency MCP server (`semantic_search_papers`, streamable HTTP) | `keys.valency` / `VALENCY_API_KEY` (bearer token from valency.io) | Asked first by default whenever a token is set (list `"-valency"` in `search.enabled_providers` to turn it off). Free tier: 100 calls a day, 1,000 a week for a verified account. Semantic search over PubMed, arXiv, bioRxiv, medRxiv, ChemRxiv and other preprint servers; results carry DOI, abstract, authors and date; an arXiv paper gets the DOI that arXiv registers. **Each query is sent to Valency Systems, Inc. (United States), which logs the queries of free accounts.** Its [terms](https://www.valency.io/legal/terms/) limit a free account to personal, non-commercial research and forbid giving third parties access through your token: do not set one on a server that you open to others. Quota or auth refusals come back as a `valency_quota_exhausted` / `valency_auth_failed` warning. |
 | `ads` | NASA ADS | `keys.ads` (free token) | Skipped without a token. |
 | `core` | CORE | `keys.core` (optional) | Works without a key at a lower rate limit. |
@@ -95,8 +95,9 @@ wins. A unit test (`tests/unit/test_credentials_docs_drift.py`) keeps this table
 | `keys.semantic_scholar` | `SEMANTIC_SCHOLAR_API_KEY`, `SCILEX_SEMANTIC_SCHOLAR_API_KEY` | `pdf_download.semantic_scholar_api_key` | Semantic Scholar search and citation fallback above the public throttle. |
 | `keys.openalex` | `OPENALEX_API_KEY`, `SCILEX_OPENALEX_API_KEY` | — | OpenAlex key, sent as `api_key=` on SciLEx and direct OpenAlex calls; prepaid credits beyond the free daily budget. |
 | `keys.valency` | `VALENCY_API_KEY` | — | Bearer token for the Valency MCP server (`https://mcp.valency.io/`). |
-| `keys.serpapi` | `SERPAPI_API_KEY`, `SERPAPI_KEY` | `google_scholar.serpapi_api_key` | Google Scholar through SerpApi instead of headless Chromium. SerpApi has a small free tier and paid plans. |
+| `keys.serpapi` | `SERPAPI_API_KEY`, `SERPAPI_KEY` | `google_scholar.serpapi_api_key` | Google Scholar through SerpApi instead of a browser. SerpApi has a small free tier and paid plans. |
 | `keys.openrouter` | `OPENROUTER_API_KEY`, `OR_API_KEY` | `google_scholar.openrouter_api_key` | OpenRouter LLM provider, free-tier rotation and the Google Scholar CAPTCHA fallback. Exported to the environment when set only in config. |
+| `keys.browser_endpoint` | `PERSPICACITE_BROWSER_ENDPOINT` | — | Address, with its token, of a running browser to use instead of Google Chrome for the general web search and Google Scholar. See [Browser](#browser). |
 | `keys.ads` | `ADS_API_KEY` | `search.ads_api_key` | NASA ADS provider (free token; skipped without it). |
 | `keys.core` | `CORE_API_KEY` | `search.core_api_key` | CORE provider at a higher rate limit (optional). |
 | `keys.springer` | `SPRINGER_API_KEY`, `SCILEX_SPRINGER_API_KEY` | `pdf_download.springer_api_key` | Springer Nature full text and the SciLEx Springer collector. |
@@ -123,6 +124,41 @@ is set, it is sent as `api_key=`, both by SciLEx searches and by the direct Open
 the download pipeline, citation snowballing and the agentic fallback search. The contact
 e-mail (`keys.contact_email`) travels separately as `mailto=`. Logged URLs are redacted, so
 neither value appears in the server log.
+
+## Browser
+
+The general web search (`general_web_search`), Google Scholar without SerpApi and the last tier of
+the title → DOI lookup read their pages in a browser. They need the `browser` extra
+(`uv sync --extra browser`) and use the first of these:
+
+1. the browser of `keys.browser_endpoint`, when it is set;
+2. Google Chrome, when it is installed, in a session of its own, without your profile;
+3. Playwright's Chromium, which `uv run playwright install chromium` downloads.
+
+`keys.browser_endpoint` is the address of a browser that already runs and speaks the Chrome
+DevTools Protocol. When it does not answer, the search is an error: Chrome does not replace it.
+
+[blood-browser](https://github.com/context-dot-dev/blood-browser) is one, much lighter than Chrome.
+Its authors call it pre-alpha and say that nobody has audited its security, so give it a container
+without access to your files (version 0.1.12 was tested):
+
+```bash
+TOKEN=$(openssl rand -hex 16)
+docker run -d --name blood-browser --restart unless-stopped --init --read-only --tmpfs /tmp \
+  --cap-drop ALL --security-opt no-new-privileges --memory 1g -p 127.0.0.1:9222:9222 \
+  -e BLOOD_BROWSER_TOKEN="$TOKEN" ghcr.io/context-dot-dev/blood-browser:0.1.12
+echo "PERSPICACITE_BROWSER_ENDPOINT=ws://127.0.0.1:9222/?token=$TOKEN" >> .env
+```
+
+The server reads `.env` at start-up, so restart it. To go back to Google Chrome, remove the line.
+
+The pages of articles that are
+[opened with your cookies](../guides/institutional-pdf-access.md#publishers-that-refuse-programs)
+never go to that browser: they stay in the one installed on the computer.
+
+DuckDuckGo refuses the browsers that it takes for robots. The general web search is then an error,
+not zero results. It answered Google Chrome, Playwright's Chromium and blood-browser on 29 December
+2026.
 
 ## How searches fan out
 

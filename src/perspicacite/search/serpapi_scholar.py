@@ -1,6 +1,6 @@
 """Google Scholar search via SerpApi's google_scholar engine.
 
-Reliable, paid alternative to headless-Chromium scraping
+Reliable, paid alternative to reading Scholar in a browser
 (GoogleScholarPlaywrightProvider). SerpApi owns the proxies / CAPTCHA
 solving, so this returns structured JSON — including a clean citation
 count, which is the signal we want for relevance ranking.

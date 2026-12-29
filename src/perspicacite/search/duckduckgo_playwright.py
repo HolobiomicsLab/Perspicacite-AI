@@ -1,4 +1,4 @@
-"""General-web search provider via headless Chromium + DuckDuckGo.
+"""General-web search provider: DuckDuckGo in a browser (``perspicacite.browser``).
 
 Distinct from the academic providers (``GoogleScholarPlaywrightProvider``,
 ``SemanticScholarSearch``, etc.) — this one returns raw web results
@@ -22,20 +22,20 @@ exclude_domains=None)`` coroutine. Tests replace
 from __future__ import annotations
 
 import asyncio
-import contextlib
 from typing import Any, ClassVar
 from urllib.parse import parse_qs, quote, urlparse
 
+from perspicacite.browser import BrowserUnavailableError, open_browser
 from perspicacite.logging import get_logger
 
 logger = get_logger("perspicacite.search.duckduckgo_playwright")
 
 _DDG_HTML_BASE = "https://html.duckduckgo.com/html/"
-_INSTALL_BROWSER = "`uv sync --extra browser`, then `uv run playwright install chromium`"
+_NOTHING_FOUND = ".no-results"  # the notice of an answer without results
 
-# Sentinel returned on detected bot-challenge pages (DuckDuckGo's
-# anti-abuse interstitial). Lets the caller distinguish "blocked" from
-# "no hits".
+# Sentinel returned when DuckDuckGo did not answer the search: its puzzle
+# against robots, a refusal, or a page that we do not know. Lets the caller
+# distinguish "blocked" from "no hits".
 _BOT_CHALLENGE_SENTINEL: list[dict[str, str]] = []
 
 
@@ -87,6 +87,30 @@ def _unwrap_ddg_redirect(href: str) -> str:
     return href
 
 
+async def _read_results(page: Any) -> list[dict[str, str]]:
+    """Read the results of a DuckDuckGo page: ``title``, ``url`` and ``snippet`` of each."""
+    results: list[dict[str, str]] = []
+    # The HTML interface renders each result as
+    # <div class="result results_links results_links_deep web-result">
+    # with .result__a (title link) and .result__snippet inside.
+    for card_el in await page.query_selector_all("div.result"):
+        link_el = await card_el.query_selector("a.result__a")
+        if not link_el:
+            continue
+        title = (await link_el.inner_text()).strip()
+        raw_href = (await link_el.get_attribute("href")) or ""
+        href = _unwrap_ddg_redirect(raw_href)
+
+        snippet = ""
+        snip_el = await card_el.query_selector("a.result__snippet, div.result__snippet")
+        if snip_el:
+            snippet = (await snip_el.inner_text()).strip()
+
+        if title and href:
+            results.append({"title": title, "url": href, "snippet": snippet})
+    return results
+
+
 async def _render_and_extract_results(
     url: str,
     *,
@@ -94,74 +118,39 @@ async def _render_and_extract_results(
     headless: bool,
     user_agent: str,
 ) -> list[dict[str, str]]:
-    """Launch Chromium, navigate to ``url``, return list of result dicts.
+    """Open ``url`` in a browser and return the results of the page.
 
     Each dict has keys: ``title``, ``url``, ``snippet``. Raises
-    ``WebSearchError`` when Playwright isn't installed or on any error. Returns
-    ``_BOT_CHALLENGE_SENTINEL`` when DuckDuckGo serves its anti-abuse
-    interstitial.
+    ``WebSearchError`` when there is no browser or on any error. Returns
+    ``_BOT_CHALLENGE_SENTINEL`` when the page holds neither results nor the
+    notice that there are none. DuckDuckGo refuses in several ways, whose
+    words change, so an empty answer counts only when the page says it.
 
     Single Playwright seam — tests mock this function to bypass the
     browser entirely.
     """
     try:
-        from playwright.async_api import async_playwright  # type: ignore[import-not-found]
-    except ImportError:
-        logger.warning(
-            "duckduckgo_playwright_missing",
-            hint=_INSTALL_BROWSER,
-        )
-        raise WebSearchError(f"it needs a browser on the server. Run {_INSTALL_BROWSER}") from None
+        async with open_browser(headless=headless) as browser:
+            ctx = await browser.new_context(user_agent=user_agent)
+            page = await ctx.new_page()
+            response = await page.goto(url, wait_until="domcontentloaded", timeout=30_000)
+            await asyncio.sleep(delay)
 
-    try:
-        async with async_playwright() as pw:
-            browser = await pw.chromium.launch(headless=headless)
-            try:
-                ctx = await browser.new_context(user_agent=user_agent)
-                page = await ctx.new_page()
-                await page.goto(url, wait_until="domcontentloaded", timeout=30_000)
-                await asyncio.sleep(delay)
-
-                # Bot-challenge detection. DuckDuckGo HTML rarely shows
-                # this but it can on aggressive use; treat as a soft
-                # failure (return sentinel; caller decides).
-                html = await page.content()
-                if "anomaly detected" in html.lower() or "DuckDuckGo robot challenge" in html:
-                    logger.warning("duckduckgo_bot_challenge", url=url[:100])
-                    return _BOT_CHALLENGE_SENTINEL
-
-                results: list[dict[str, str]] = []
-                # The HTML interface renders each result as
-                # <div class="result results_links results_links_deep web-result">
-                # with .result__a (title link) and .result__snippet inside.
-                for card_el in await page.query_selector_all("div.result"):
-                    link_el = await card_el.query_selector("a.result__a")
-                    if not link_el:
-                        continue
-                    title = (await link_el.inner_text()).strip()
-                    raw_href = (await link_el.get_attribute("href")) or ""
-                    href = _unwrap_ddg_redirect(raw_href)
-
-                    snippet = ""
-                    snip_el = await card_el.query_selector("a.result__snippet, div.result__snippet")
-                    if snip_el:
-                        snippet = (await snip_el.inner_text()).strip()
-
-                    if title and href:
-                        results.append(
-                            {"title": title, "url": href, "snippet": snippet}
-                        )
+            results = await _read_results(page)
+            if results or await page.query_selector(_NOTHING_FOUND):
                 return results
-            finally:
-                with contextlib.suppress(Exception):
-                    await browser.close()
+            status = response.status if response else None
+            logger.warning("duckduckgo_bot_challenge", status=status, url=url[:100])
+            return _BOT_CHALLENGE_SENTINEL
+    except BrowserUnavailableError as exc:
+        raise WebSearchError(str(exc)) from exc
     except Exception as exc:
         logger.warning("duckduckgo_render_failed", error=str(exc), url=url[:100])
         raise WebSearchError(f"the page of results could not be read: {exc}") from exc
 
 
 class DuckDuckGoPlaywrightProvider:
-    """General-web search via DuckDuckGo HTML interface + headless Chromium.
+    """General-web search via the HTML interface of DuckDuckGo, in a browser.
 
     Unlike the academic providers, this one returns ``list[dict]`` with
     ``title`` / ``url`` / ``snippet`` keys — NOT ``Paper`` objects. The
@@ -228,7 +217,10 @@ class DuckDuckGoPlaywrightProvider:
             self.problem = str(exc)
             return []
         if results is _BOT_CHALLENGE_SENTINEL:
-            self.problem = "DuckDuckGo refused the search and asked for a human"
+            self.problem = (
+                "DuckDuckGo gave neither results nor the notice that there are none. "
+                "It takes us for a robot, or its page has changed"
+            )
             return []
         # Cap to max_results
         sliced = results[:max_results]

@@ -127,8 +127,8 @@ search:
     - dblp_sparql
 
 # Headless Google Scholar via Playwright + OpenRouter Exa fallback.
-# Requires `uv sync --extra browser` and `uv run playwright install
-# chromium` once. See README ("Google Scholar (optional)").
+# Requires `uv sync --extra browser`, and Google Chrome or `uv run
+# playwright install chromium` once. See README ("Google Scholar (optional)").
 google_scholar:
   enabled: true
   headless: true

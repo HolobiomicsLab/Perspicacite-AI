@@ -61,6 +61,7 @@ def test_registry_spec_table():
         "valency": ("VALENCY_API_KEY",),
         "serpapi": ("SERPAPI_API_KEY", "SERPAPI_KEY"),
         "openrouter": ("OPENROUTER_API_KEY", "OR_API_KEY"),
+        "browser_endpoint": ("PERSPICACITE_BROWSER_ENDPOINT",),
         "ads": ("ADS_API_KEY",),
         "core": ("CORE_API_KEY",),
         "springer": ("SPRINGER_API_KEY", "SCILEX_SPRINGER_API_KEY"),
@@ -313,6 +314,15 @@ def test_download_kwargs_adds_no_behaviour_by_default():
     assert "enable_landing_capture" not in kw
     assert "pdf_cache_dir" not in kw
     assert cred.download_kwargs(cfg, include_pdf_cache=True)["pdf_cache_dir"] == "data/pdfs"
+
+
+def test_download_kwargs_open_pages_only_for_a_caller_that_asks():
+    cfg = Config(pdf_download={"browser_pages_per_day": 20})
+    assert "browser_pages_per_day" not in cred.download_kwargs(cfg)
+    asked = cred.download_kwargs(cfg, include_publisher_pages=True)
+    assert asked["browser_pages_per_day"] == 20
+    unset = cred.download_kwargs(Config(), include_publisher_pages=True)
+    assert unset["browser_pages_per_day"] == 0
 
 
 def test_apply_exported_env_sets_only_config_held_keys(monkeypatch):

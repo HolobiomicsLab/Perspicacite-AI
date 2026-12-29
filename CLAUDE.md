@@ -102,8 +102,9 @@ The `AgenticOrchestrator` ([src/perspicacite/rag/agentic/orchestrator.py](src/pe
 2. **Alternative endpoint** — user-configured mirror (optional)
 3. **Structured full text** — PMC JATS XML → arXiv HTML → bioRxiv/medRxiv JATS XML (preserves sections + references; `pipeline/download/biorxiv.py`; `content_source` = `"biorxiv"`/`"medrxiv"`)
 4. **PDF full text** — OA URL → arXiv PDF → Unpaywall → publisher APIs (ACS, RSC, AAAS, Springer, Wiley, Elsevier)
-5. **Abstract only** — from discovery metadata (bioRxiv/medRxiv abstract used as fallback when discovery returns none)
-6. **Discard** — returns `PaperContent(success=False)`
+5. **Publisher's page** — read in the installed Google Chrome with the reader's cookies (`pipeline/download/publisher_page.py`; `content_source` = `"publisher_page"`). Off unless `pdf_download.browser_pages_per_day` is above 0, and only for callers that pass `include_publisher_pages=True` to `download_kwargs`
+6. **Abstract only** — from discovery metadata (bioRxiv/medRxiv abstract used as fallback when discovery returns none)
+7. **Discard** — returns `PaperContent(success=False)`
 
 Publisher API keys are passed as kwargs; missing keys skip that source gracefully. Check `content_type` in the result: `"structured"` > `"full_text"` > `"abstract"` > `"none"`.
 

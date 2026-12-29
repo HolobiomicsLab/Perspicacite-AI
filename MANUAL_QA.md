@@ -303,7 +303,7 @@ With the flag:
 Bounding:
 - [ ] `--resolve-doi-budget 2` on a query with more DOI-less hits: output shows `⚠ N not looked up (budget 2 reached)`. Nothing is dropped silently.
 - [ ] Server log shows one `doi_backfill_done` line per run with the same counts.
-- [ ] `--resolve-doi-browser` (needs `.[browser]` + `playwright install chromium`) runs without error; it is slower and may add nothing — that is expected, not a bug.
+- [ ] `--resolve-doi-browser` (needs `.[browser]`, and Google Chrome or `playwright install chromium`) runs without error; it is slower and may add nothing — that is expected, not a bug.
 
 Ingest (server running, so write through the API — Chroma is single-writer):
 - [ ] `POST /api/kb/<tmp-kb>/dois` with the dry-run DOI list adds papers; `GET /api/kb/<tmp-kb>/stats` shows `paper_count > 0` and `embedding_health.degraded = false`.

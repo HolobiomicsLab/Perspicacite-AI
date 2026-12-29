@@ -13,8 +13,8 @@ Tiers (cheapest -> broadest):
 2. Crossref   ``works?query.title=<title>&query.author=<lastname>``
 3. Semantic Scholar ``paper/search?query=<title>``
 4. arXiv      ``query?search_query=ti:"<title>"`` (returns arXiv DOI)
-5. Headless Chromium -> Google Scholar (opt-in; needs the ``browser``
-   extra and ``playwright install chromium``). Used when HTTP tiers
+5. A browser -> Google Scholar (opt-in; needs the ``browser`` extra,
+   see ``perspicacite.browser``). Used when HTTP tiers
    miss — e.g., bib entries with title typos that defeat fuzzy match,
    or very-new papers not yet indexed by the JSON APIs. Each DOI
    scraped from the Scholar SERP is verified via Crossref before
@@ -30,7 +30,7 @@ Returns the DOI of the closest title that passes validation, or ``None``.
 
 Agent-side note: clients with a browser MCP available (e.g. the
 ``claude-in-chrome`` server) can also pre-resolve a title to a DOI
-themselves and pass it to ``push_to_zotero`` directly. The Chromium
+themselves and pass it to ``push_to_zotero`` directly. The browser
 tier here exists for non-agent server-side callers (batch ingest,
 ``build_kbs_from_zotero``, CLI flows) that can't reach an agent.
 """
@@ -40,6 +40,7 @@ import re
 from itertools import chain
 from typing import Any
 
+from perspicacite.browser import open_browser
 from perspicacite.config.credentials import contact_email, openalex_params
 from perspicacite.logging import get_logger
 from perspicacite.pipeline.download.rate_limit import HostPolicy, polite_get
@@ -369,12 +370,9 @@ async def _try_chromium_scholar(
     *,
     http_client: Any,
 ) -> str | None:
-    """Headless Chromium -> Google Scholar -> DOI extraction + Crossref verify.
+    """A browser -> Google Scholar -> DOI extraction + Crossref verify.
 
-    Opt-in tier. Returns ``None`` immediately when ``playwright`` is
-    not importable. When Chromium isn't installed either, the
-    ``async_playwright`` launch raises and the tier logs + returns
-    ``None``.
+    Opt-in tier. Logs and returns ``None`` when there is no browser.
 
     Strategy: render the Scholar SERP for ``"<title> <year> <author>"``,
     extract DOI patterns from the rendered HTML (max 5 unique), then
@@ -383,15 +381,6 @@ async def _try_chromium_scholar(
     is essential — Scholar SERP DOIs can come from neighboring
     "cited by" / "related works" links, not the actual hit.
     """
-    try:
-        from playwright.async_api import async_playwright  # type: ignore[import-not-found]
-    except ImportError:
-        logger.info(
-            "title_resolver_chromium_skipped",
-            reason="playwright_not_installed",
-        )
-        return None
-
     from urllib.parse import quote
 
     query_parts = [title]
@@ -410,23 +399,19 @@ async def _try_chromium_scholar(
 
     html = ""
     try:
-        async with async_playwright() as p:
-            browser = await p.chromium.launch(headless=True)
-            try:
-                ctx = await browser.new_context(
-                    user_agent=(
-                        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
-                        "AppleWebKit/537.36 (KHTML, like Gecko) "
-                        "Chrome/120.0.0.0 Safari/537.36"
-                    ),
-                )
-                page = await ctx.new_page()
-                await page.goto(
-                    scholar_url, wait_until="domcontentloaded", timeout=30000,
-                )
-                html = await page.content()
-            finally:
-                await browser.close()
+        async with open_browser() as browser:
+            ctx = await browser.new_context(
+                user_agent=(
+                    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+                    "AppleWebKit/537.36 (KHTML, like Gecko) "
+                    "Chrome/120.0.0.0 Safari/537.36"
+                ),
+            )
+            page = await ctx.new_page()
+            await page.goto(
+                scholar_url, wait_until="domcontentloaded", timeout=30000,
+            )
+            html = await page.content()
     except Exception as exc:
         logger.info("title_resolver_chromium_failed", error=str(exc))
         return None
@@ -490,7 +475,7 @@ async def resolve_doi_from_title(
 
     Walks OpenAlex -> Crossref -> Semantic Scholar -> arXiv; first
     validated match wins. With ``enable_browser=True``, appends a
-    headless-Chromium Google-Scholar tier as the final fallback. A
+    tier that reads Google Scholar in a browser as the final fallback. A
     match requires either author-token overlap (when the bib entry has
     a real author) or strong title-word overlap, plus year +/-1.
 

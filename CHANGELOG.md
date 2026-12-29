@@ -9,8 +9,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `keys.browser_endpoint` names a browser that already runs, such as blood-browser in a container,
+  to use instead of Google Chrome. See [Browser](docs/reference/search-backends.md#browser).
+- `pdf_download.browser_pages_per_day` lets Perspicacité read an article on the page of its
+  publisher, in Google Chrome with your cookies, when no other route gave the full text. It is off
+  by default. See [Publishers that refuse
+  programs](docs/guides/institutional-pdf-access.md#publishers-that-refuse-programs).
+
+### Changed
+
+- `import-browser-cookies` also exports the cookies of the domain above a site (`.acs.org` for
+  `--domain pubs.acs.org`) and notes which browser they come from.
+- The general web search, Google Scholar without SerpApi and the browser tier of the title → DOI
+  lookup use the Google Chrome of the computer. Playwright's Chromium is needed only without it.
+
 ### Fixed
 
+- The general web search said that there were no results when DuckDuckGo had refused it. It is now
+  an error. DuckDuckGo refused the light Chromium that was used until now; it answers Google Chrome
+  and the full Chromium that replaces it.
+- Wiley refused the request for a PDF with your cookies, because it named an old version of Chrome.
+  It now names the browser of the cookies. Export them again to benefit from it.
+- A refusal of Google Scholar without a CAPTCHA, such as HTTP 403, was given as an empty answer. It
+  is now a warning.
 - The `perspicacite-mcp` skill told agents to leave the words of the question out (`use_hybrid=False`)
   in the knowledge bases made with a large embedding model. Since 2.3.0 this loses what the search by
   words brings: the right paper first for 71 % of 216 questions instead of 91 %. The skill now says to

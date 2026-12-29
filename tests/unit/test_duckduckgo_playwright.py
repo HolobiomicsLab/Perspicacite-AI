@@ -7,6 +7,7 @@ from __future__ import annotations
 from unittest.mock import patch
 
 import pytest
+from browser_harness import browser_showing
 
 from perspicacite.search.duckduckgo_playwright import (
     DuckDuckGoPlaywrightProvider,
@@ -224,3 +225,39 @@ def test_bot_challenge_sentinel_is_module_level_object():
     """_BOT_CHALLENGE_SENTINEL is the same identity on every access."""
     from perspicacite.search import duckduckgo_playwright as mod
     assert mod._BOT_CHALLENGE_SENTINEL is _BOT_CHALLENGE_SENTINEL
+
+
+# ── What the page holds: excerpts of pages received on 2026-12-29 ────────────
+
+RESULT = """<div class="result results_links results_links_deep web-result">
+<h2 class="result__title"><a rel="nofollow" class="result__a"
+href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fccms%2Ducsd.github.io%2FGNPSDocumentation%2F&amp;rut=59a3"
+>GNPS documentation</a></h2>
+<a class="result__snippet" href="#">Feature-based molecular networking</a></div>"""
+NOTHING_FOUND = """<div class="result results_links web-result result--no-result">
+<span class="no-results"><h1>No results found for <strong>qzxwvkjh</strong></h1></span></div>"""
+PUZZLE = """<div class="anomaly-modal__title">Unfortunately, bots use DuckDuckGo too.</div>
+<div class="anomaly-modal__description">Please complete the following challenge to confirm
+this search was made by a human.</div>"""
+REFUSAL = "If this persists, please <a>email us</a>."
+
+
+@pytest.mark.parametrize(
+    ("html", "status", "titles", "is_refused"),
+    [
+        (RESULT, 200, ["GNPS documentation"], False),
+        (NOTHING_FOUND, 200, [], False),
+        (PUZZLE, 202, [], True),
+        (REFUSAL, 403, [], True),
+    ],
+    ids=["results", "nothing-found", "puzzle", "refusal"],
+)
+async def test_a_refusal_is_not_an_empty_answer(monkeypatch, html, status, titles, is_refused):
+    """The puzzle and the refusal were given as zero results, as if nothing had been written."""
+    from perspicacite.search import duckduckgo_playwright as mod
+
+    monkeypatch.setattr(mod, "open_browser", browser_showing(html, status))
+    provider = DuckDuckGoPlaywrightProvider(delay_seconds=0.0)
+    results = await provider.search("molecular networking")
+    assert [r["title"] for r in results] == titles
+    assert bool(provider.problem) is is_refused

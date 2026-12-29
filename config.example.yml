@@ -50,7 +50,7 @@ keys:
   # sent to a company in the United States. Personal use: not for a shared server.
   # Env: VALENCY_API_KEY
   valency: ""
-  # SerpApi key: Google Scholar through SerpApi instead of headless Chromium.
+  # SerpApi key: Google Scholar through SerpApi instead of a browser.
   # Env: SERPAPI_API_KEY, SERPAPI_KEY
   # Replaces: google_scholar.serpapi_api_key
   serpapi: ""
@@ -59,6 +59,11 @@ keys:
   # Env: OPENROUTER_API_KEY, OR_API_KEY
   # Replaces: google_scholar.openrouter_api_key
   openrouter: ""
+  # Address, with its token, of a running browser to use instead of Google Chrome for
+  # the general web search and Google Scholar: ws://127.0.0.1:9222/?token=<token>.
+  # See docs/reference/search-backends.md, section Browser.
+  # Env: PERSPICACITE_BROWSER_ENDPOINT
+  browser_endpoint: ""
   # NASA ADS token (the ADS provider is skipped without it).
   # Env: ADS_API_KEY
   # Replaces: search.ads_api_key
@@ -392,6 +397,13 @@ pdf_download:
   cookies_path: ""
   cookie_domains: []
 
+  # Some publishers refuse programs even with these cookies. Perspicacité can
+  # then open the page of the article in Google Chrome and read the text there:
+  # at most this many pages a day for each publisher, one at a time. 0 opens
+  # none. Keep it low: mass downloading can cost your institution its access.
+  # See docs/guides/institutional-pdf-access.md.
+  browser_pages_per_day: 0
+
 # =============================================================================
 # MCP Server Configuration
 # =============================================================================
@@ -570,7 +582,7 @@ search:
     - core         # CORE open-access aggregator (free, optional keys.core), searched when named
     - inspire      # INSPIRE-HEP physics bibliography (free, no key)
     - ads          # NASA ADS astronomy (requires keys.ads / ADS_API_KEY)
-    # - google_scholar  # Google Scholar via Playwright (requires [browser] dep + google_scholar.enabled: true below)
+    # - google_scholar  # Google Scholar in a browser (requires [browser] dep + google_scholar.enabled: true below)
     # - dblp_sparql     # DBLP citation-ranked titles + SemOpenAlex abstracts (free, no key)
 
   # Deprecated: core_api_key -> keys.core (env CORE_API_KEY). Optional; raises
@@ -579,17 +591,17 @@ search:
   #   provider, which is skipped without it. Register at https://ui.adsabs.harvard.edu
 
 # =============================================================================
-# Google Scholar (Playwright/Chromium) — optional browser-based provider
+# Google Scholar — optional browser-based provider
 # =============================================================================
 #
-# Requires: uv pip install -e "[browser]" && playwright install chromium
+# Requires: uv sync --extra browser, and Google Chrome or uv run playwright install chromium
 # Add "google_scholar" to search.enabled_providers above to activate.
 #
 google_scholar:
   # Must be True AND "google_scholar" in search.enabled_providers for this to run.
   enabled: false
 
-  # Run Chromium headless (true) or with a visible window (false, useful for debugging).
+  # Run the browser without (true) or with a visible window (false, useful for debugging).
   headless: true
 
   # Seconds to wait between Scholar page requests. Keep >= 2.0 to avoid CAPTCHA.
@@ -605,7 +617,7 @@ google_scholar:
   # (either one is enough).
   # Deprecated: openrouter_api_key -> keys.openrouter (env OPENROUTER_API_KEY).
   # Deprecated: serpapi_api_key -> keys.serpapi (env SERPAPI_API_KEY). With a
-  #   SerpApi key, Scholar goes through SerpApi instead of headless Chromium.
+  #   SerpApi key, Scholar goes through SerpApi instead of a browser.
   openrouter_fallback_enabled: false
   openrouter_fallback_model: "deepseek/deepseek-chat"
   # For native-search models (Anthropic/OpenAI/xAI), use e.g. "anthropic/claude-haiku-4-5"

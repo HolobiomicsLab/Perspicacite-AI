@@ -17,6 +17,7 @@ import httpx
 from perspicacite.config.credentials import contact_email
 
 from .base import ROUTE_TIMEOUT, logger
+from .page_fetch import BROWSER_NAME
 from .rate_limit import polite_get
 
 # Raw-PDF endpoint behind the site's "Download PDF" button.
@@ -106,24 +107,16 @@ async def download_from_wiley_direct(
         url = f"{WILEY_PDF_DIRECT_URL}{clean_doi}"
         logger.info("wiley_direct_attempt", doi=clean_doi, url=url)
         # Wiley sits behind Cloudflare; cf_clearance cookies (issued to the
-        # user's browser) are tied to the User-Agent that obtained them.
-        # Sending a polite-bot UA invalidates the clearance and we get 403,
-        # even with valid institutional cookies. Use a current Chrome UA so
-        # the cookies we replay still match the browser's WAF challenge.
-        cookies_attached = bool(getattr(client, "cookies", None))
-        # Wiley sits behind Cloudflare; cf_clearance cookies (issued to
-        # the user's browser) are tied to the User-Agent that obtained
-        # them, AND the WAF checks Referer chain on /doi/pdf hits.
-        # When cookies are attached, mimic a real browser click from
-        # the article landing page; otherwise stay polite-bot.
-        if cookies_attached:
-            ua = (
-                "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
-                "AppleWebKit/537.36 (KHTML, like Gecko) "
-                "Chrome/131.0.0.0 Safari/537.36"
-            )
+        # user's browser) are tied to the User-Agent that obtained them, AND
+        # the WAF checks Referer chain on /doi/pdf hits. When cookies are
+        # attached, present the browser that the cookie file names and mimic a
+        # real click from the article landing page, or we get a 403 even with
+        # valid institutional cookies; otherwise stay polite-bot.
+        cookies = getattr(client, "cookies", None)
+        if cookies:
+            source = getattr(getattr(cookies, "jar", None), "browser_name", None)
             headers = {
-                "User-Agent": ua,
+                "User-Agent": source or BROWSER_NAME,
                 "Referer": f"https://onlinelibrary.wiley.com/doi/{clean_doi}",
                 "Accept": "application/pdf,application/x-pdf,*/*;q=0.8",
                 "Accept-Language": "en-US,en;q=0.9",
